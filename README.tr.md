@@ -24,7 +24,7 @@ Bir cihazın kaydından çalışana teslimine, destek talebinden sözleşme yeni
 
 <br />
 
-📘 **Yeni misin?** Basit, kopyala-yapıştır [**görsel kurulum rehberini**](https://enesyaks.github.io/ITACM/install-guide.html) izle — 12 dilde.
+📘 **Yeni misin?** Basit, kopyala-yapıştır [**görsel kurulum rehberini**](https://enesyaks.github.io/ITACM/install-guide.html?lang=tr) izle — 12 dilde.
 
 <br />
 
@@ -242,9 +242,8 @@ Her şey otomatik: veritabanı konteyneri oluşturulur, şema + migration'lar uy
 
 ```bash
 git clone https://github.com/<siz>/itacm.git
-cd itacm
+cd ITACM
 
-npm install
 npm run setup          # güçlü sırlarla .env üretir (ya da .env.example kopyalayın)
 
 docker compose up -d

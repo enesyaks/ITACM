@@ -24,7 +24,7 @@ Track a device from registration to handover, resolve employee requests and revi
 
 <br />
 
-📘 **New here?** Follow the simple, copy-paste [**visual install guide**](https://enesyaks.github.io/ITACM/install-guide.html) — available in 12 languages.
+📘 **New here?** Follow the simple, copy-paste [**visual install guide**](https://enesyaks.github.io/ITACM/install-guide.html?lang=en) — available in 12 languages.
 
 <br />
 
@@ -240,9 +240,8 @@ Everything is automatic: the database container is created, the schema + migrati
 
 ```bash
 git clone https://github.com/enesyaks/ITACM.git
-cd itacm
+cd ITACM
 
-npm install
 npm run setup          # generates .env with strong secrets (or copy .env.example)
 
 docker compose up -d
