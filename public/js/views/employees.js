@@ -363,24 +363,6 @@ function empOnboardWindowOpen(emp) {
   return (Date.now() - created.getTime()) <= 7 * 24 * 60 * 60 * 1000;
 }
 
-function empDeviceHistoryBadge(type) {
-  const map = {
-    placed: { pill: 'pill-indigo', icon: 'location_on', label: t('emp.histPlaced') },
-    responsible_changed: { pill: 'pill-indigo', icon: 'person_search', label: t('emp.histResponsible') },
-    created: { pill: 'pill-blue', icon: 'add_circle', label: t('emp.histCreated') },
-    updated: { pill: 'pill-slate', icon: 'edit', label: t('emp.histUpdated') },
-    status_changed: { pill: 'pill-amber', icon: 'sync', label: t('emp.histStatus') },
-    sold: { pill: 'pill-blue', icon: 'sell', label: t('emp.offboardSell') },
-    assigned: { pill: 'pill-indigo', icon: 'assignment_turned_in', label: 'assigned' },
-    returned: { pill: 'pill-emerald', icon: 'undo', label: 'returned' },
-    sent_to_repair: { pill: 'pill-amber', icon: 'build', label: 'sent_to_repair' },
-    repair_update: { pill: 'pill-amber', icon: 'build', label: 'repair_update' },
-  };
-  const m = map[type];
-  if (!m) return badge(type);
-  return `<span class="pill ${m.pill}"><span class="ms ms-sm">${m.icon}</span> ${esc(m.label)}</span>`;
-}
-
 /** Toast / alert after POST grant-access — never claim email sent unless emailStatus === 'sent'. */
 function reportPortalGrantResult(r) {
   if (!r) return;
@@ -452,12 +434,15 @@ function showPortalCredentials({ why, email, password, title }) {
   });
 }
 
-async function showEmployeeDetail(emp) {
+async function showEmployeeDetail(emp, stacked = false) {
   if (!emp) return;
   // Refresh so hasPortalAccess (and other detail-only fields) are current.
   try {
     emp = await api(`/employees/${encodeURIComponent(emp.id)}`);
-  } catch { /* keep list row as fallback */ }
+  } catch (err) {
+    if (stacked) return toast(err.message, 'error');
+    // A directory row can still be shown when its refreshed details are unavailable.
+  }
   const canEdit = Auth.canIam('employee', 'update') || Auth.canIam('employee', 'manage');
   // Explicit detail toggles — manage does NOT imply these (same as export).
   const canViewInventory = Auth.canIam('employee', 'view_inventory');
@@ -481,36 +466,48 @@ async function showEmployeeDetail(emp) {
   const canUploadDocs = Auth.canIam('handover_document', 'upload') && canViewHandover;
   const canDelDoc = Auth.canIam('handover_document', 'delete');
   const canSeeDocsTab = canViewHandover && (canReadDocs || canDownloadDocs || canUploadDocs);
-  const emptyList = () => [];
+  const unavailable = new Set();
+  const missing = key => () => { unavailable.add(key); return []; };
+  const canOnboard = Auth.canIamOp('onboarding','read');
+  const canOpenDevice = !stacked && Auth.canIamOp('asset','read');
+  const tagLink = asset => canOpenDevice
+    ? `<button type="button" class="p360-link" data-device="${esc(asset.id)}">${esc(asset.assetTag)} ↗</button>`
+    : esc(asset.assetTag);
   // Soft-fail every nested call — missing perms must not block opening the profile card.
   let inventoryIncomplete = false;
-  const missingInventory = () => { inventoryIncomplete = true; return {items:[]}; };
-  const missingInventoryList = () => { inventoryIncomplete = true; return []; };
-  const [assetsRes, infraRes, receipts, allSoftware, history, documents, lines, ownedContracts] = await Promise.all([
+  const missingInventory = (key, fallback) => () => {
+    inventoryIncomplete = true;
+    unavailable.add(key);
+    return fallback;
+  };
+  const [assetsRes, infraRes, receipts, allSoftware, history, documents, lines, ownedContracts, scheduled] = await Promise.all([
     canViewInventory
-      ? api(`/assets?employeeId=${encodeURIComponent(emp.id)}&status=Assigned&limit=500`).catch(missingInventory)
+      ? api(`/assets?employeeId=${encodeURIComponent(emp.id)}&status=Assigned&limit=500`).catch(missingInventory('emp.assignedAssets', {items:[]}))
       : Promise.resolve({ items: [] }),
     canViewInventory
-      ? api(`/assets?responsibleEmployeeId=${encodeURIComponent(emp.id)}&categories=Network,Server&limit=500`).catch(missingInventory)
+      ? api(`/assets?responsibleEmployeeId=${encodeURIComponent(emp.id)}&categories=Network,Server&limit=500`).catch(missingInventory('emp.infraResponsible', {items:[]}))
       : Promise.resolve({ items: [] }),
     canViewHandover
-      ? api(`/handovers?employeeId=${encodeURIComponent(emp.id)}&limit=20`).catch(emptyList)
+      ? api(`/handovers?employeeId=${encodeURIComponent(emp.id)}&limit=20`).catch(missing('emp.handoverReceipts'))
       : Promise.resolve([]),
     canViewInventory
-      ? api(`/licenses/assignments?employeeId=${encodeURIComponent(emp.id)}&includeRevoked=true`).catch(missingInventoryList)
+      ? api(`/licenses/assignments?employeeId=${encodeURIComponent(emp.id)}&includeRevoked=true`).catch(missingInventory('emp.offboardSoftware', []))
       : Promise.resolve([]),
     canViewHistory
-      ? api(`/employees/${encodeURIComponent(emp.id)}/history?limit=50`).catch(emptyList)
+      ? api(`/employees/${encodeURIComponent(emp.id)}/history?limit=50`).catch(missing('common.history'))
       : Promise.resolve([]),
     (canSeeDocsTab && canReadDocs)
-      ? api(`/employees/${encodeURIComponent(emp.id)}/documents`).catch(emptyList)
+      ? api(`/employees/${encodeURIComponent(emp.id)}/documents`).catch(missing('common.documents'))
       : Promise.resolve([]),
     canViewInventory
-      ? api(`/lines?employeeId=${encodeURIComponent(emp.id)}`).catch(missingInventoryList)
+      ? api(`/lines?employeeId=${encodeURIComponent(emp.id)}`).catch(missingInventory('emp.mobileLines', []))
       : Promise.resolve([]),
     canReadContracts
-      ? api(`/contracts?ownerEmployeeId=${encodeURIComponent(emp.id)}`).catch(emptyList)
+      ? api(`/contracts?ownerEmployeeId=${encodeURIComponent(emp.id)}`).catch(missing('emp.ownedContracts'))
       : Promise.resolve([]),
+    canOnboard
+      ? api(`/onboardings?employeeId=${encodeURIComponent(emp.id)}&status=scheduled`).catch(missing('emp.onboardScheduled'))
+      : [],
   ]);
   inventoryIncomplete ||= assetsRes.total > assetsRes.items.length || infraRes.total > infraRes.items.length;
   const assets = (assetsRes && assetsRes.items) || [];
@@ -558,18 +555,22 @@ async function showEmployeeDetail(emp) {
     lines: tableSortLoad('itacm_emp_detail_lines', new Set(['phone', 'operator', 'plan', 'sim']), { sort: 'phone', order: 'asc' }),
   };
 
+  let assetSearch = '';
   function renderAssignedAssetsHtml() {
     const st = detailSort.assets;
     const th = (k, lab) => tableSortTh(k, lab, { sort: st.sort, order: st.order, scope: 'assets' });
-    if (!assets.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t('emp.noAssets'))}</div>`;
-    const rows = tableSortBy(assets, st.sort, st.order, ASSET_GETTERS);
+    if (!assets.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t(unavailable.has('emp.assignedAssets') ? 'common.error' : 'emp.noAssets'))}</div>`;
+    const matching = assetSearch ? assets.filter(a => [a.assetTag,a.brand,a.model,a.serialNumber,a.category]
+      .join(' ').toLowerCase().includes(assetSearch)) : assets;
+    if (!matching.length) return `<p role="status">${esc(t('common.noResults'))}</p>`;
+    const rows = tableSortBy(matching, st.sort, st.order, ASSET_GETTERS);
     return `<div class="table-wrap" style="margin-bottom:18px;border:1px solid var(--outline-variant);border-radius:var(--radius-lg)">
         <table class="data">
           <thead><tr>${th('assetTag', t('hw.colAssetId') || 'Asset Tag')}${th('brand', t('hw.colBrandModel') || 'Brand & Model')}${th('serialNumber', t('hw.colSerial') || 'Serial No')}${th('category', t('emp.colCategory') || 'Category')}${canReturnAsset ? '<th style="text-align:right"></th>' : ''}</tr></thead>
           <tbody>
             ${rows.map((a) => `
             <tr>
-              <td class="mono">${esc(a.assetTag)}</td>
+              <td class="mono">${tagLink(a)}</td>
               <td><div style="display:flex;align-items:center;gap:8px">
                 <span class="ms" style="color:var(--on-surface-variant)">${catIcon(a.category)}</span>
                 <span class="cell-title">${esc(a.brand)} ${esc(a.model)}</span></div></td>
@@ -587,7 +588,7 @@ async function showEmployeeDetail(emp) {
   function renderInfraHtml() {
     const st = detailSort.infra;
     const th = (k, lab) => tableSortTh(k, lab, { sort: st.sort, order: st.order, scope: 'infra' });
-    if (!infra.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t('emp.noInfra'))}</div>`;
+    if (!infra.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t(unavailable.has('emp.infraResponsible') ? 'common.error' : 'emp.noInfra'))}</div>`;
     const rows = tableSortBy(infra, st.sort, st.order, ASSET_GETTERS);
     return `<div class="table-wrap" style="margin-bottom:18px;border:1px solid var(--outline-variant);border-radius:var(--radius-lg)">
         <table class="data">
@@ -595,7 +596,7 @@ async function showEmployeeDetail(emp) {
           <tbody>
             ${rows.map((a) => `
             <tr>
-              <td class="mono">${esc(a.assetTag)}</td>
+              <td class="mono">${tagLink(a)}</td>
               <td><div style="display:flex;align-items:center;gap:8px">
                 <span class="ms" style="color:var(--on-surface-variant)">${catIcon(a.category)}</span>
                 <span class="cell-title">${esc(a.brand)} ${esc(a.model)}</span></div></td>
@@ -610,7 +611,7 @@ async function showEmployeeDetail(emp) {
   function renderLinesHtml() {
     const st = detailSort.lines;
     const th = (k, lab) => tableSortTh(k, lab, { sort: st.sort, order: st.order, scope: 'lines' });
-    if (!lines.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t('emp.noLines'))}</div>`;
+    if (!lines.length) return `<div class="cell-sub" style="margin-bottom:16px">${esc(t(unavailable.has('emp.mobileLines') ? 'common.error' : 'emp.noLines'))}</div>`;
     const rows = tableSortBy(lines, st.sort, st.order, LINE_GETTERS);
     return `<div class="table-wrap" style="margin-bottom:18px;border:1px solid var(--outline-variant);border-radius:var(--radius-lg)">
         <table class="data">
@@ -655,23 +656,27 @@ async function showEmployeeDetail(emp) {
     a.href=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/csv;charset=utf-8'}));
     a.download='inventory-'+emp.id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }
+  const pending = receipts.filter(h=>h.ackPending).length;
+  const profileCards = canViewInventory ? Profile360.cards([
+    {symbol:'devices',label:t('emp.assignedAssets'),value:unavailable.has('emp.assignedAssets') ? null : (assetsRes.total ?? assets.length),action:'emp-assigned-assets'},
+    {symbol:'dns',label:t('emp.infraResponsible'),value:unavailable.has('emp.infraResponsible') ? null : (infraRes.total ?? infra.length),action:'emp-infra-assets'},
+    {symbol:'vpn_key',label:t('emp.offboardSoftware'),value:unavailable.has('emp.offboardSoftware') ? null : (software.length),action:'emp-software'},
+    {symbol:'sim_card',label:t('emp.mobileLines'),value:unavailable.has('emp.mobileLines') ? null : (lines.length),action:'emp-lines-table'},
+  ]) : '';
+  const tabs = Profile360.tabs('employee', [
+    ['overview','dashboard',t('common.overview')],
+    canTickets && ['tickets','support_agent',t('tk.filterOpen')],
+    canViewHistory && ['history','history',t('common.history')],
+    canViewHandover && ['documents','folder_open',t('common.documents'),pending||null]
+  ]);
   openModal({
-
-    title: `${emp.fullName}`,
-    wide: true, drawer: true,
-    body: `
-      <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px">
-        <span class="avatar" style="width:44px;height:44px;font-size:15px">${esc(initials(emp.fullName))}</span>
-        <div>
-          <div class="cell-title" style="font-size:16px">${esc(emp.fullName)}${
-            emp.vip ? ` <span class="pill pill-amber">${esc(t('emp.vip'))}</span>` : ''}</div>
-          <div class="cell-sub">${esc(emp.title || '—')} • ${esc(emp.department || '—')} • ${esc(emp.email)}</div>
-          ${Companies.isMulti() ? `<div class="cell-sub" style="display:flex;align-items:center;gap:5px">
-            <span class="ms ms-sm">domain</span>${esc(emp.companyName || Companies.nameOf(emp.companyId) || '—')}</div>` : ''}
-        </div>
-        <span style="margin-left:auto">${badge(emp.status)}</span>
-      </div>
-
+    title: `${t('emp.colEmployee')} 360° · ${emp.fullName}`,
+    wide: true, drawer: true, stack: stacked,
+    body: `<div class="p360 p360-person">
+      ${Profile360.hero({initials:initials(emp.fullName),title:emp.fullName,type:t('emp.colEmployee'),
+        tag:String(emp.id).slice(0,8).toUpperCase(),status:emp.status,vip:emp.vip,
+        meta:[emp.title,emp.email,Companies.isMulti() && (emp.companyName || Companies.nameOf(emp.companyId))]})}
+      ${profileCards}
       <div class="ws-profile">
         ${info(t('hr.department'),[emp.department,emp.teamName].filter(Boolean).join(' · '))}
         ${info(t('hr.manager'),emp.effectiveManager?.fullName)}
@@ -679,32 +684,34 @@ async function showEmployeeDetail(emp) {
         ${canViewInventory && Auth.canIamOp('employee','export') && !inventoryIncomplete ? `<button class="btn btn-outline" id="ws-export"><span class="ms">download</span> CSV</button>`:''}
         ${canViewInventory && inventoryIncomplete ? `<div class="cell-sub" role="status">${esc(t('emp.partialList'))}</div>` : ''}
       </div>
-      ${canTickets?'<div id="ws-tickets" class="ws-profile"></div>':''}
-      <div class="tabs">
-        <button class="tab active" data-tab="overview">${esc(t('common.overview'))}</button>
-        ${canViewHistory ? `<button class="tab" data-tab="history">${esc(t('common.history'))} (${timeline.length})</button>` : ''}
-        ${canSeeDocsTab ? `<button class="tab" data-tab="documents">${esc(t('common.documents'))}${canReadDocs ? ` (${documents.length})` : ''}</button>` : ''}
-      </div>
+      ${unavailable.size ? `<div role="status" class="p360-warning">${esc(t('common.error'))} · ${esc([...unavailable].map(k=>t(k)).join(' · '))}</div>` : ''}
+      ${scheduled.map(o=>`<button type="button" data-planned="${esc(o.id)}" class="p360-plan">
+        <span class="ms">event_available</span>${esc(t('emp.onboardScheduled'))} · ${esc(fmtDate(o.startDate))}
+        <span>${esc(t('emp.itemsDot').replace('{n}',o.itemCount))} ↗</span></button>`).join('')}
+      ${tabs}
+      ${canTickets?'<div id="tab-tickets"><div id="ws-tickets"></div></div>':''}
       <div id="tab-overview">
       ${!canViewInventory ? `
         <div class="cell-sub" style="margin-bottom:12px">${esc(t("emp.inventoryHidden"))}</div>
       ` : `
       <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0 0 8px">
-        ${esc(t('emp.assignedAssets'))} (${assets.length})</h3>
+        ${esc(t('emp.assignedAssets'))} (${unavailable.has('emp.assignedAssets') ? '—' : assets.length})</h3>
+      ${assets.length > 5 ? `<label class="p360-search"><span class="ms" aria-hidden="true">search</span>
+        <input type="search" aria-label="${esc(t('common.search'))}" placeholder="${esc(t('hw.colAssetId'))} · ${esc(t('hw.colBrandModel'))} · ${esc(t('hw.colSerial'))}"></label>` : ''}
       <div id="emp-assigned-assets">${renderAssignedAssetsHtml()}</div>
       `}
 
       ${canViewInventory ? `
       <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0 0 8px">
-        ${esc(t('emp.infraResponsible'))} (${infra.length})</h3>
+        ${esc(t('emp.infraResponsible'))} (${unavailable.has('emp.infraResponsible') ? '—' : infra.length})</h3>
       <div id="emp-infra-assets">${renderInfraHtml()}</div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:0 0 8px">
+      <div id="emp-software" style="display:flex;align-items:center;justify-content:space-between;margin:0 0 8px">
         <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0">
-          ${esc(t('emp.assignedSoftware'))} (${software.length})</h3>
+          ${esc(t('emp.assignedSoftware'))} (${unavailable.has('emp.offboardSoftware') ? '—' : software.length})</h3>
         ${canAssignSoftware ? `<button class="btn btn-outline btn-sm" id="emp-assign-sw"><span class="ms">add</span> ${esc(t('emp.assignSoftware'))}</button>` : ''}
       </div>
-      ${software.length === 0 ? `<div class="cell-sub" style="margin-bottom:16px">${esc(t('emp.noSoftware'))}</div>` : `
+      ${software.length === 0 ? `<div class="cell-sub" style="margin-bottom:16px">${esc(t(unavailable.has('emp.offboardSoftware') ? 'common.error' : 'emp.noSoftware'))}</div>` : `
       <div style="margin-bottom:18px">
         ${software.map((s) => `
         <div class="history-item" style="justify-content:space-between">
@@ -717,7 +724,7 @@ async function showEmployeeDetail(emp) {
 
       <div style="display:flex;align-items:center;justify-content:space-between;margin:0 0 8px">
         <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0">
-          ${esc(t('emp.mobileLines'))} (${lines.length})</h3>
+          ${esc(t('emp.mobileLines'))} (${unavailable.has('emp.mobileLines') ? '—' : lines.length})</h3>
         ${canAssignLine ? `<button class="btn btn-outline btn-sm" id="emp-assign-line"><span class="ms">add</span> ${esc(t('emp.assignLine'))}</button>` : ''}
       </div>
       <div id="emp-lines-table">${renderLinesHtml()}</div>
@@ -744,21 +751,10 @@ async function showEmployeeDetail(emp) {
         </table>
       </div>` : ''}
 
-      ${canViewHandover ? `
-      <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0 0 8px">
-        ${esc(t('emp.handoverReceipts'))} (${receipts.length})</h3>
-      ${receipts.length === 0 ? `<div class="cell-sub">${esc(t('emp.noReceipts'))}</div>` :
-        receipts.map((h) => `
-        <div class="history-item" style="justify-content:space-between">
-          <span class="when">${fmtDateTime(h.transactionDate)}</span>
-          <span>${(t('emp.itemsDot')||'{n} item(s)').replace('{n}', (h.items || []).length)} • <span class="cell-sub">${esc(h.documentType)}</span></span>
-          ${canReprintForm ? `<button class="btn btn-outline btn-sm" data-reprint="${esc(h.id)}"><span class="ms">print</span> ${esc(t('emp.reprintForm'))}</button>` : ''}
-        </div>`).join('')}
-      ` : ''}
 
       </div>
       ${canViewHistory ? `
-      <div id="tab-history" class="hidden">
+      <div id="tab-history">
         <div class="cell-sub" style="margin-bottom:10px">${esc(t('emp.historyHint'))}</div>
         ${timeline.length === 0 ? `<div class="table-empty">${esc(t('emp.noHistory'))}</div>` :
           `<div style="max-height:340px;overflow-y:auto">` +
@@ -769,15 +765,30 @@ async function showEmployeeDetail(emp) {
               ? `<span class="pill ${ev.type === 'software_revoked' ? 'pill-rose' : 'pill-indigo'}"><span class="ms ms-sm">vpn_key</span> ${esc(ev.type === 'software_revoked' ? t('emp.swRevoked') : t('emp.swAssigned'))}</span>`
               : ev.kind === 'line'
                 ? `<span class="pill ${ev.type === 'line_unassigned' ? 'pill-rose' : 'pill-blue'}"><span class="ms ms-sm">sim_card</span> ${esc(ev.type === 'line_unassigned' ? t('emp.lineReturned') : t('emp.lineAssigned'))}</span>`
-                : empDeviceHistoryBadge(ev.type)}</span>
+                : Profile360.event(ev.type)}</span>
             <span class="mono">${esc(ev.label)}</span>
             <span class="cell-sub">${t('common.by')} ${esc(ev.by || '—')}</span>
             ${ev.notes ? `<span class="cell-sub" style="flex-basis:100%;padding-left:2px">↳ ${esc(ev.notes)}</span>` : ''}
           </div>`).join('') + '</div>'}
       </div>` : ''}
 
-      ${canSeeDocsTab ? `
-      <div id="tab-documents" class="hidden">
+      ${canViewHandover ? `<div id="tab-documents">
+      ${pending ? `<span class="pill pill-amber">${esc(t('ch.status.pending_approval'))} · ${pending}</span>` : ''}
+      ${!unavailable.has('emp.handoverReceipts') ? `
+      <h3 style="font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--on-surface-variant);margin:0 0 8px">
+        ${esc(t('emp.handoverReceipts'))} (${receipts.length})</h3>
+      ${receipts.length === 0 ? `<div class="cell-sub">${esc(t('emp.noReceipts'))}</div>` :
+        receipts.map((h) => `
+        <div class="history-item" style="justify-content:space-between">
+          <span class="when">${fmtDateTime(h.transactionDate)}</span>
+          <span>${(t('emp.itemsDot')||'{n} item(s)').replace('{n}', (h.items || []).length)} • <span class="cell-sub">HF-${esc(String(h.id).slice(0,8).toUpperCase())}</span></span>
+          ${h.acknowledged ? `<span class="pill pill-emerald">${esc(t('po.received'))}</span>`
+            : h.ackPending ? `<span class="pill pill-amber">${esc(t('ch.status.pending_approval'))}</span>` : ''}
+          ${canReprintForm ? `<button class="btn btn-outline btn-sm" data-reprint="${esc(h.id)}"><span class="ms">print</span> ${esc(t('emp.reprintForm'))}</button>` : ''}
+        </div>`).join('')}
+      ` : ''}
+
+      ${canSeeDocsTab && !unavailable.has('common.documents') ? `
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
           <div class="cell-sub">${esc(t("emp.docsHint"))}</div>
           ${canUploadDocs ? `<button class="btn btn-primary btn-sm" id="doc-upload-btn"><span class="ms">upload_file</span> ${esc(t('emp.uploadScan'))}</button>` : ''}
@@ -803,12 +814,14 @@ async function showEmployeeDetail(emp) {
             </tr>`).join('')}
           </tbody>
         </table></div>`}
+      ` : ''}
       </div>` : ''}
+      </div>
 `,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
       ${canEdit && emp.status === 'Active' ? `
-        ${Auth.canIam('onboarding','create') && empOnboardWindowOpen(emp) ? `<button class="btn btn-outline" id="emp-onboard-one"><span class="ms">event_available</span> ${esc(t('emp.onboard'))}</button>` : ''}
+        ${Auth.canIam('onboarding','create') && !scheduled.length && empOnboardWindowOpen(emp) ? `<button class="btn btn-outline" id="emp-onboard-one"><span class="ms">event_available</span> ${esc(t('emp.onboard'))}</button>` : ''}
         <button class="btn btn-outline" id="emp-offboard"><span class="ms">person_off</span> ${esc(t('emp.offboard'))}</button>` : ''}
       ${emp.portalUserId ? (Auth.canIam('user_management','update')
         ? (emp.hasPortalAccess || emp.status === 'Active' ? `<button class="btn btn-outline" id="emp-access-status"><span class="ms">${emp.hasPortalAccess?'pause_circle':'play_circle'}</span> ${esc(t(emp.hasPortalAccess?'ops.stop':'ops.start'))}</button>` : '')
@@ -819,11 +832,14 @@ async function showEmployeeDetail(emp) {
         <span class="ms">print</span> ${esc(t('ws.currentForm'))}</button>` : ''}`,
     onMount(overlay) {
       $('#ws-export',overlay)?.addEventListener('click',exportInventory);
-      if(canTickets)api('/tickets?open=1&requesterEmployeeId='+encodeURIComponent(emp.id)).then(list=>{
-        if(!Array.isArray(list)||!list.length)return;
-        $('#ws-tickets',overlay).innerHTML=`<div><strong>${esc(t('tk.filterOpen'))} · ${list.length}</strong>
-          ${list.map(x=>`<a href="#/tickets?open=${esc(x.id)}">${esc(x.number+' · '+x.subject)}</a>`).join('')}</div>`;
-      }).catch(()=>{});
+      Profile360.mount(overlay);
+      Profile360.tickets($('#ws-tickets',overlay),'open=1&requesterEmployeeId='+encodeURIComponent(emp.id),'common.noResults');
+      overlay.addEventListener('click', e=>{
+        const device = e.target.closest('[data-device]');
+        if (device && canOpenDevice) showAssetDetail(device.dataset.device,()=>showEmployeeDetail(emp),true);
+        const plan = e.target.closest('[data-planned]');
+        if (plan && canOnboard) openOnboardingDueModal({force:true,focusId:plan.dataset.planned,onDone:()=>showEmployeeDetail(emp)});
+      });
       const refreshDetailSort = (scope) => {
         if (scope === 'assets') {
           const host = $('#emp-assigned-assets', overlay);
@@ -836,6 +852,10 @@ async function showEmployeeDetail(emp) {
           if (host) host.innerHTML = renderLinesHtml();
         }
       };
+      $('.p360-search input',overlay)?.addEventListener('input', e => {
+        assetSearch = e.target.value.trim().toLowerCase();
+        refreshDetailSort('assets');
+      });
       overlay.addEventListener('click', (e) => {
         const b = e.target.closest('button.th-sort[data-sort-scope]');
         if (!b) return;
@@ -848,17 +868,6 @@ async function showEmployeeDetail(emp) {
         tableSortSave(`itacm_emp_detail_${scope}`, detailSort[scope].sort, detailSort[scope].order);
         refreshDetailSort(scope);
       });
-
-      // Tab switching
-      overlay.querySelectorAll('.tab').forEach((tb) => tb.addEventListener('click', () => {
-        overlay.querySelectorAll('.tab').forEach((t2) => t2.classList.toggle('active', t2 === tb));
-        const ov = $('#tab-overview', overlay);
-        const hi = $('#tab-history', overlay);
-        const doc = $('#tab-documents', overlay);
-        if (ov) ov.classList.toggle('hidden', tb.dataset.tab !== 'overview');
-        if (hi) hi.classList.toggle('hidden', tb.dataset.tab !== 'history');
-        if (doc) doc.classList.toggle('hidden', tb.dataset.tab !== 'documents');
-      }));
 
       const obnBtn = $('#emp-onboard-one', overlay);
       if (obnBtn) obnBtn.addEventListener('click', () => {

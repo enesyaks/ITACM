@@ -1748,17 +1748,20 @@ async function showQrModal(asset) {
   });
 }
 
-async function showAssetDetail(id, onChange) {
+async function showAssetDetail(id, onChange, stacked = false) {
   if (!id) return;
   let x;
   let repairs;
   let repairDocs;
+  const canReadRepairs = Auth.canIamOp('maintenance', 'read');
+  const canReadFiles = Auth.canIamOp('document', 'read');
+  let repairError = false, fileError = false;
   let cfBundle;
   try {
     [x, repairs, repairDocs, cfBundle] = await Promise.all([
       api(`/assets/${id}`),
-      api(`/maintenance?assetId=${encodeURIComponent(id)}`).catch(() => []), // Viewer role → 403 → []
-      api(`/maintenance/asset/${encodeURIComponent(id)}/documents`).catch(() => []),
+      canReadRepairs ? api(`/maintenance?assetId=${encodeURIComponent(id)}`).catch(() => { repairError=true; return []; }) : [],
+      canReadFiles ? api(`/maintenance/asset/${encodeURIComponent(id)}/documents`).catch(() => { fileError=true; return []; }) : [],
       fetchCustomFields('asset', id),
     ]);
   } catch (err) {
@@ -1849,20 +1852,10 @@ async function showAssetDetail(id, onChange) {
     kvText(t('asset.f.location'), x.location),
     kv(t('asset.f.purchaseDate'), x.purchaseDate ? esc(fmtDate(x.purchaseDate)) : ''),
     kv(t('asset.f.purchaseCost'), Number(x.cost) > 0 ? esc(fmtMoney(x.cost)) : ''),
-    kv(t('hw.d.bookValue'), x.bookValue != null
-      ? `${esc(fmtMoney(x.bookValue))} <span class="ad-empty">${esc((t('hw.d.deprSuffix') || '({pct}% depreciated)').replace('{pct}', x.depreciationPct))}</span>`
-      : ''),
-    kv(t('asset.f.warrantyEnds'), x.warrantyEndDate ? esc(fmtDate(x.warrantyEndDate)) : ''),
-    isInfra
-      ? ''
-      : kv(t('hw.d.assignedTo'), x.currentEmployee
-        ? esc(x.currentEmployee.fullName)
-        : `<span class="ad-empty">${esc(t('dash.unassigned'))}</span>`, { skipEmpty: false }),
-    isInfra
-      ? kv(t('hw.d.responsible'), x.responsibleEmployee
-        ? esc(x.responsibleEmployee.fullName)
-        : `<span class="ad-empty">${esc(t('hw.d.notSet'))}</span>`, { skipEmpty: false })
-      : kvText(t('hw.d.responsible'), x.responsibleEmployee && x.responsibleEmployee.fullName),
+    kv(t('dash.depreciated'), x.cost != null && x.bookValue != null
+      ? esc(fmtMoney(Math.max(0,Number(x.cost)-Number(x.bookValue)))) : ''),
+
+    isInfra ? '' : kvText(t('hw.d.responsible'), x.responsibleEmployee?.fullName),
   ].join('');
 
   const specsHtml = [
@@ -1908,12 +1901,12 @@ async function showAssetDetail(id, onChange) {
 
   const events = [
     {date:x.purchaseDate,label:t('cols.purchase')},
-    ...(x.history||[]).map(h=>({date:h.timestamp,label:h.actionType,detail:h.employeeName||h.notes})),
+    ...(x.history||[]).map(h=>({date:h.timestamp,label:Profile360.event(h.actionType,true),detail:h.employeeName||h.notes})),
     ...repairs.flatMap(m=>[{date:m.sentDate,label:t('hw.d.secRepair'),detail:m.vendor},
       {date:m.returnDate,label:t('hw.d.resolution'),detail:m.resolutionNote}])
   ].filter(e=>e.date).sort((a,b)=>new Date(b.date)-new Date(a.date));
   const timeline = events.map(e=>`<div class="ad-timeline-item"><div class="ad-timeline-when">${esc(fmtDate(e.date))}</div>
-    <div class="ad-timeline-body"><strong>${esc(t(e.label))}</strong> ${esc(e.detail||'')}</div></div>`).join('');
+    <div class="ad-timeline-body"><strong>${esc(e.label)}</strong> ${esc(e.detail||'')}</div></div>`).join('');
   const historyHtml = !(x.history || []).length
     ? `<div class="ad-empty-block">${esc(t('hw.d.noHistory'))}</div>`
     : x.history.map((h) => {
@@ -1928,7 +1921,7 @@ async function showAssetDetail(id, onChange) {
         <div class="ad-timeline-item">
           <div class="ad-timeline-when">${esc(fmtDateTime(h.timestamp))}</div>
           <div class="ad-timeline-body">
-            ${badge(h.actionType)}
+            ${Profile360.event(h.actionType)}
             <span>${who}</span>
             <span class="cell-sub">${esc(t('common.by'))} ${esc(h.changedByName || h.changedBy || '—')}</span>
             ${h.notes ? `<div class="cell-sub ad-timeline-note">${esc(h.notes)}</div>` : ''}
@@ -1947,7 +1940,7 @@ async function showAssetDetail(id, onChange) {
             <span class="pill ${m.returnDate ? 'pill-emerald' : 'pill-amber'}">${m.returnDate ? esc(t('hw.d.repaired')) : esc(t('hw.d.inRepair'))}</span>
             <strong>${esc(m.serviceCompany)}</strong>
             <span class="cell-sub">${esc(m.issueDescription)}</span>
-            <span class="cell-sub" style="margin-left:auto">${esc(t('hw.d.cost'))}: <strong>${fmtMoney(m.cost || 0)}</strong></span>
+            ${m.cost == null ? '' : `<span class="cell-sub" style="margin-left:auto">${esc(t('hw.d.cost'))}: <strong>${esc(fmtMoney(m.cost))}</strong></span>`}
             ${m.resolutionNote ? `<div class="cell-sub ad-timeline-note">${esc(t('hw.d.resolution'))}: ${esc(m.resolutionNote)}</div>` : ''}
             ${notes.length ? `<div class="cell-sub ad-timeline-note">${esc(t('hw.d.notesLbl'))}: ${notes.map((n) => esc(n)).join(' · ')}</div>` : ''}
             ${(docsByLog[m.id] || []).length ? `<div class="cell-sub ad-timeline-note">
@@ -1956,46 +1949,60 @@ async function showAssetDetail(id, onChange) {
         </div>`;
     }).join('');
 
+  const person = isInfra ? x.responsibleEmployee : x.currentEmployee;
+  const tickets = AppConfig.ticketingEnabled && Auth.canIamOp('ticket','read');
+  const hasService = canReadRepairs || repairDocs.length || fileError;
+  const days = x.warrantyEndDate
+    ? Math.round((Date.parse(String(x.warrantyEndDate).slice(0,10)) - Date.parse(todayISO())) / 86400000)
+    : null;
+  const canVisitPerson = !stacked && person?.id && Auth.canIamOp('employee','read');
+  const highlights = Profile360.cards([
+    {symbol:'person', label:t(isInfra?'hw.d.responsible':'hw.d.assignedTo'),
+      value:person?.fullName || t(isInfra?'hw.d.notSet':'dash.unassigned'), action:canVisitPerson?'asset-person':null},
+    {symbol:'verified_user', label:t('po.warranty'), value:Number.isFinite(days)?fmtDate(x.warrantyEndDate):'—',
+      hint:!Number.isFinite(days)?'':days<0?t('lic.stExpired'):t('lic.daysLeft').replace('{n}',days),
+      tone:!Number.isFinite(days)?'':days<0?'late':days<=30?'soon':'good'},
+    x.bookValue!=null && {symbol:'account_balance_wallet',label:t('hw.d.bookValue'),value:fmtMoney(x.bookValue),
+      hint:x.depreciationPct!=null? t('hw.d.deprSuffix').replace('{pct}',x.depreciationPct):''},
+    canReadRepairs && {symbol:'build',label:t('hw.d.secRepair'),value:repairError?'—':repairs.length,action:'ad-repairs'}
+  ]);
+  const technical = sec(t('hw.d.secSpecs'), null, specsHtml) + sec(t('asset.f.secInfra'), null, infraHtml)
+    + (licenseHtml ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secLicenses'))}</strong></div><div class="ad-lic-list">${licenseHtml}</div></section>` : '')
+    + (cfHtml ? sec(t('hw.d.secCustom'), null, cfHtml) : '');
   openModal({
-    title: `${x.assetTag} — ${x.brand} ${x.model}`,
-    wide: true, drawer: true,
+    title: `${t('emp.colDevice')} 360° · ${x.assetTag}`,
+    wide: true, drawer: true, stack: stacked,
     body: `
-      <div class="ad-detail">
-        <header class="ad-hero">
-          <span class="ad-hero-icon"><span class="ms">${esc(catIcon(x.category))}</span></span>
-          <div class="ad-hero-main">
-            <div class="ad-hero-tag mono">${esc(x.assetTag)}</div>
-            <div class="ad-hero-title">${esc(x.brand)} ${esc(x.model)}</div>
-            <div class="ad-hero-meta">
-              <span>${esc(x.category)}</span>
-              ${x.location ? `<span>·</span><span>${esc(x.location)}</span>` : ''}
-              ${x.serialNumber ? `<span>·</span><span class="mono">${esc(x.serialNumber)}</span>` : ''}
-            </div>
-          </div>
-          <div class="ad-hero-status">${badge(x.status)}</div>
-        </header>
-        ${lifeHtml}
-        ${timeline?`<details class="ad-sec"><summary>${esc(t('ws.timeline'))} · ${events.length}</summary><div class="ad-timeline">${timeline}</div></details>`:''}
-        ${sec(t('hw.d.secOverview'), null, overviewHtml)}
-        ${sec(t('hw.d.secSpecs'), null, specsHtml)}
-        ${sec(t('asset.f.secInfra'), null, infraHtml)}
-        ${licenseHtml ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secLicenses'))}</strong></div><div class="ad-lic-list">${licenseHtml}</div></section>` : ''}
-        ${String(x.notes || '').trim() ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secNote'))}</strong></div>
-          <div class="ad-note"><span class="ms">sticky_note_2</span> ${esc(String(x.notes).trim())}</div></section>` : ''}
-        ${cfHtml ? sec(t('hw.d.secCustom'), null, cfHtml) : ''}
-        <section class="ad-sec">
-          <div class="ad-sec-head"><strong>${esc(t('common.history'))}</strong><span>${esc(t('hw.d.historySub'))}</span></div>
-          <div class="ad-timeline">${historyHtml}</div>
-        </section>
-        <section class="ad-sec">
-          <div class="ad-sec-head"><strong>${esc(t('hw.d.secRepair'))}</strong><span>${repairs.length}</span></div>
-          <div class="ad-timeline">${repairHtml}</div>
-        </section>
-        ${(AppConfig.ticketingEnabled && Auth.canIam('ticket', 'read')) ? `
-        <section class="ad-sec">
-          <div class="ad-sec-head"><strong>${esc(t('tk.relatedTickets'))}</strong></div>
-          <div class="ad-timeline" id="ad-tickets"><div class="ad-empty-block">${esc(t('common.loading') || '…')}</div></div>
-        </section>` : ''}
+      <div class="p360 p360-device">
+        ${Profile360.hero({symbol:catIcon(x.category),title:[x.brand,x.model].filter(Boolean).join(' ') || x.assetTag,
+          type:t('emp.colDevice'),tag:x.assetTag,status:x.status,meta:[x.category,x.location,x.serialNumber]})}
+        ${highlights}
+        ${Profile360.tabs('asset',[
+          ['overview','dashboard',t('common.overview')],
+          technical && ['specs','memory',t('hw.d.secSpecs')],
+          ['history','history',t('common.history')],
+          tickets && ['tickets','support_agent',t('nav.tickets')],
+          hasService && ['service','build',t('nav.maintenance')]
+        ])}
+        <div id="ad-tab-overview">
+          ${lifeHtml}
+          ${sec(t('hw.d.secOverview'), null, overviewHtml)}
+          ${String(x.notes || '').trim() ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secNote'))}</strong></div>
+            <div class="ad-note">${esc(String(x.notes).trim())}</div></section>` : ''}
+          ${events.length ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('ws.timeline'))}</strong></div><div class="ad-timeline">${timeline}</div></section>` : ''}
+        </div>
+        ${technical ? `<div id="ad-tab-specs">${technical}</div>` : ''}
+        <div id="ad-tab-history">
+          <section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('common.history'))}</strong><span>${esc(t('hw.d.historySub'))}</span></div>
+          <div class="ad-timeline">${historyHtml}</div></section>
+        </div>
+          ${tickets ? `<div id="ad-tab-tickets"><section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('tk.relatedTickets'))}</strong></div><div id="ad-tickets"></div></section></div>` : ''}
+        ${hasService ? `<div id="ad-tab-service">
+          ${canReadRepairs ? `<section class="ad-sec" id="ad-repairs"><div class="ad-sec-head"><strong>${esc(t('hw.d.secRepair'))}</strong></div>
+            <div class="ad-timeline">${repairError?esc(t('common.error')):repairHtml}</div></section>` : ''}
+          ${repairDocs.length || fileError ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('common.documents'))}</strong></div>
+            ${fileError?esc(t('common.error')):docInlineLinks(repairDocs,{canDownload:canDownloadDocs,viewAttr:'data-mdoc-dl'})}</section>` : ''}
+        </div>` : ''}
       </div>`,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
@@ -2028,25 +2035,9 @@ async function showAssetDetail(id, onChange) {
       }));
       $('#ad-qr', overlay).addEventListener('click', () => showQrModal(x));
       $('#ad-label', overlay).addEventListener('click', () => printAssetLabels([x]));
-      // Related service-desk tickets (module-gated) — filled async; row → open in Service Desk.
-      const tbox = $('#ad-tickets', overlay);
-      if (tbox) {
-        api('/tickets?assetId=' + encodeURIComponent(x.id)).then((list) => {
-          const arr = Array.isArray(list) ? list : [];
-          if (!arr.length) { tbox.innerHTML = `<div class="ad-empty-block">${esc(t('tk.noneForAsset'))}</div>`; return; }
-          tbox.innerHTML = arr.map((tk) => `
-            <div class="ad-timeline-item ad-ticket-row" data-tk="${esc(tk.id)}" style="cursor:pointer">
-              <div class="ad-timeline-when mono">${esc(tk.number)}</div>
-              <div class="ad-timeline-body">
-                <span class="pill ${TK_STATUS_PILL[tk.status] || 'pill-slate'}">${esc(tkStatusLabel(tk.status))}</span>
-                <span>${esc(tk.subject)}</span>
-              </div>
-            </div>`).join('');
-          tbox.querySelectorAll('.ad-ticket-row').forEach((r) => r.addEventListener('click', () => {
-            closeModal(); location.hash = '#/tickets?open=' + r.dataset.tk;
-          }));
-        }).catch(() => { tbox.innerHTML = ''; });
-      }
+      Profile360.mount(overlay);
+      Profile360.tickets($('#ad-tickets',overlay),'assetId='+encodeURIComponent(x.id),'tk.noneForAsset');
+      $('[data-target="asset-person"]',overlay)?.addEventListener('click',()=>showEmployeeDetail(person,true));
       // Attached repair paperwork: click → view inline in a new tab.
       overlay.querySelectorAll('[data-mdoc-dl]').forEach((a) => a.addEventListener('click', (e) => {
         e.preventDefault();
