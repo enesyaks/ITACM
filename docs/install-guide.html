@@ -310,7 +310,7 @@
         <div><div class="eyebrow">${esc(d.eyebrow)}</div><h1>${esc(d.title)}</h1><p class="lede">${esc(d.lede)}</p>
           <div class="buttons"><a class="start" href="#steps">${u[0]} <span>↓</span></a></div>
         </div>
-        <div class="shot"><video controls playsinline preload="none" aria-label="${u[5]}" poster="./media/cover-${media}.jpg" src="./media/itacm-${media}.mp4"></video></div>
+        <div class="shot"><video controls muted playsinline loop preload="metadata" ${matchMedia('(prefers-reduced-motion: reduce)').matches?'':'autoplay'} aria-label="${u[5]}" poster="./media/cover-${media}.jpg" src="./media/itacm-${media}.mp4"></video></div>
       </header>
       <section class="tools"><b>${esc(d.prereqTitle)}</b><span>Git</span><span>Node.js ≥ 22.13 + npm</span><span>Docker + Compose</span><span>${esc(d.p2t)} <small>${esc(d.p2tag)}</small></span></section>
       <div class="bar" id="steps"><h2>${esc(d.stepsLabel)}</h2><output></output></div>

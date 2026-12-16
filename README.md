@@ -28,9 +28,7 @@ Track a device from registration to handover, resolve employee requests and revi
 
 <br />
 
-[![Watch the product tour](docs/media/cover-en.jpg)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
-
-[**Watch the product tour**](https://enesyaks.github.io/ITACM/media/itacm-en.mp4) · [Download MP4](https://github.com/enesyaks/ITACM/releases/download/v1.12.0/itacm-en.mp4) · 36 seconds · Demo data
+[![Watch the product tour](docs/media/tour-en.webp)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
 
 </div>
 
