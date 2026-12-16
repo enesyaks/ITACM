@@ -6,6 +6,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.1] — 2026-12-16
+
+- Update the locked semver dependency to 7.8.6.
+- Complete missing locale entries and check all 12 languages for missing values and placeholder mismatches.
+- Allow a handover for an employee with only mobile lines. Prevent printing an incomplete current inventory.
+- Add a guided installation page with a product tour and separate local, TLS and Cloudflare commands.
+
 ## [1.12.0] — 2026-12-16
 
 ### Service desk and approvals
