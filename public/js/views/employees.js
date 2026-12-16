@@ -677,7 +677,7 @@ async function showEmployeeDetail(emp) {
         ${info(t('hr.manager'),emp.effectiveManager?.fullName)}
         ${canCost && !inventoryIncomplete && assets.length && assets.every(x=>x.cost!=null) && !(assetsRes.total>assets.length)?info(t('ws.value'),fmtMoney(cost)):''}
         ${canViewInventory && Auth.canIamOp('employee','export') && !inventoryIncomplete ? `<button class="btn btn-outline" id="ws-export"><span class="ms">download</span> CSV</button>`:''}
-        ${canViewInventory && inventoryIncomplete && Auth.canIamOp('employee','export') ? `<div class="cell-sub" role="status">${esc(t('emp.partialList'))}</div>` : ''}
+        ${canViewInventory && inventoryIncomplete ? `<div class="cell-sub" role="status">${esc(t('emp.partialList'))}</div>` : ''}
       </div>
       ${canTickets?'<div id="ws-tickets" class="ws-profile"></div>':''}
       <div class="tabs">
@@ -815,7 +815,7 @@ async function showEmployeeDetail(emp) {
         : `<small class="cell-sub">${esc(t('ops.locked'))}</small>`)
         : emp.hasPortalAccess === false && emp.email && emp.status === 'Active' && Auth.canIam('user_management','create')
           ? `<button class="btn btn-outline" id="emp-grant-access"><span class="ms">key</span> ${esc(t('emp.grantAccess'))}</button>` : ''}
-      ${canGenerateForm ? `<button class="btn btn-primary" id="emp-print-current" ${assets.length === 0 ? 'disabled' : ''}>
+      ${canGenerateForm && canViewInventory ? `<button class="btn btn-primary" id="emp-print-current" ${inventoryIncomplete || (!assets.length && !lines.length) ? 'disabled' : ''}>
         <span class="ms">print</span> ${esc(t('ws.currentForm'))}</button>` : ''}`,
     onMount(overlay) {
       $('#ws-export',overlay)?.addEventListener('click',exportInventory);
@@ -1068,7 +1068,7 @@ async function showEmployeeDetail(emp) {
           category: a.category,
           serialNumber: a.serialNumber,
           macAddress: a.macEthernet || a.macWifi || null,
-          conditionNote: 'In use / Kullanımda',
+          conditionNote: t('co.colUsage'),
         }));
         const lineItems = (lines || []).map((l) => ({
           kind: 'line',
@@ -1077,7 +1077,7 @@ async function showEmployeeDetail(emp) {
           operator: l.operator,
           plan: l.plan,
           simSerial: l.simSerial,
-          conditionNote: 'In use / Kullanımda',
+          conditionNote: t('co.colUsage'),
         }));
         printHandover({
           id: emp.id,

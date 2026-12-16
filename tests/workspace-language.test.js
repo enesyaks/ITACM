@@ -7,8 +7,7 @@ const audit = require('../scripts/check-translations');
 test('language keys exist and localized substitutions match English', () => {
   const result = audit();
   assert.ok(result.keys > 2500);
-  assert.equal(result.fallback.en, 0);
-  assert.equal(result.fallback.tr, 0);
+  for (const [lang, count] of Object.entries(result.fallback)) assert.equal(count, 0, lang);
   for (const k of ['duplicates', 'missing', 'placeholders']) assert.deepEqual(result[k], []);
 });
 

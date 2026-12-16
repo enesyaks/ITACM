@@ -51,6 +51,6 @@ function audit() {
 if (require.main === module) {
   const result = audit();
   console.log(JSON.stringify(result, null, 2));
-  if (result.duplicates.length || result.placeholders.length || result.missing.length) process.exitCode = 1;
+  if (result.duplicates.length || result.placeholders.length || result.missing.length || Object.values(result.fallback).some(Boolean)) process.exitCode = 1;
 }
 module.exports = audit;
