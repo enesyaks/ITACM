@@ -28,9 +28,9 @@ Bir cihazın kaydından çalışana teslimine, destek talebinden sözleşme yeni
 
 <br />
 
-[![Türkçe tanıtım videosunu izle](docs/media/cover-tr.jpg)](docs/media/itacm-tr.mp4)
+[![Türkçe tanıtım videosunu izle](docs/media/cover-tr.jpg)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
-[**Türkçe tanıtım videosunu izle**](https://github.com/enesyaks/ITACM/releases/download/v1.12.0/itacm-tr.mp4) · 36 saniye · MP4 · Demo verileri
+[**Türkçe tanıtım videosunu izle**](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4) · [MP4 indir](https://github.com/enesyaks/ITACM/releases/download/v1.12.0/itacm-tr.mp4) · 36 saniye · Demo verileri
 
 </div>
 
