@@ -6,7 +6,18 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.12.1] — 2026-12-16
+## [1.13.0] — 2026-12-16
+
+### Device and Employee 360°
+
+- Open the assigned employee from a device or inspect a device from an employee profile. Close the detail panel to return to the previous record.
+- Review warranty, book value, lifecycle history, linked tickets and repair records in the device profile.
+- Search long equipment lists by asset tag, model or serial number. On narrow screens, assigned devices, infrastructure and mobile lines appear as cards.
+- Navigate profile tabs with the keyboard and see pending handover acknowledgements and scheduled onboarding in the employee profile.
+
+### Documentation and fixes
+
+- Play a silent product preview in both READMEs and open the full video with a click.
 
 - Update the locked semver dependency to 7.8.6.
 - Complete missing locale entries and check all 12 languages for missing values and placeholder mismatches.
