@@ -93,6 +93,8 @@
   }
 
   const QUICK_PROMPT_KEYS = [
+    { icon: 'summarize', key: 'ai.qpWeekly' },
+    { icon: 'event_repeat', key: 'ai.qpRenew' },
     { icon: 'inventory_2', key: 'ai.qpStock' },
     { icon: 'bar_chart', key: 'ai.qpLocationDist' },
     { icon: 'assignment_turned_in', key: 'ai.qpContracts' },

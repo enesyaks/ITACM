@@ -51,12 +51,13 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
     throw HttpError.badRequest('Basket contains an invalid lineId');
   }
 
-  // Loaded before the transaction opens: resolving the letterhead inside it
-  // would take a second pool connection while one is already held, which is how
-  // a busy pool deadlocks against itself.
-  const groupSettings = await require('./settingsService').getSettings().catch(() => null);
+  // An onboarding already holds a connection and has loaded its settings.
+  // Never open a nested transaction or borrow a second pool connection here.
+  if (opts.client) return writeReceipt(opts.client, opts.groupSettings);
+  const settings = await require('./settingsService').getSettings();
+  return withTransaction((client) => writeReceipt(client, settings));
 
-  return withTransaction(async (t) => {
+  async function writeReceipt(t, groupSettings) {
     const empRes = await t.query('SELECT * FROM employees WHERE id = $1 FOR UPDATE', [employeeId]);
     const employee = empRes.rows[0];
     if (!employee) throw HttpError.notFound(`Employee ${employeeId} not found`);
@@ -261,8 +262,7 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
     // group company or the company is renamed.
     const headerCompanyId = employee.company_id || null;
     const branding = await require('./companyService')
-      .resolveBranding(headerCompanyId, groupSettings, { client: t })
-      .catch(() => null);
+      .resolveBranding(headerCompanyId, groupSettings, { client: t });
 
     const ackToken = require('crypto').randomBytes(24).toString('hex');
     const handoverRes = await t.query(
@@ -290,7 +290,7 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
       ownerCompanyIds: [...new Set(receiptItems.map((i) => i.ownerCompanyId).filter(Boolean))],
       items: receiptItems,
     };
-  });
+  }
 }
 
 async function getHandover(handoverId) {
@@ -308,7 +308,7 @@ async function getHandover(handoverId) {
   return redactHandoverSecrets(mapRow(rows[0]));
 }
 
-async function listHandovers({ employeeId, companyId, limit = 50 } = {}) {
+async function listHandovers({ employeeId, companyId, limit = 50, offset = 0 } = {}) {
   const params = [];
   const conds = [];
   if (employeeId) {
@@ -324,11 +324,12 @@ async function listHandovers({ employeeId, companyId, limit = 50 } = {}) {
     else { params.push(companyId); conds.push(`company_id = $${params.length}`); }
   }
   const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
-  params.push(Math.min(Number(limit) || 50, 200));
+  const start = Number(offset);
+  params.push(Math.min(Number(limit) || 50, 200), Number.isSafeInteger(start) && start > 0 ? start : 0);
   const { rows } = await query(
     `SELECT handovers.*,
             (SELECT c.name FROM companies c WHERE c.id = handovers.company_id) AS company_name
-       FROM handovers ${where} ORDER BY transaction_date DESC LIMIT $${params.length}`,
+       FROM handovers ${where} ORDER BY transaction_date DESC, id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
   return mapRows(rows).map(redactHandoverSecrets);

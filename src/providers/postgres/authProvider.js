@@ -839,7 +839,6 @@ async function createItUser({ username, email, password, role, employeeId }, act
         await ensureEmployeeForEmail({
           fullName: name,
           email: u.email,
-          department: 'IT',
           title: role,
         });
       } catch (twinErr) {
@@ -887,7 +886,6 @@ async function upsertAdminTx(client, { username, email, password }) {
     await ensureEmployeeForEmail({
       fullName: username,
       email: u.email,
-      department: 'IT',
       title: 'Owner',
     });
   } catch (twinErr) {
@@ -1074,7 +1072,9 @@ async function setUserStatus(uid, status, actor) {
     const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner' AND status = 'Active'`);
     if (rows[0].n <= 1) throw HttpError.conflict('Cannot disable the last active Owner');
   }
-  await query('UPDATE users SET status = $2 WHERE id = $1', [uid, status]);
+  await query(`UPDATE users SET status = $2,
+    sessions_revoked_at = CASE WHEN $2 = 'Disabled' THEN now() ELSE sessions_revoked_at END
+    WHERE id = $1`, [uid, status]);
   await logAdminAction(target, status === 'Disabled' ? 'disabled' : 'enabled', actor.username || actor.email);
   return { uid, status };
 }

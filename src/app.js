@@ -28,13 +28,13 @@ function createApp() {
   })();
 
   // Baseline security headers (no external dependency needed). CSP allows
-  // only our own code plus Google Fonts. blob: is required so authenticated
+  // our own scripts and bundled fonts. blob: is required so authenticated
   // document previews (PDF iframe / image) can render from createObjectURL.
   const CSP = [
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    'font-src https://fonts.gstatic.com',
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
     "img-src 'self' data: blob:",
     "media-src 'self' blob: https:",
     "frame-src 'self' blob: https://www.youtube-nocookie.com",
@@ -145,6 +145,7 @@ function createApp() {
   // Long max-age is safe because every script/style is loaded with a ?v=
   // cache-buster that is bumped on release; index.html holds those pointers and
   // must therefore always be revalidated, or clients pin an old bundle forever.
+  app.get('/js/vendor/exceljs.min.js', (req,res) => res.sendFile(require.resolve('@andreeewill/exceljs/dist/exceljs.min.js')));
   app.use(express.static(PUBLIC_DIR, {
     maxAge: '30d',
     setHeaders(res, filePath) {

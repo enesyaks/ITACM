@@ -55,7 +55,6 @@ async function getMyZimmet(user) {
       await ensureEmployeeForEmail({
         fullName: (user && (user.username || user.name)) || email,
         email,
-        department: 'IT',
         title: user.role,
       });
     } catch (err) {

@@ -190,12 +190,12 @@ function bindView(el, handler) {
 function fmtDate(v) {
   if (!v) return '—';
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);
-  return isNaN(d) ? '—' : d.toLocaleDateString();
+  return isNaN(d) ? '—' : d.toLocaleDateString(i18nLang(), typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? {timeZone:'UTC'} : undefined);
 }
 function fmtDateTime(v) {
   if (!v) return '—';
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);
-  return isNaN(d) ? '—' : d.toLocaleString();
+  return isNaN(d) ? '—' : d.toLocaleString(i18nLang());
 }
 
 /* ---- toasts ---- */
@@ -208,19 +208,34 @@ function toast(message, type = 'info') {
 }
 
 /* ---- modals ---- */
-function openModal({ title, body, foot, wide, xwide, onMount, onClose, dismissible = true, stack = false, icon }) {
+// Keep Tab inside the topmost dialog without taking focus from its own widgets.
+function containDialogTab(e, dialog) {
+  if (e.key !== 'Tab' || e.defaultPrevented) return;
+  const stops = $$('button, input, textarea, select, a[href], [tabindex], [contenteditable="true"]', dialog)
+    .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]')
+      && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+  const edge = e.shiftKey ? stops[0] : stops.at(-1);
+  if (!edge || document.activeElement === edge || !dialog.contains(document.activeElement)
+      || (e.shiftKey && document.activeElement === dialog)) {
+    e.preventDefault();
+    ((e.shiftKey ? stops.at(-1) : stops[0]) || dialog).focus();
+  }
+}
+
+function openModal({ title, body, foot, drawer = false, wide, xwide, onMount, onClose, dismissible = true, stack = false, icon }) {
   if (!stack) closeModal(true);
   const overlay = document.createElement('div');
-  overlay.className = 'modal-overlay' + (stack ? ' modal-stacked' : '');
+  overlay._returnFocus = document.activeElement;
+  overlay.className = 'modal-overlay' + (drawer ? ' ws-drawer' : '') + (stack ? ' modal-stacked' : '');
   if (!dismissible) overlay.classList.add('modal-locked');
   const sizeClass = xwide ? ' modal-xl' : (wide ? ' modal-lg' : '');
   // body/foot are templates built by callers; all dynamic values inside them
   // are esc()-encoded at the call site.
   overlay.innerHTML = `
-    <div class="modal${sizeClass}" role="dialog" aria-modal="true">
+    <div class="modal${sizeClass}" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(title)}">
       <div class="modal-head">
         <h3>${icon ? `<span class="ms">${esc(icon)}</span> ` : ''}${esc(title)}</h3>
-        ${dismissible ? '<button type="button" class="modal-close" data-close aria-label="Close">×</button>' : ''}
+        ${dismissible ? `<button type="button" class="modal-close" data-close aria-label="${esc(t('common.close'))}">×</button>` : ''}
       </div>
       <div class="modal-body">${body == null ? '' : body}</div>
       ${foot ? `<div class="modal-foot">${foot}</div>` : ''}
@@ -248,10 +263,11 @@ function openModal({ title, body, foot, wide, xwide, onMount, onClose, dismissib
     if (e.target === overlay && backdropPointerDown) closeModal();
     backdropPointerDown = false;
   });
+  const dialog = overlay.querySelector('[role="dialog"]');
   const onKey = (e) => {
+    if (e.defaultPrevented || $('#modal-root')?.lastElementChild !== overlay) return;
+    if (e.key === 'Tab') return containDialogTab(e, dialog);
     if (e.key !== 'Escape' || !dismissible) return;
-    const top = $('#modal-root')?.lastElementChild;
-    if (top !== overlay) return;
     e.preventDefault();
     closeModal();
   };
@@ -267,6 +283,7 @@ function openModal({ title, body, foot, wide, xwide, onMount, onClose, dismissib
   const root = $('#modal-root');
   if (!root) return overlay;
   root.appendChild(overlay);
+  dialog.focus({ preventScroll: true });
   if (onMount) {
     try { onMount(overlay); } catch (err) {
       console.error(err);
@@ -286,7 +303,11 @@ function closeModal(all = false) {
       open._onCloseCleanup = null;
       try { fn(); } catch { /* ignore */ }
     }
+    const previous = open._returnFocus;
     open.remove();
+    if (previous?.isConnected && document.activeElement === document.body) {
+      previous.focus({ preventScroll: true });
+    }
   };
   if (all) {
     while (root.firstElementChild) closeOne(root.lastElementChild);
@@ -1064,7 +1085,7 @@ function bindDebouncedSearch(input, { getValue, apply, delay = 400 } = {}) {
     const committed = String(typeof getValue === 'function' ? (getValue() || '') : '').trim();
     if (liveTrim !== committed && typeof apply === 'function') {
       setTimeout(() => {
-        if (String(input.value || '').trim() === liveTrim) apply(liveTrim);
+        if (input.isConnected && String(input.value || '').trim() === liveTrim) apply(liveTrim);
       }, delay);
     }
   }
@@ -1079,6 +1100,7 @@ function bindDebouncedSearch(input, { getValue, apply, delay = 400 } = {}) {
     };
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (!input.isConnected) return;
       const next = String(input.value || '').trim();
       const cur = String(typeof getValue === 'function' ? (getValue() || '') : '').trim();
       if (next === cur) return;
@@ -1465,10 +1487,16 @@ function columnPicker({ storageKey, columns, onChange } = {}) {
   // persist under one key. A legacy value (array of visible keys) still loads.
   let order;
   let visible;
+  let pinned = null;
+  let widths = {};
+  const legacy = storageKey;
+  storageKey += ':' + (Auth.profile?.uid || Auth.profile?.id || 'guest');
   try {
-    const raw = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    const raw = JSON.parse(localStorage.getItem(storageKey) || localStorage.getItem(legacy) || 'null');
     if (Array.isArray(raw)) { visible = new Set(raw); order = defaultOrder(); }
     else if (raw && typeof raw === 'object') {
+      pinned = byKey.has(raw.pinned) ? raw.pinned : null;
+      widths = raw.widths && typeof raw.widths === 'object' ? raw.widths : {};
       visible = new Set(Array.isArray(raw.v) ? raw.v : [...defaultVisible()]);
       order = Array.isArray(raw.o) ? raw.o.filter((k) => byKey.has(k)) : defaultOrder();
     } else { visible = defaultVisible(); order = defaultOrder(); }
@@ -1477,15 +1505,21 @@ function columnPicker({ storageKey, columns, onChange } = {}) {
   order = order.filter((k) => byKey.has(k));
   all.forEach((c) => { if (c.mandatory) visible.add(c.key); }); // mandatory can't be off
 
-  const save = () => { try { localStorage.setItem(storageKey, JSON.stringify({ v: [...visible], o: order })); } catch { /* private mode */ } };
+  const save = () => { try { localStorage.setItem(storageKey, JSON.stringify({ v: [...visible], o: order, pinned, widths })); } catch { /* private mode */ } };
   const ordered = () => order.map((k) => byKey.get(k)).filter(Boolean);
-  const visibleColumns = () => ordered().filter((c) => visible.has(c.key));
+  const visibleColumns = () => ordered().filter((c) => visible.has(c.key))
+    .sort((a,b)=>Number(b.key===pinned)-Number(a.key===pinned));
+  const width = c => Math.max(80,Math.min(600,parseInt(widths[c.key],10)||0));
+  const attrs = c => (pinned===c.key?' data-frozen':'') +
+    (widths[c.key] ? ` style="width:${width(c)}px;min-width:${width(c)}px;max-width:${width(c)}px"` : '');
   const stripTags = (html) => String(html == null ? '' : html).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
   const rowHtml = (c) => `<div class="col-picker-row" draggable="true" data-colkey="${esc(c.key)}">
       <span class="ms col-grip" aria-hidden="true">drag_indicator</span>
       <input type="checkbox" data-colcb="${esc(c.key)}" ${visible.has(c.key) ? 'checked' : ''} ${c.mandatory ? 'disabled' : ''}>
-      <span>${esc(c.label)}</span></div>`;
+      <span class="grow">${esc(c.label)}</span>
+      <input type="number" min="80" max="600" step="10" aria-label="${esc(c.label+' · '+t('ws.width'))}" data-width="${esc(c.key)}" placeholder="px" value="${widths[c.key]?width(c):''}">
+      <button type="button" class="icon-btn" data-pin="${esc(c.key)}" aria-label="${esc(c.label+' · '+t('ws.pin'))}" aria-pressed="${pinned===c.key}"><span class="ms">push_pin</span></button></div>`;
 
   return {
     visibleColumns,
@@ -1517,8 +1551,22 @@ function columnPicker({ storageKey, columns, onChange } = {}) {
       pop.addEventListener('click', (e) => e.stopPropagation());
       document.addEventListener('click', () => { pop.classList.add('hidden'); syncOpen(); });
 
+      list.addEventListener('click',e=>{
+        const pin=e.target.closest('[data-pin]');
+        if(!pin)return;
+        pinned=pinned===pin.dataset.pin?null:pin.dataset.pin;
+        if(pinned) visible.add(pinned);
+        list.innerHTML=ordered().map(rowHtml).join('');
+        save(); onChange?.();
+      });
       // Show / hide a column.
       list.addEventListener('change', (e) => {
+        if (e.target.matches('[data-width]')) {
+          const k=e.target.dataset.width;
+          if(e.target.value) e.target.value=widths[k]=Math.min(600,Math.max(80,Number(e.target.value)));
+          else delete widths[k];
+          save();onChange?.();return;
+        }
         const cb = e.target.closest('[data-colcb]');
         if (!cb) return;
         if (cb.checked) visible.add(cb.dataset.colcb); else visible.delete(cb.dataset.colcb);
@@ -1557,7 +1605,7 @@ function columnPicker({ storageKey, columns, onChange } = {}) {
 
       const reset = pop.querySelector('[data-colreset]');
       if (reset) reset.addEventListener('click', () => {
-        order = defaultOrder();
+        order = defaultOrder(); pinned=null; widths={};
         visible = defaultVisible();
         list.innerHTML = ordered().map(rowHtml).join('');
         save();
@@ -1569,12 +1617,12 @@ function columnPicker({ storageKey, columns, onChange } = {}) {
     headerCells(sortState = {}) {
       return visibleColumns().map((c) => (c.sortKey
         ? tableSortTh(c.sortKey, c.label, { sort: sortState.sort, order: sortState.order, extraClass: c.thClass || '' })
-        : `<th class="${esc(c.thClass || '')}">${esc(c.label)}</th>`)).join('');
+        : `<th class="${esc(c.thClass || '')}">${esc(c.label)}</th>`).replace('<th', '<th'+attrs(c))).join('');
     },
 
     /** <td> cells for one row. */
     bodyCells(row) {
-      return visibleColumns().map((c) => `<td class="${esc(c.tdClass || '')}">${c.render ? c.render(row) : ''}</td>`).join('');
+      return visibleColumns().map((c) => `<td${attrs(c)} class="${esc(c.tdClass || '')}">${c.render ? c.render(row) : ''}</td>`).join('');
     },
 
     /** { head:[labels], rows:[[cell,…]] } for CSV export of the visible columns. */

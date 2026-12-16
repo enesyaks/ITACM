@@ -67,6 +67,8 @@ function sdobLocate(target, onRestore) {
     const el = document.querySelector(target.selector) || document.querySelector(navFallback);
     if (!el) { if (tries < 12) setTimeout(tick, 150); else restore(); return; }
     try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+    const settings=el.closest('.desk-config');
+    if(settings)settings.open=true;
     el.classList.add('sdob-locate-pulse');
     const tag = document.createElement('div');
     tag.className = 'sdob-locate-tag';

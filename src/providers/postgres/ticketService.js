@@ -80,9 +80,11 @@ async function getSlaConfig() {
 async function saveSlaConfig(input) {
   const out = {};
   for (const p of PRIORITY_ORDER) {
-    const d = SLA_TARGETS[p];
-    const o = (input && input[p]) || {};
-    out[p] = { responseMins: sanitizeMins(o.responseMins, d.responseMins), resolveMins: sanitizeMins(o.resolveMins, d.resolveMins) };
+    const { responseMins, resolveMins } = input?.[p] || {};
+    if (![responseMins, resolveMins].every(n => Number.isInteger(n) && n >= 1 && n <= 100000)) {
+      throw HttpError.badRequest(`Invalid SLA minutes for ${p}`);
+    }
+    out[p] = { responseMins, resolveMins };
     if (out[p].responseMins > out[p].resolveMins) {
       throw HttpError.badRequest(`${p}: first-response target cannot exceed the resolution target`);
     }
@@ -110,7 +112,7 @@ function legState(dueAt, doneAt, open, pausedAt) {
   if (!open) return { state: 'na', dueAt }; // closed/cancelled without ever completing this leg
   if (pausedAt) {
     const rem = due - new Date(pausedAt).getTime();
-    return { state: 'paused', dueAt, remainingMs: rem > 0 ? rem : 0 };
+    return rem < 0 ? { state: 'breached', dueAt } : { state: 'paused', dueAt, remainingMs: rem };
   }
   const now = Date.now();
   return now > due ? { state: 'breached', dueAt } : { state: 'due', dueAt, remainingMs: due - now };
@@ -206,15 +208,23 @@ function sanitizeDays(x) {
 
 async function saveWorkflow(input) {
   const transitions = sanitizeTransitions((input && input.transitions) || input || {});
-  const autoCloseResolvedDays = sanitizeDays(input && input.autoCloseResolvedDays);
-  // Guardrail: every non-terminal status needs at least one way out, or a ticket
-  // could get stuck forever. Terminal states (resolved/closed/cancelled) may be
-  // dead-ends by design, so they're exempt.
-  for (const from of STATUS_ORDER) {
-    if (!TERMINAL.has(from) && transitions[from].length === 0) {
-      throw HttpError.badRequest(`Status "${from}" has no outgoing transition — a ticket would get stuck there`);
+  const autoCloseResolvedDays = input?.autoCloseResolvedDays ?? 0;
+  if (!Number.isInteger(autoCloseResolvedDays) || autoCloseResolvedDays < 0 || autoCloseResolvedDays > 365) {
+    throw HttpError.badRequest('Auto-close days must be an integer from 0 to 365');
+  }
+  if (autoCloseResolvedDays && !transitions.resolved.includes('closed')) {
+    throw HttpError.badRequest('Auto-close requires the resolved to closed transition');
+  }
+  // A nonempty row can still be trapped inside a cycle. Work back from all final states.
+  const reachable = new Set(TERMINAL);
+  for (let previous = -1; previous !== reachable.size;) {
+    previous = reachable.size;
+    for (const from of STATUS_ORDER) {
+      if (transitions[from].some(to => reachable.has(to))) reachable.add(from);
     }
   }
+  const blocked = STATUS_ORDER.filter(s => !reachable.has(s));
+  if (blocked.length) throw HttpError.badRequest('No path to a final state: ' + blocked.join(', '));
   await query('UPDATE app_settings SET ticket_workflow_json = $1::jsonb WHERE id = 1', [JSON.stringify({ transitions, autoCloseResolvedDays })]);
   _wfCache = null;
   return getWorkflow();
@@ -229,10 +239,11 @@ async function sweepAutoCloseResolved() {
   try {
     const wf = await getWorkflow();
     const days = wf.autoCloseResolvedDays;
-    if (!days) return 0;
+    if (!days || !wf.transitions.resolved.includes('closed')) return 0;
     const { rows } = await query(
-      `UPDATE tickets SET status='closed', closed_at=now(), updated_at=now()
-        WHERE status='resolved' AND resolved_at IS NOT NULL AND resolved_at < now() - ($1 || ' days')::interval
+      `UPDATE tickets t SET status='closed', closed_at=now(), updated_at=now()
+        WHERE status='resolved' AND ${cleared}
+          AND impact IS NOT NULL AND NULLIF(trim(category),'') IS NOT NULL AND assignee_user_id IS NOT NULL AND resolved_at IS NOT NULL AND resolved_at < now() - ($1 || ' days')::interval
         RETURNING id`,
       [String(days)]
     );
@@ -276,7 +287,8 @@ const SELECT_COLS = `
   t.assignee_user_id AS "assigneeUserId", au.username AS "assigneeName",
   t.asset_id AS "assetId", a.asset_tag AS "assetTag",
   t.problem_id AS "problemId", pr.number AS "problemNumber", pr.title AS "problemTitle",
-  ar.status AS "approvalStatus", ar.approver_name AS "approvalApprover", ar.history AS "approvalHistory",
+  CASE WHEN ar.status='pending' AND ar.approver_employee_id IS NULL AND ar.step_state IS NULL
+    THEN 'waiting' ELSE ar.status END AS "approvalStatus" , ar.approver_name AS "approvalApprover", ar.history AS "approvalHistory",
   t.created_by_name AS "createdByName",
   t.resolution_code AS "resolutionCode", t.resolution_note AS "resolutionNote",
   t.csat_rating AS "csatRating", t.csat_comment AS "csatComment",
@@ -305,31 +317,11 @@ async function employeeForUser(user) {
   return rows[0] || null;
 }
 
-/**
- * Open the approval a request template requires for a just-created ticket, if any.
- * Shared by the portal (createMyTicket) and staff (createTicket) paths. Amount-
- * gated: below the template threshold the fixed emp: approvers are dropped. No-op
- * when the template has no chain or the ticket has no requester to route from.
- */
-async function applyTemplateApproval(ticket, template, { amount, requesterEmployeeId, requesterName } = {}) {
-  if (!template || !Array.isArray(template.approvalLevels) || !template.approvalLevels.length) return;
-  // A template that carries an approval chain and then opens none must say so
-  // on the ticket. Silence here reads as "approved" or "nobody needed to sign",
-  // and the operator has no way to tell a switched-off module from a chain that
-  // worked — the manual "send to approval" path already refuses loudly; this
-  // path used to just return.
-  const skipped = (why) => logActivity(ticket.id, { name: 'system' }, 'approval_skipped', why).catch(() => {});
-  if (!requesterEmployeeId) {
-    await skipped(`${template.name}: no approval requested — the ticket has no requester to route it from`);
-    return;
-  }
-  const approvalCfg = await require('./approvalService').getConfig().catch(() => ({ enabled: false }));
-  if (!approvalCfg.enabled) {
-    await skipped(`${template.name}: no approval requested — request approvals are switched off (Request templates → Enable request approvals)`);
-    return;
-  }
+// Resolve outside the transaction, insert both records on the same connection.
+async function prepareApproval(template, amount, requesterEmployeeId, ticketId, number, subject) {
+  if (!template?.approvalLevels?.length) return null;
   const amt = Number(amount);
-  const hasAmount = Number.isFinite(amt) && amt >= 0;
+  const hasAmount = amount != null && String(amount).trim() !== '' && Number.isFinite(amt) && amt >= 0;
   let levels = template.approvalLevels;
   // A fixed approver (emp:<uuid> — e.g. finance sign-off) may be dropped ONLY when
   // the requester-declared amount is present AND provably below the threshold.
@@ -340,28 +332,30 @@ async function applyTemplateApproval(ticket, template, { amount, requesterEmploy
     if (belowThreshold) levels = levels.filter((l) => !(typeof l === 'string' && l.startsWith('emp:')));
   }
   if (!levels.length) return;
-  const approval = await require('./approvalService').createRequest({
-    type: 'ticket_request',
-    requesterEmployeeId,
-    requesterName: requesterName || null,
-    payload: { ticketId: ticket.id, amount: hasAmount ? amt : null },
-    resourceRef: ticket.number,
-    summary: `${template.name}: ${ticket.subject}${hasAmount ? ` — ₺${amt.toLocaleString('tr-TR')}` : ''}`,
-    levels,
-  }).catch((err) => {
-    // Don't fail silently: a chain that should exist but couldn't be opened must be
-    // visible, not swallowed into an unapproved ticket.
-    console.error('[tickets] approval chain could not be opened for', ticket.number, '-', err && err.message);
-    return { required: false, error: true };
+  const requester = requesterEmployeeId && (await query('SELECT full_name FROM employees WHERE id=$1', [requesterEmployeeId])).rows[0];
+  const approvals = require('./approvalService');
+  if (!requester && await approvals.isEnabled()) throw HttpError.badRequest('Select a requester for this approval template');
+  const {currency, language} = hasAmount ? await require('./settingsService').getSettings() : {};
+  const displayAmount = hasAmount ? amt.toLocaleString(language, {style:'currency', currency}) : '';
+  return approvals.createRequest({
+    type: 'ticket_request', requesterEmployeeId, requesterName: requester?.full_name,
+    payload: { ticketId, currency, amount: hasAmount ? amt : null }, resourceRef: number,
+    summary: `${template.name}: ${subject}${hasAmount ? ` — ${displayAmount}` : ''}`,
+    levels, hold: true, prepare: true,
   });
-  if (approval && approval.required && approval.request) {
-    await query('UPDATE tickets SET approval_request_id = $1 WHERE id = $2', [approval.request.id, ticket.id]);
-    logActivity(ticket.id, { name: 'system' }, 'approval_requested', `Pending ${levels.join(' → ')}`).catch(() => {});
-  } else if (approval && !approval.error) {
-    // The module is on and the chain exists, but no step resolved to a person —
-    // typically a requester with no manager and a department with none either.
-    await skipped(`${template.name}: no approval requested — nobody could be resolved for ${levels.join(' → ')}; check the requester's manager and department manager`);
-  }
+}
+
+async function recordRoutedStep(id) {
+  await logActivity(id, { name: 'system' }, 'approval_requested', 'Approver assigned after organization update');
+}
+
+const cleared = `(t.approval_request_id IS NULL OR EXISTS
+  (SELECT 1 FROM approval_requests a WHERE a.id=t.approval_request_id AND a.status='approved'))`;
+
+async function requireApproval(run, approvalId) {
+  if (!approvalId) return;
+  const result = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='approved'", [approvalId]);
+  if (!result.rowCount) throw HttpError.badRequest('Approval required before resolution', { code: 'ticket_approval_required' });
 }
 
 /**
@@ -418,6 +412,24 @@ async function applyRules(ticket, ctx, a) {
       const due = slaDueDates(await getSlaConfig(), nextPriority, ticket.createdAt);
       set('response_due_at', due.responseDueAt);
       set('resolve_due_at', due.resolveDueAt);
+    }
+    if (act.balanceTeam) {
+      // Serialize concurrent rule assignments, counting only still-open tickets.
+      const owner = await withTransaction(async c => {
+        await c.query("SELECT pg_advisory_xact_lock(hashtext('itacm:ticket-balance'))");
+        const team = act.balanceTeam === 'helpdesk' ? null : act.balanceTeam;
+        const { rows } = await c.query(`SELECT u.id FROM users u
+          LEFT JOIN tickets t ON t.assignee_user_id=u.id AND t.status NOT IN ('closed','cancelled','resolved')
+          WHERE u.status='Active' AND (($1::uuid IS NULL AND u.role='Helpdesk') OR
+            (u.role IN ('Owner','Admin','Helpdesk') AND EXISTS (
+              SELECT 1 FROM employees e WHERE lower(e.email)=lower(u.email)
+                AND e.team_id=$1 AND e.status='Active')))
+          GROUP BY u.id ORDER BY count(t.id),max(t.created_at) NULLS FIRST,u.id LIMIT 1`,[team]);
+        if (!rows.length) return null;
+        return (await c.query(`UPDATE tickets SET assignee_user_id=$2,updated_at=now()
+          WHERE id=$1 AND assignee_user_id IS NULL AND status='new' RETURNING id`,[ticket.id,rows[0].id])).rowCount;
+      });
+      changed.push(owner ? 'assigned by workload' : 'no eligible assignment');
     }
     if (act.setAssigneeUserId && act.setAssigneeUserId !== ticket.assigneeUserId) {
       set('assignee_user_id', act.setAssigneeUserId);
@@ -513,20 +525,26 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   // employee: it is how "the same sender wrote twice" is answered for people the
   // install has no row for, and it costs nothing to store for the ones it does.
   const fromAddr = source === 'email' ? String(senderEmail || '').trim().slice(0, 320) || null : null;
-  const { rows } = await query(
-    `INSERT INTO tickets (number, type, subject, description, priority, category,
+  const id = require('node:crypto').randomUUID();
+  const plan = !junk && await prepareApproval(template, body.amount, requesterEmployeeId, id, number, subject);
+  const persist = async (run) => {
+    const request = plan?.insert ? await plan.insert(run) : null;
+    await run(
+    `INSERT INTO tickets (id, approval_request_id, number, type, subject, description, priority, category,
         requester_employee_id, requester_user_id, asset_id, created_by, created_by_name, status,
         response_due_at, resolve_due_at, impact, urgency, requester_email,
         closed_at, resolution_code, resolution_note)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17, $12, $13, $14, $15, $16, $18, $19, $20)
+     VALUES ($21,$22,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17, $12, $13, $14, $15, $16, $18, $19, $20)
      RETURNING id`,
     [number, type, subject, description || null, junk ? 'low' : priority, category,
       requesterEmployeeId, asEmployee ? null : a.id, assetId, a.id, a.name,
       responseDueAt, resolveDueAt, effImpact, effUrgency, fromAddr,
       junk ? 'closed' : 'new', junk ? new Date() : null,
-      junk ? 'spam' : null, junk ? String(junk.reason || 'bulk mail').slice(0, 500) : null]
-  );
-  const id = rows[0].id;
+      junk ? 'spam' : null, junk ? String(junk.reason || 'bulk mail').slice(0, 500) : null, id, request?.id || null]
+    );
+    return request;
+  };
+  const request = plan?.insert ? await withTransaction(c => persist(c.query.bind(c))) : await persist(query);
   await logActivity(id, a, 'created', `${type} · ${junk ? 'low' : priority}`);
   if (junk) await logActivity(id, a, 'status', `closed as spam — ${junk.reason || 'bulk mail'}`);
   audit('ticket.create', `Opened ${number}: ${subject}`, a, id, number);
@@ -534,8 +552,7 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   // ticket that is already shut, and an assignment would put junk in a queue.
   if (junk) return getTicket(id, user);
 
-  // Automation rules run BEFORE the approval chain: a rule may re-categorise or
-  // escalate the ticket, and the approval summary should carry the final values.
+  // Apply routing after the ticket and its approval have committed together.
   const created = await getTicket(id, user);
   let requester = null;
   if (created.requesterEmployeeId) {
@@ -556,17 +573,20 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
     templateName: (template && template.name) || '',
   }, a);
 
-  if (template) {
-    const t0 = await getTicket(id, user);
-    await applyTemplateApproval(t0, template, {
-      amount: body && body.amount,
-      requesterEmployeeId: t0.requesterEmployeeId,
-      requesterName: t0.requesterName,
-    });
+  if (request) {
+    const waiting = !request.approverEmployeeId && !request.stepState?.length;
+    await logActivity(id, { name: 'system' }, waiting ? 'approval_waiting' : 'approval_requested', template.name);
+    await require('./approvalService').announceStep(request);
+  } else if (plan && !plan.required) {
+    await logActivity(id, { name: 'system' }, 'approval_skipped', template.name + ': request approvals are switched off');
   }
   const final = await getTicket(id, user);
   // Read after the rules and the approval chain have run, so the receipt quotes
   // the priority the ticket actually ended up with.
+  if (final.assigneeUserId) notifyUpdate({
+    id, number, subject, newAssigneeId: final.assigneeUserId, actorName: a.name, actorEmail: a.email,
+    receiptEmail: requester?.email || senderEmail,
+  });
   ackRequester(final, { requesterEmail: (requester && requester.email) || '', senderEmail });
   return final;
 }
@@ -611,9 +631,51 @@ function ackRequester(ticket, { requesterEmail, senderEmail }) {
   })().catch(() => {});
 }
 
+async function taskCalendar(month) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw HttpError.badRequest('Invalid month');
+  return (await query(`SELECT k.id,k.title,k.kind,k.completed_at AS "completedAt",k.scheduled::text,
+      t.id AS "ticketId",t.number,t.status,u.username AS assignee
+    FROM ticket_tasks k JOIN tickets t ON t.id=k.ticket_id LEFT JOIN users u ON u.id=t.assignee_user_id
+    WHERE k.scheduled>=$1::date AND k.scheduled<$1::date+interval '1 month' AND t.status<>'cancelled'
+    ORDER BY k.scheduled,k.created_at`,[month+'-01'])).rows;
+}
+
+async function changeTask(id,body,user) {
+  if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
+  const result = await withTransaction(async c=>{
+    const {rows:[ticket]}=await c.query('SELECT status FROM tickets WHERE id=$1 FOR UPDATE',[id]);
+    if(!ticket)throw HttpError.notFound('Ticket not found');
+    if(TERMINAL.has(ticket.status))throw HttpError.conflict('Reopen the ticket first');
+    if(body.taskId){
+      if(!isUuid(body.taskId)||typeof body.done!=='boolean')throw HttpError.badRequest('Invalid task');
+      const {rows:[task]}=await c.query(`UPDATE ticket_tasks SET completed_at=CASE WHEN $3 THEN now() ELSE NULL END
+        WHERE id=$1 AND ticket_id=$2 RETURNING title`,[body.taskId,id,body.done]);
+      if(!task)throw HttpError.notFound('Task not found');
+      return task.title;
+    }
+    const title=String(body.title||'').trim();
+    const date=String(body.scheduled||'');
+    if(!title||title.length>200||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||
+      new Date(date).toISOString().slice(0,10)!==date)throw HttpError.badRequest('Invalid task title or date');
+    await c.query('INSERT INTO ticket_tasks(ticket_id,title,scheduled,kind) VALUES($1,$2,$3,$4)',
+      [id,title,date,body.kind==='maintenance'?'maintenance':'support']);
+    return title;
+  });
+  await logActivity(id,actor(user),body.taskId?(body.done?'task_done':'task_reopened'):'task_created',result);
+  return {success:true};
+}
+
 async function getTicket(id, user, { ownEmployeeId = null } = {}) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
-  const { rows } = await query(`SELECT ${SELECT_COLS} ${FROM_JOINS} WHERE t.id = $1`, [id]);
+  const { rows } = await query(`SELECT ${SELECT_COLS},
+      CASE WHEN ar.status='pending' THEN ar.current_level + 1 END AS "approvalStep",
+      CASE WHEN ar.status='pending' THEN jsonb_array_length(ar.levels) END AS "approvalSteps",
+      CASE WHEN ar.status='pending' THEN ar.step_mode END AS "approvalMode",
+      ARRAY(
+        SELECT slot->>'name' FROM jsonb_array_elements(ar.step_state) slot
+        WHERE ar.status='pending' AND slot->>'status'='pending'
+      ) AS "pendingApprovers"
+      ${FROM_JOINS} WHERE t.id = $1`, [id]);
   const ticket = rows[0];
   if (!ticket) throw HttpError.notFound('Ticket not found');
   if (ownEmployeeId && String(ticket.requesterEmployeeId || '') !== String(ownEmployeeId)) {
@@ -638,6 +700,8 @@ async function getTicket(id, user, { ownEmployeeId = null } = {}) {
   for (const c of comments) { c.documents = docsByComment[c.id] || []; }
   ticket.comments = comments;
   if (!ownEmployeeId) {
+    ticket.tasks = (await query(`SELECT id,title,scheduled::text,kind,completed_at AS "completedAt"
+      FROM ticket_tasks WHERE ticket_id=$1 ORDER BY scheduled,created_at`,[id])).rows;
     const { rows: activity } = await query(
       `SELECT actor_name AS "actorName", action, detail, created_at AS "createdAt"
          FROM ticket_activity WHERE ticket_id = $1 ORDER BY created_at ASC`, [id]
@@ -706,13 +770,14 @@ async function markSpam(id, { block = false, category = '' } = {}, user) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
   const a = actor(user);
   const { rows } = await query(
-    `SELECT number, status, requester_email, category,
+    `SELECT number, status, requester_email, category, approval_request_id,
             response_breached_at, resolve_breached_at
        FROM tickets WHERE id = $1`, [id]
   );
   const cur = rows[0];
   if (!cur) throw HttpError.notFound('Ticket not found');
   if (TERMINAL.has(cur.status)) throw HttpError.badRequest(`${cur.number} is already ${cur.status}`);
+  await requireApproval(query, cur.approval_request_id);
   // Removing the clock also removes any breach already recorded against it,
   // which is worth stating out loud in the trail: otherwise "close as advert"
   // is a way to make a missed SLA disappear with nothing to show for it.
@@ -981,7 +1046,11 @@ async function listTickets(opts = {}) {
   if (opts.type && TYPES.has(opts.type)) add('t.type = $?', opts.type);
   if (opts.priority && PRIORITIES.has(opts.priority)) add('t.priority = $?', opts.priority);
   if (opts.category) add('t.category = $?', String(opts.category).slice(0, 120));
+  if (opts.requesterEmployeeId && isUuid(opts.requesterEmployeeId)) add('t.requester_employee_id = $?', opts.requesterEmployeeId);
+  if (opts.queue === 'general') where.push("t.assignee_user_id IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
+  if (opts.queue === 'waiting') where.push("ar.status='pending' AND ar.approver_employee_id IS NULL AND ar.step_state IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
   if (opts.assigneeUserId && isUuid(opts.assigneeUserId)) add('t.assignee_user_id = $?', opts.assigneeUserId);
+  if (opts.board) where.push("t.status NOT IN ('closed','cancelled')");
   if (opts.open === true) where.push("t.status NOT IN ('resolved','closed','cancelled')");
   if (opts.assetId && isUuid(opts.assetId)) add('t.asset_id = $?', opts.assetId);
   if (opts.search && String(opts.search).trim()) {
@@ -993,12 +1062,12 @@ async function listTickets(opts = {}) {
 
   const sortCol = SORT_SQL[opts.sort] || SORT_SQL.created;
   const dir = String(opts.order).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-  const orderSql = `ORDER BY ${sortCol} ${dir} NULLS LAST, t.created_at DESC`;
+  const orderSql = `ORDER BY ${sortCol} ${dir} NULLS LAST, t.created_at DESC, t.id`;
 
   const limit = Math.min(Math.max(Number(opts.limit) || 200, 1), 5000);
-  params.push(limit);
+  params.push(limit, Math.max(0, Math.trunc(Number(opts.offset)) || 0));
   const { rows } = await query(
-    `SELECT ${SELECT_COLS} ${FROM_JOINS} ${whereSql} ${orderSql} LIMIT $${params.length}`,
+    `SELECT ${SELECT_COLS} ${FROM_JOINS} ${whereSql} ${orderSql} LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
   return rows.map(decorateSla);
@@ -1066,8 +1135,7 @@ async function stats() {
       COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled')) AS open,
       COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled') AND assignee_user_id IS NULL) AS unassigned,
       COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled') AND resolved_at IS NULL
-                         AND sla_paused_at IS NULL
-                         AND resolve_due_at IS NOT NULL AND resolve_due_at < now()) AS breached,
+                         AND resolve_due_at IS NOT NULL AND resolve_due_at < COALESCE(sla_paused_at, now())) AS breached,
       COUNT(*) FILTER (WHERE resolved_at >= date_trunc('day', now())) AS resolved_today,
       -- SLA compliance over the last 30 days of resolved tickets (met resolution target)
       COUNT(*) FILTER (WHERE resolved_at >= now() - interval '30 days' AND resolve_due_at IS NOT NULL) AS resolved_measurable,
@@ -1094,6 +1162,8 @@ async function stats() {
  * rating distribution, and a per-agent breakdown (workload, SLA, CSAT).
  * Period metrics key off resolved_at (throughput) and created_at (intake).
  */
+const { reportRange } = require('./analyticsService');
+
 /**
  * Per-ticket SLA rows for the range — the raw material an SLA review needs.
  *
@@ -1109,10 +1179,7 @@ async function stats() {
  * says which is which, so the two never get silently averaged together.
  */
 async function slaDetail({ from, to } = {}) {
-  const day = (v, fb) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : fb);
-  const toD = day(to, new Date().toISOString().slice(0, 10));
-  const fromD = day(from, new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  const params = [fromD, `${toD} 23:59:59`];
+  const { fromD, toD, params } = reportRange({ from, to });
 
   const { rows } = await query(`
     SELECT
@@ -1129,8 +1196,8 @@ async function slaDetail({ from, to } = {}) {
       t.sla_paused_at AS "slaPausedAt",
       ROUND(EXTRACT(EPOCH FROM (t.first_response_at - t.created_at))/3600, 2) AS "responseHours",
       ROUND(EXTRACT(EPOCH FROM (t.response_due_at  - t.created_at))/3600, 2) AS "responseTargetHours",
-      ROUND(EXTRACT(EPOCH FROM (t.resolved_at      - t.created_at))/3600, 2) AS "resolutionHours",
-      ROUND(EXTRACT(EPOCH FROM (t.resolve_due_at   - t.created_at))/3600, 2) AS "resolutionTargetHours",
+      ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionHours",
+      ROUND((EXTRACT(EPOCH FROM (t.resolve_due_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionTargetHours",
       -- Minutes over target; negative means finished early. NULL when the clock
       -- never applied, which is not the same as "met" and must stay distinct.
       CASE WHEN t.response_due_at IS NOT NULL AND t.first_response_at IS NOT NULL
@@ -1150,7 +1217,9 @@ async function slaDetail({ from, to } = {}) {
     LEFT JOIN users     au ON au.id = t.assignee_user_id
     WHERE t.resolved_at BETWEEN $1 AND $2
        OR (t.status NOT IN ('resolved','closed','cancelled')
-           AND (t.resolve_breached_at IS NOT NULL OR t.response_breached_at IS NOT NULL)
+           AND (t.resolve_breached_at IS NOT NULL OR t.response_breached_at IS NOT NULL
+             OR t.resolve_due_at < COALESCE(t.sla_paused_at, now())
+             OR (t.first_response_at IS NULL AND t.response_due_at < now()))
            AND t.created_at <= $2)
     ORDER BY t.resolve_breached_at IS NULL, t.resolved_at DESC NULLS FIRST, t.created_at DESC
     LIMIT 5000`, params);
@@ -1159,11 +1228,7 @@ async function slaDetail({ from, to } = {}) {
 }
 
 async function report({ from, to } = {}) {
-  const day = (v, fb) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : fb);
-  const toD = day(to, new Date().toISOString().slice(0, 10));
-  const fromD = day(from, new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  // Inclusive of the whole `to` day.
-  const params = [fromD, `${toD} 23:59:59`];
+  const { fromD, toD, params } = reportRange({ from, to });
   const inRes = 'resolved_at BETWEEN $1 AND $2';
   const { rows: sumRows } = await query(`
     SELECT
@@ -1189,15 +1254,21 @@ async function report({ from, to } = {}) {
       WHERE csat_rating IS NOT NULL AND ${inRes} GROUP BY csat_rating ORDER BY csat_rating`, params);
 
   const { rows: agents } = await query(`
+    WITH activity AS (
+      SELECT assignee_user_id, resolved_at, created_at, resolve_due_at, csat_rating,
+             resolved_at BETWEEN $1 AND $2 AS solved, closed_at BETWEEN $1 AND $2 AS closed
+      FROM tickets WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
+    )
     SELECT au.id AS user_id, au.username AS agent,
-      COUNT(*)::int AS resolved,
-      COUNT(*) FILTER (WHERE t.closed_at BETWEEN $1 AND $2)::int AS closed,
-      ROUND(AVG(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600), 1) AS avg_resolution_h,
-      COUNT(*) FILTER (WHERE t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
-      COUNT(*) FILTER (WHERE t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
-      ROUND(AVG(t.csat_rating) FILTER (WHERE t.csat_rating IS NOT NULL), 2) AS csat_avg
-    FROM tickets t JOIN users au ON au.id = t.assignee_user_id
-    WHERE t.${inRes} GROUP BY au.id, au.username ORDER BY resolved DESC, agent`, params);
+      COUNT(*) FILTER (WHERE t.solved)::int AS resolved,
+      COUNT(*) FILTER (WHERE t.closed)::int AS closed,
+      ROUND(AVG(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
+      COUNT(*) FILTER (WHERE t.solved AND t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
+      COUNT(*) FILTER (WHERE t.solved AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
+      COUNT(t.csat_rating) FILTER (WHERE t.solved)::int AS votes,
+      ROUND(AVG(t.csat_rating) FILTER (WHERE t.solved), 2) AS csat_avg
+    FROM activity t JOIN users au ON au.id = t.assignee_user_id
+    GROUP BY au.id, au.username ORDER BY resolved DESC, agent`, params);
 
   // Daily trend (opened vs resolved) for a line/bar chart. Uses ::date so the
   // whole `to` day is included. Capped implicitly by the requested range.
@@ -1248,6 +1319,8 @@ async function report({ from, to } = {}) {
       closed: a.closed,
       avgResolutionHours: a.avg_resolution_h != null ? Number(a.avg_resolution_h) : null,
       slaCompliance: pct(a.sla_met, a.sla_measurable),
+      votes: a.votes,
+      slaMeasured: a.sla_measurable,
       csatAvg: a.csat_avg != null ? Number(a.csat_avg) : null,
     })),
   };
@@ -1259,10 +1332,8 @@ async function report({ from, to } = {}) {
  */
 async function agentReport({ userId, from, to } = {}) {
   if (!isUuid(userId)) throw HttpError.badRequest('Invalid agent');
-  const day = (v, fb) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : fb);
-  const toD = day(to, new Date().toISOString().slice(0, 10));
-  const fromD = day(from, new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  const params = [userId, fromD, `${toD} 23:59:59`];
+  const { fromD, toD, params: dates } = reportRange({ from, to });
+  const params = [userId, ...dates];
   const cols = `t.id, t.number, t.subject, t.type, t.priority, t.status, t.category,
     t.resolved_at AS "resolvedAt", t.closed_at AS "closedAt", t.csat_rating AS "csatRating",
     ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600, 1) AS "resolutionHours",
@@ -1271,6 +1342,10 @@ async function agentReport({ userId, from, to } = {}) {
   const { rows: resolved } = await query(
     `SELECT ${cols} FROM tickets t WHERE t.assignee_user_id = $1 AND t.resolved_at BETWEEN $2 AND $3
       ORDER BY t.resolved_at DESC LIMIT 300`, params);
+  const { rows: closed } = await query(
+    `SELECT t.id, t.number, t.subject, t.closed_at AS "closedAt"
+     FROM tickets t WHERE t.assignee_user_id = $1 AND t.closed_at BETWEEN $2 AND $3
+     ORDER BY t.closed_at DESC LIMIT 300`, params);
   const { rows: open } = await query(
     `SELECT t.id, t.number, t.subject, t.type, t.priority, t.status, t.category,
        t.resolve_due_at AS "resolveDueAt", t.created_at AS "createdAt"
@@ -1280,7 +1355,7 @@ async function agentReport({ userId, from, to } = {}) {
   return {
     agent: agentRow[0] ? agentRow[0].username : '—',
     from: fromD, to: toD,
-    resolved, // columns are already aliased to camelCase in the SELECT
+    resolved, closed,
     open,
   };
 }
@@ -1341,6 +1416,7 @@ async function updateTicket(id, patch, user) {
       if (!PRIORITIES.has(patch.priority)) throw HttpError.badRequest('Invalid priority');
       newPriority = patch.priority;
     }
+    const reopening = TERMINAL.has(cur.status) && STATUSES.has(patch.status) && !TERMINAL.has(patch.status);
     if (newPriority !== undefined && newPriority !== cur.priority) {
       set('priority', newPriority);
       inheritedChanged = true;
@@ -1350,7 +1426,10 @@ async function updateTicket(id, patch, user) {
       // new deadline (its guard is `<col> IS NULL`) and log it once for that target.
       const due = slaDueDates(slaTargets, newPriority, cur.created_at);
       if (!cur.first_response_at) { set('response_due_at', due.responseDueAt); set('response_breached_at', null); }
-      if (!cur.resolved_at) { resolveDueNext = due.resolveDueAt; set('resolve_breached_at', null); }
+      if (!cur.resolved_at || reopening) {
+        resolveDueNext = new Date(due.resolveDueAt.getTime() + Number(cur.sla_pause_ms));
+        set('resolve_breached_at', null);
+      }
     }
     if (patch.category !== undefined) {
       const nextCat = patch.category ? String(patch.category).trim().slice(0, 120) : null;
@@ -1398,6 +1477,7 @@ async function updateTicket(id, patch, user) {
         // owned: impact, category and an assignee are all required (cancelling
         // still needs none of them). Any of these may be set in this same PATCH.
         if (patch.status === 'resolved' || patch.status === 'closed') {
+          await requireApproval(t.query.bind(t), cur.approval_request_id);
           const effAssignee = patch.assigneeUserId !== undefined ? (patch.assigneeUserId || null) : cur.assignee_user_id;
           const effImpactReq = patch.impact !== undefined ? (patch.impact || null) : cur.impact;
           const effCategory = patch.category !== undefined ? (String(patch.category || '').trim() || null) : (cur.category || null);
@@ -1412,9 +1492,9 @@ async function updateTicket(id, patch, user) {
         set('status', patch.status);
         acts.push(['status', `${cur.status} → ${patch.status}`]);
         statusTo = patch.status;
-        if (patch.status === 'resolved') set('resolved_at', new Date());
+        if (patch.status === 'resolved') { set('resolved_at', new Date()); set('closed_at', null); }
         else if (patch.status === 'closed') set('closed_at', new Date());
-        else if (['open', 'in_progress'].includes(patch.status)) {
+        else if (reopening) {
           set('resolved_at', null); set('closed_at', null);
           // Reopening voids the resolution, and with it the rating link that was
           // mailed out for it: there is nothing to rate any more, and the link's
@@ -1427,12 +1507,13 @@ async function updateTicket(id, patch, user) {
         // the requester). On ANY non-cancelled exit (resume to open/in_progress,
         // or pending→resolved) credit the paused span back — onto the priority-
         // re-targeted due date if one was computed this same PATCH.
-        if (patch.status === 'pending' && !cur.resolved_at && !cur.sla_paused_at) {
+        if (patch.status === 'pending' && (!cur.resolved_at || reopening) && !cur.sla_paused_at) {
           set('sla_paused_at', new Date());
         } else if (cur.status === 'pending' && cur.sla_paused_at) {
           if (patch.status !== 'cancelled' && cur.resolve_due_at && !cur.resolved_at) {
             const base = resolveDueNext !== undefined ? resolveDueNext : new Date(cur.resolve_due_at);
-            const pausedMs = Date.now() - new Date(cur.sla_paused_at).getTime();
+            const pausedMs = Math.max(0, Date.now() - new Date(cur.sla_paused_at).getTime());
+            set('sla_pause_ms', Number(cur.sla_pause_ms) + pausedMs);
             resolveDueNext = new Date(new Date(base).getTime() + pausedMs);
           }
           set('sla_paused_at', null); // cleared on resume and on terminal exits
@@ -1451,7 +1532,7 @@ async function updateTicket(id, patch, user) {
     audit('ticket.update', `Updated ${cur.number}`, a, id, cur.number);
     if (statusTo || newAssigneeId) {
       plan = { id, number: cur.number, subject: cur.subject, actorName: a.name, actorEmail: a.email,
-        requesterEmployeeId: cur.requester_employee_id, statusTo, newAssigneeId };
+        requesterEmployeeId: cur.requester_employee_id, creatorId: cur.created_by, statusTo, newAssigneeId };
     }
     if (statusTo && TERMINAL.has(statusTo)) {
       cascade = { status: statusTo, number: cur.number };
@@ -1470,6 +1551,12 @@ async function updateTicket(id, patch, user) {
   if (cascade) await closeLinked(id, cascade, a);
   return getTicket(id, user);
 }
+
+// Cascaded exits must credit a waiting follower exactly as a manual transition does.
+const waitInterval = `GREATEST(now() - t.sla_paused_at, interval '0')`;
+const finishWaitSql = `sla_paused_at = NULL,
+  resolve_due_at = t.resolve_due_at + ${waitInterval},
+  sla_pause_ms = t.sla_pause_ms + round(extract(epoch FROM ${waitInterval}) * 1000)::bigint`;
 
 /**
  * Carry a terminal status to the tickets linked to this one.
@@ -1491,12 +1578,12 @@ async function closeLinked(masterId, { status, number }, a) {
       `UPDATE tickets t
           SET status = $2,
               ${stamp ? `${stamp} = now(),` : ''}
-              sla_paused_at = NULL,
+              ${finishWaitSql},
               resolution_code = COALESCE(t.resolution_code, m.resolution_code),
               resolution_note = COALESCE(t.resolution_note, m.resolution_note),
               updated_at = now()
          FROM tickets m
-        WHERE t.linked_to_id = $1 AND m.id = $1
+        WHERE t.linked_to_id = $1 AND m.id = $1 AND ${cleared}
           AND t.status NOT IN ('resolved', 'closed', 'cancelled')
         RETURNING t.id, t.number, t.subject, t.requester_employee_id AS "requesterEmployeeId"`,
       [masterId, status]
@@ -1541,7 +1628,7 @@ async function addComment(id, body, user, { ownEmployeeId = null } = {}) {
     await query('UPDATE tickets SET first_response_at = COALESCE(first_response_at, now()), updated_at = now() WHERE id = $1', [id]);
   }
   notifyComment({
-    id, ownEmployeeId, internal, snippet: text.slice(0, 200), body: text,
+    id, commentId, requesterReply: !!ownEmployeeId, internal, snippet: text.slice(0, 200), body: text,
     actorName: a.name, actorEmail: a.email,
     // The client posts the comment first and uploads its files afterwards (it
     // needs the comment's id to link them to). So at this moment the comment has
@@ -1603,22 +1690,32 @@ async function sendToApproval(ticketId, { level = 'manager' } = {}, user) {
   } else {
     lvl = ['manager', 'manager2', 'department'].includes(level) ? level : 'manager';
   }
-  const approval = await require('./approvalService').createRequest({
-    type: 'ticket_request',
-    requesterEmployeeId: tk.requesterEmployeeId,
-    requesterName: tk.requesterName,
-    payload: { ticketId },
-    resourceRef: tk.number,
-    summary: `${tk.number}: ${tk.subject}`,
-    levels: [lvl],
-  });
-  if (!approval || !approval.required || !approval.request) {
-    throw HttpError.badRequest('Could not start approval — the workflow may be off, or no approver is set for the requester');
+  if (TERMINAL.has(tk.status)) throw HttpError.badRequest('Ticket is already closed');
+  const approvals = require('./approvalService');
+  if (tk.approvalStatus === 'waiting') {
+    const self = await employeeForUser(user);
+    if (!await approvals.routeWaitingTicket(ticketId, lvl, self?.id)) {
+      throw HttpError.badRequest('Choose an eligible approver');
+    }
+    await logActivity(ticketId, actor(user), 'approval_requested', 'Assigned missing approval step · ' + lvl);
+    return getTicket(ticketId, user);
   }
-  await query('UPDATE tickets SET approval_request_id = $1, updated_at = now() WHERE id = $2', [approval.request.id, ticketId]);
+  const plan = await approvals.createRequest({
+    type: 'ticket_request', requesterEmployeeId: tk.requesterEmployeeId, requesterName: tk.requesterName,
+    payload: { ticketId }, resourceRef: tk.number, summary: `${tk.number}: ${tk.subject}`, levels: [lvl], prepare: true,
+  });
+  if (!plan.insert) throw HttpError.badRequest('Could not start approval — workflow off or no approver');
+  const request = await withTransaction(async (c) => {
+    const req = await plan.insert(c.query.bind(c));
+    const result = await c.query(`UPDATE tickets t SET approval_request_id=$1, updated_at=now()
+      WHERE id=$2 AND status NOT IN ('resolved','closed','cancelled') AND ${cleared}`, [req.id, ticketId]);
+    if (!result.rowCount) throw HttpError.conflict('Ticket approval changed');
+    return req;
+  });
+  await approvals.announceStep(request);
   // Log who was actually asked, not the token — 'emp:<uuid>' says nothing to
   // whoever reads the history later.
-  const askedName = approval.request.approverName || lvl;
+  const askedName = request.approverName || lvl;
   await logActivity(ticketId, actor(user), 'approval_requested', `Sent to ${askedName}`).catch(() => {});
   return getTicket(ticketId, user);
 }
@@ -1636,22 +1733,16 @@ async function onRequestRejected({ ticketId }, actor) {
 }
 /**
  * Cascade a problem closure onto its linked incidents: close the still-open
- * tickets and cancel any pending approval they hold. Called by problemService
+ * tickets that have no outstanding approval. Called by problemService
  * when a problem moves to 'closed'. Returns how many tickets were closed.
  */
 async function closeForProblem(problemId, actorName) {
   if (!isUuid(problemId)) return 0;
   const { rows } = await query(
-    "SELECT id, approval_request_id FROM tickets WHERE problem_id = $1 AND status NOT IN ('resolved','closed','cancelled')",
-    [problemId]
+    `UPDATE tickets t SET status='closed',closed_at=now(),updated_at=now(), ${finishWaitSql}
+      WHERE problem_id=$1 AND status NOT IN ('resolved','closed','cancelled') AND ${cleared} RETURNING id`, [problemId]
   );
-  if (!rows.length) return 0;
-  const ids = rows.map((r) => r.id);
-  const arIds = rows.map((r) => r.approval_request_id).filter(Boolean);
-  if (arIds.length) {
-    await query("UPDATE approval_requests SET status='cancelled', decided_at=now() WHERE id = ANY($1) AND status='pending'", [arIds]);
-  }
-  await query("UPDATE tickets SET status='closed', closed_at=now(), updated_at=now() WHERE id = ANY($1)", [ids]);
+  const ids = rows.map(r => r.id);
   for (const id of ids) {
     await logActivity(id, { name: actorName || 'System' }, 'closed_by_problem', 'Closed — parent problem resolved').catch(() => {});
   }
@@ -1665,12 +1756,13 @@ async function onRequestWithdrawn({ ticketId }, actor) {
   await logActivity(ticketId, { name: (actor && actor.name) || 'Requester' }, 'request_withdrawn', 'Withdrawn by requester').catch(() => {});
 }
 
-async function listMyTickets(user) {
+async function listMyTickets(user, { limit = 200, offset = 0 } = {}) {
   const emp = await employeeForUser(user);
   if (!emp) return [];
   const { rows } = await query(
-    `SELECT ${SELECT_COLS} ${FROM_JOINS} WHERE t.requester_employee_id = $1 ORDER BY t.created_at DESC LIMIT 200`,
-    [emp.id]
+    `SELECT ${SELECT_COLS} ${FROM_JOINS} WHERE t.requester_employee_id = $1
+      ORDER BY t.created_at DESC,t.id LIMIT $2 OFFSET $3`,
+    [emp.id, Math.min(500,Math.max(1,Math.trunc(Number(limit))||200)),Math.max(0,Math.trunc(Number(offset))||0)]
   );
   return rows.map(stripSla);
 }
@@ -1808,8 +1900,8 @@ async function submitCsatByToken(token, body = {}) {
 async function sweepSlaBreaches() {
   const legs = [
     { col: 'response_breached_at', done: 'first_response_at', due: 'response_due_at', action: 'sla_response', detail: 'First-response SLA breached', label: 'First response', extra: '' },
-    // resolution clock is paused while 'pending' → don't flag a breach then
-    { col: 'resolve_breached_at', done: 'resolved_at', due: 'resolve_due_at', action: 'sla_resolve', detail: 'Resolution SLA breached', label: 'Resolution', extra: ' AND sla_paused_at IS NULL' },
+    // A wait cannot erase a deadline already missed before the pause.
+    { col: 'resolve_breached_at', done: 'resolved_at', due: 'resolve_due_at', action: 'sla_resolve', detail: 'Resolution SLA breached', label: 'Resolution', extra: ' AND (sla_paused_at IS NULL OR resolve_due_at < sla_paused_at)' },
   ];
   let flagged = 0;
   const breached = new Map(); // dedup escalation to one email per ticket per sweep
@@ -1904,7 +1996,8 @@ async function partyEmails({ requesterEmployeeId, assigneeUserId }) {
     out.requesterEmail = (r.rows[0] && r.rows[0].email) || null;
   }
   if (assigneeUserId) {
-    const r = await query('SELECT email FROM users WHERE id = $1', [assigneeUserId]);
+    const r = await query("SELECT email FROM users WHERE id = $1 AND status = 'Active'", [assigneeUserId]);
+    out.activeAssignee = !!r.rows[0];
     out.assigneeEmail = (r.rows[0] && r.rows[0].email) || null;
   }
   return out;
@@ -1930,12 +2023,47 @@ function isSelf(address, actorEmail) {
   return !!a && a === b;
 }
 
+async function notifyCreator(plan, requesterEmail, link) {
+  const { rows: [creator] } = await query(`SELECT id AS uid, email, role, permission_group_id AS "permissionGroupId"
+    FROM users WHERE id=$1 AND status='Active' AND role IN ('Owner','Admin','Helpdesk')`, [plan.creatorId]);
+  if (!creator || isSelf(creator.email, requesterEmail) || isSelf(creator.email, plan.actorEmail)) return;
+  if (!await require('./permissionService').checkPermission(creator, 'ticket', 'read')) return;
+  await require('./inappService').create({ userId: creator.uid, type:'ticket_status',
+    title: plan.number + ' · ' + plan.statusTo, link });
+  mail({to: creator.email, ticketId: plan.id, ticketNumber: plan.number, subject:plan.subject,
+    event: plan.statusTo, actorName: plan.actorName});
+}
+
 // Notify after an update (status change → requester; new assignee → assignee).
 function notifyUpdate(plan) {
   (async () => {
     const p = await partyEmails({ requesterEmployeeId: plan.requesterEmployeeId, assigneeUserId: plan.newAssigneeId });
+    const inapp = require('./inappService');
+    const link = '#/tickets?open=' + plan.id;
+    const selfAssigned = isSelf(p.assigneeEmail, plan.actorEmail);
+    const finalStatus = ['resolved','cancelled'].includes(plan.statusTo);
+    const sameRecipient = isSelf(p.assigneeEmail, p.requesterEmail);
+    if (plan.statusTo && plan.requesterEmployeeId && !isSelf(p.requesterEmail, plan.actorEmail)) {
+      inapp.createForEmployee(plan.requesterEmployeeId, {
+        type: 'ticket_status', title: plan.number + ' · ' + plan.statusTo, body: plan.subject,
+        link, linkPortal: '#/my-tickets?open=' + plan.id,
+      }).catch(() => {});
+    }
+    if (plan.newAssigneeId && p.activeAssignee && !selfAssigned) {
+      if (!plan.statusTo || !sameRecipient) inapp.create({
+        userId: plan.newAssigneeId, type: 'ticket_assigned',
+        title: plan.number + ' · assigned to you', body: plan.subject, link,
+      }).catch(() => {});
+      if (p.assigneeEmail && !(finalStatus && sameRecipient) && !isSelf(p.assigneeEmail, plan.receiptEmail)) {
+        mail({ to: p.assigneeEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'assigned to you', actorName: plan.actorName });
+      }
+    }
+    // A staff creator who opened a ticket for somebody else gets the outcome,
+    // without the requester's survey token, resolution text or private comments.
+    if (finalStatus && plan.creatorId && plan.creatorId !== plan.newAssigneeId) {
+      notifyCreator(plan, p.requesterEmail, link).catch(() => {});
+    }
     if (isSelf(p.requesterEmail, plan.actorEmail)) p.requesterEmail = null;
-    if (isSelf(p.assigneeEmail, plan.actorEmail)) p.assigneeEmail = null;
     // Not every status change is news to the person who wrote in. "In progress",
     // "pending", "closed" are the desk's own bookkeeping — closed usually happens
     // days later, automatically, and says nothing that resolved did not. Mail on
@@ -1960,17 +2088,6 @@ function notifyUpdate(plan) {
     } else if (plan.statusTo === 'cancelled' && p.requesterEmail) {
       mail({ to: p.requesterEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'cancelled', actorName: plan.actorName });
     }
-    if (plan.newAssigneeId && p.assigneeEmail) {
-      mail({ to: p.assigneeEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'assigned to you', actorName: plan.actorName });
-    }
-    // In-app: the newly-assigned agent gets a bell notification too.
-    if (plan.newAssigneeId) {
-      require('./inappService').create({
-        userId: plan.newAssigneeId, type: 'ticket_assigned',
-        title: `${plan.number} ${'assigned to you'}`,
-        body: plan.subject, link: '#/tickets',
-      }).catch(() => {});
-    }
   })().catch(() => {});
 }
 
@@ -1986,7 +2103,7 @@ function notifyUpdate(plan) {
  * Public files only: an internal or staff-only attachment must never leave with
  * a mail to the requester, whatever it was posted alongside.
  */
-async function awaitCommentFiles(ticketId, expected, { timeoutMs = 12000, stepMs = 300 } = {}) {
+async function awaitCommentFiles(ticketId, commentId, expected, { timeoutMs = 12000, stepMs = 300 } = {}) {
   const until = Date.now() + timeoutMs;
   for (;;) {
     // Counted over every file that landed, returned as only the public ones:
@@ -1996,9 +2113,8 @@ async function awaitCommentFiles(ticketId, expected, { timeoutMs = 12000, stepMs
       `SELECT id, filename, mime, byte_size AS "byteSize",
               (internal = false AND staff_only = false) AS "public"
          FROM ticket_documents
-        WHERE ticket_id = $1 AND comment_id IS NOT NULL
-          AND created_at > now() - interval '2 minutes'
-        ORDER BY created_at ASC`, [ticketId]
+        WHERE ticket_id = $1 AND comment_id = $2
+        ORDER BY created_at ASC`, [ticketId, commentId]
     ).catch(() => ({ rows: [] }));
     if (rows.length >= expected || Date.now() >= until) {
       return rows.filter((r) => r.public).map(({ id, filename, mime, byteSize }) => ({ id, filename, mime, byteSize }));
@@ -2008,7 +2124,11 @@ async function awaitCommentFiles(ticketId, expected, { timeoutMs = 12000, stepMs
 }
 
 // Notify after a comment (staff public reply → requester; employee reply → assignee).
-function notifyComment({ id, ownEmployeeId, internal, snippet, body, actorName, actorEmail, attachmentCount = 0 }) {
+function notifyInboundReply({id,actorName,actorEmail,body}) {
+  notifyComment({id,actorName,actorEmail,snippet:body.slice(0,200),requesterReply:true});
+}
+
+function notifyComment({ id, commentId, requesterReply, internal, snippet, body, actorName, actorEmail, attachmentCount = 0 }) {
   if (internal) return; // internal notes never leave the building
   (async () => {
     const meta = (await query(
@@ -2016,14 +2136,21 @@ function notifyComment({ id, ownEmployeeId, internal, snippet, body, actorName, 
     )).rows[0];
     if (!meta) return;
     const p = await partyEmails(meta);
-    if (isSelf(p.requesterEmail, actorEmail)) p.requesterEmail = null;
-    if (isSelf(p.assigneeEmail, actorEmail)) p.assigneeEmail = null;
+    if (requesterReply ? isSelf(p.assigneeEmail, actorEmail) : isSelf(p.requesterEmail, actorEmail)) return;
     const inapp = require('./inappService');
-    if (!ownEmployeeId) {
+    if (!requesterReply) {
       // Staff public reply → email the requester the reply itself (threaded so
       // their answer comes back onto the ticket) + an in-app bell.
+      if (meta.requesterEmployeeId) {
+        inapp.createForEmployee(meta.requesterEmployeeId, {
+          type: 'ticket_reply',
+          title: `${meta.number} · ${meta.subject}`,
+          body: `${actorName || 'Support'}: ${snippet || ''}`.trim(),
+          link: '#/tickets?open=' + id, linkPortal: '#/my-tickets?open=' + id,
+        }).catch(() => {});
+      }
       if (p.requesterEmail) {
-        const files = attachmentCount ? await awaitCommentFiles(id, attachmentCount) : [];
+        const files = attachmentCount ? await awaitCommentFiles(id, commentId, attachmentCount) : [];
         try {
           require('./notificationService').sendTicketReply({
             to: p.requesterEmail, ticketId: id, ticketNumber: meta.number, subject: meta.subject,
@@ -2031,24 +2158,16 @@ function notifyComment({ id, ownEmployeeId, internal, snippet, body, actorName, 
           }).catch(() => {});
         } catch { /* ignore */ }
       }
-      if (meta.requesterEmployeeId) {
-        inapp.createForEmployee(meta.requesterEmployeeId, {
-          type: 'ticket_reply',
-          title: `${meta.number} · ${meta.subject}`,
-          body: `${actorName || 'Support'}: ${snippet || ''}`.trim(),
-          link: '#/tickets', linkPortal: '#/my-tickets',
-        }).catch(() => {});
-      }
     } else {
       // Requester reply → notify the assignee (email + in-app bell).
       if (p.assigneeEmail) mail({ to: p.assigneeEmail, ticketId: id, ticketNumber: meta.number, subject: meta.subject, event: 'the requester replied', actorName, snippet });
-      if (meta.assigneeUserId) {
+      if (meta.assigneeUserId && p.activeAssignee) {
         inapp.create({
           userId: meta.assigneeUserId,
           type: 'ticket_reply',
           title: `${meta.number} · ${meta.subject}`,
           body: `${actorName || 'Requester'}: ${snippet || ''}`.trim(),
-          link: '#/tickets',
+          link: '#/tickets?open=' + id,
         }).catch(() => {});
       }
     }
@@ -2066,7 +2185,7 @@ function audit(action, summary, a, entityId, label) {
 }
 
 module.exports = {
-  createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
+  notifyInboundReply, taskCalendar, changeTask, recordRoutedStep, createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
   createMyTicket, listMyTickets, getMyTicket, addMyComment, submitMyCsat,
   onRequestApproved, onRequestRejected, onRequestWithdrawn, closeForProblem,
   sweepSlaBreaches, SLA_TARGETS, stats, report, agentReport, slaDetail, getSlaConfig, saveSlaConfig, categories,

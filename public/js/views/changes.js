@@ -29,14 +29,15 @@ Views.changes = async function (el) {
   const canUpdate = Auth.canIam('change', 'update') || Auth.canIam('change', 'manage');
   const canApprove = Auth.canIam('change', 'approve') || Auth.canIam('change', 'manage');
 
+  const generation = el.dataset.navGen;
   const [changes, staff] = await Promise.all([
-    api('/changes').catch(() => []),
+    api('/changes'),
     api('/auth/users').catch(() => []),
   ]);
   const staffList = Array.isArray(staff) ? staff : [];
 
   const pill = (cls, label) => `<span class="pill ${cls}">${esc(label)}</span>`;
-  const rowHtml = (c) => `<tr data-open="${esc(c.id)}" class="tk-row prio-${esc(c.risk)}" style="cursor:pointer">
+  const rowHtml = (c) => `<tr tabindex="0" data-enter-open data-open="${esc(c.id)}" class="tk-row prio-${esc(c.risk)}" style="cursor:pointer">
       <td class="mono tk-num">${esc(c.number)}</td>
       <td><div class="cell-title">${esc(c.title)}</div></td>
       <td>${pill(CH_TYPE_PILL[c.type], chTypeLabel(c.type))}</td>
@@ -67,6 +68,8 @@ Views.changes = async function (el) {
     </div>`;
 
   const render = (list) => {
+    if (el.dataset.navGen!==generation) return;
+    const term=el.querySelector('.ops-toolbar input')?.value;
     el.innerHTML = `
       ${pageHead(t('ch.title'), t('ch.subtitle'), canCreate
         ? `<button class="btn btn-primary" id="ch-new"><span class="ms">add</span> ${esc(t('ch.new'))}</button>` : '')}
@@ -83,6 +86,7 @@ Views.changes = async function (el) {
             : `<tr><td colspan="7" class="table-empty">${esc(t('ch.none'))}</td></tr>`}</tbody>
         </table></div>
       </div>`;
+    recordFilter(el,term);
     el.querySelectorAll('[data-open]').forEach((node) => {
       node.addEventListener('click', () => openChange(node.dataset.open));
       if (node.getAttribute('role') === 'button') {
@@ -96,7 +100,8 @@ Views.changes = async function (el) {
   };
 
   async function refresh() {
-    const list = await api('/changes').catch(() => []);
+    const list = await api('/changes').catch(err=>{toast(err.message,'error');return null;});
+    if(!list)return;
     render(Array.isArray(list) ? list : []);
   }
 

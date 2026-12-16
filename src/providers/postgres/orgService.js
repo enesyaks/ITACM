@@ -10,7 +10,7 @@
  * optional manager_employee_id override. resolveApprover() walks that hierarchy
  * and is consumed by approvalService (which is otherwise passive).
  */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 
@@ -22,67 +22,83 @@ async function listDepartmentNames() {
   return rows.map((r) => r.name);
 }
 
-async function addDepartment(name) {
-  const clean = String(name || '').trim();
+async function requireActiveEmployee(id, run = query) {
+  if (!isUuid(id)) throw HttpError.badRequest('Invalid employee id');
+  const result = await run("SELECT 1 FROM employees WHERE id = $1 AND status = 'Active'", [id]);
+  if (!result.rowCount) throw HttpError.badRequest('Choose an active employee');
+}
+
+async function addDepartment(name, managerEmployeeId = null) {
+  const clean = String(name || '').trim().replace(/\s+/g, ' ');
   if (!clean || clean.length > 60) throw HttpError.badRequest('Department name is required (max 60 chars)');
-  const dup = await query('SELECT 1 FROM departments WHERE lower(name) = lower($1)', [clean]);
-  if (dup.rows.length) throw HttpError.badRequest(`Department "${clean}" already exists`);
-  await query('INSERT INTO departments (name) VALUES ($1) ON CONFLICT (name) DO NOTHING', [clean]);
+  await withTransaction(async (client) => {
+    // Serialize name checks, including names that differ only in case.
+    await client.query('LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE');
+    const run = client.query.bind(client);
+    if (managerEmployeeId) await requireActiveEmployee(managerEmployeeId, run);
+    const { rows } = await run('SELECT name FROM departments');
+    const key = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFD').replace(/\u0307/g, '');
+    if (rows.some((row) => key(row.name) === key(clean))) {
+      throw HttpError.badRequest(`Department "${clean}" already exists`);
+    }
+    await run('INSERT INTO departments (name, manager_employee_id) VALUES ($1,$2)', [clean, managerEmployeeId || null]);
+  });
   return listDepartmentNames();
 }
 
-/** Delete by name. Refuses if any team or employee still references it. */
-async function removeDepartment(name, { reassignTo } = {}) {
+async function removeDepartment(name, options = {}) {
+  await withTransaction((client) => removeDepartmentTx(client.query.bind(client), name, options));
+  return listDepartmentNames();
+}
+
+async function removeDepartmentTx(run, name, { reassignTo } = {}) {
   const clean = String(name || '').trim();
-  const { rows } = await query('SELECT id FROM departments WHERE name = $1', [clean]);
+  await run('LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE');
+  const { rows } = await run('SELECT id FROM departments WHERE name = $1 FOR UPDATE', [clean]);
   if (!rows[0]) throw HttpError.notFound(`Department "${clean}" not found`);
   const deptId = rows[0].id;
-
-  const total = await query('SELECT COUNT(*)::int AS n FROM departments');
-  if (total.rows[0].n <= 1) throw HttpError.badRequest('At least one department must remain');
 
   // Resolve the reassignment target once — both teams and employees move here.
   const target = String(reassignTo || '').trim();
   let destId = null;
   if (target) {
     if (target === clean) throw HttpError.badRequest('Pick a different department to move employees to');
-    const dest = await query('SELECT id FROM departments WHERE name = $1', [target]);
+    const dest = await run('SELECT id FROM departments WHERE name = $1', [target]);
     if (!dest.rows[0]) throw HttpError.badRequest(`Target department "${target}" not found`);
     destId = dest.rows[0].id;
   }
 
   // Teams belong to a department (FK ON DELETE CASCADE). When a target is given,
   // move them across so team membership survives; otherwise keep the old guard.
-  const teamCount = await query('SELECT COUNT(*)::int AS n FROM teams WHERE department_id = $1', [deptId]);
+  const teamCount = await run('SELECT COUNT(*)::int AS n FROM teams WHERE department_id = $1', [deptId]);
   if (teamCount.rows[0].n > 0) {
     if (!destId) throw HttpError.badRequest('Remove or move the teams in this department first');
-    const teamRows = await query('SELECT id, name FROM teams WHERE department_id = $1', [deptId]);
+    const teamRows = await run('SELECT id, name FROM teams WHERE department_id = $1', [deptId]);
     for (const tm of teamRows.rows) {
       // Rename any team that would clash with one already in the target
       // (unique on department_id, name) so nothing is lost to the constraint.
-      const clash = await query(
+      const clash = await run(
         'SELECT 1 FROM teams WHERE department_id = $1 AND lower(name) = lower($2)', [destId, tm.name]
       );
       const newName = clash.rows[0] ? `${tm.name} (${clean})`.slice(0, 60) : tm.name;
-      await query('UPDATE teams SET department_id = $1, name = $2 WHERE id = $3', [destId, newName, tm.id]);
+      await run('UPDATE teams SET department_id = $1, name = $2 WHERE id = $3', [destId, newName, tm.id]);
     }
   }
 
-  const empCount = await query('SELECT COUNT(*)::int AS n FROM employees WHERE department = $1', [clean]);
+  const empCount = await run('SELECT COUNT(*)::int AS n FROM employees WHERE department = $1', [clean]);
   if (empCount.rows[0].n > 0) {
     if (!destId) {
       throw HttpError.badRequest(`${empCount.rows[0].n} employee(s) are still in "${clean}" — reassign them first`);
     }
-    await query('UPDATE employees SET department = $2 WHERE department = $1', [clean, target]);
+    await run('UPDATE employees SET department = $2 WHERE department = $1', [clean, target]);
   }
 
-  await query('DELETE FROM departments WHERE id = $1', [deptId]);
-  return listDepartmentNames();
+  await run('DELETE FROM departments WHERE id = $1', [deptId]);
 }
 
 async function setDepartmentManager(departmentId, employeeId) {
   if (!isUuid(departmentId)) throw HttpError.notFound('Department not found');
-  if (employeeId != null && !isUuid(employeeId)) throw HttpError.badRequest('Invalid employee id');
+  if (employeeId != null) await requireActiveEmployee(employeeId);
   const { rowCount } = await query(
     'UPDATE departments SET manager_employee_id = $2 WHERE id = $1',
     [departmentId, employeeId || null]
@@ -129,7 +145,7 @@ async function updateTeam(id, { name, leadEmployeeId }) {
     sets.push(`name = $${params.length}`);
   }
   if (leadEmployeeId !== undefined) {
-    if (leadEmployeeId != null && !isUuid(leadEmployeeId)) throw HttpError.badRequest('Invalid employee id');
+    if (leadEmployeeId != null) await requireActiveEmployee(leadEmployeeId);
     params.push(leadEmployeeId || null);
     sets.push(`lead_employee_id = $${params.length}`);
   }
@@ -197,12 +213,13 @@ async function getOrgTree() {
            FROM employees WHERE status = 'Active' ORDER BY full_name`),
   ]);
 
-  const person = (r) => ({ id: r.id, fullName: r.full_name, title: r.title });
+  const active = new Map(empRes.rows.map((r) => [r.id, r]));
+  const person = (r) => ({ id: r.id, fullName: r.full_name, title: r.title, department: r.department });
   const teamsById = new Map();
   const teams = teamRes.rows.map((t) => {
     const node = {
       id: t.id, name: t.name, departmentId: t.department_id,
-      lead: t.lead_employee_id ? { id: t.lead_employee_id, fullName: t.lead_name } : null,
+      lead: active.has(t.lead_employee_id) ? { id: t.lead_employee_id, fullName: t.lead_name } : null,
       members: [],
     };
     teamsById.set(t.id, node);
@@ -213,7 +230,7 @@ async function getOrgTree() {
   const departments = deptRes.rows.map((d) => {
     const node = {
       id: d.id, name: d.name,
-      manager: d.manager_employee_id ? { id: d.manager_employee_id, fullName: d.manager_name } : null,
+      manager: active.has(d.manager_employee_id) ? { id: d.manager_employee_id, fullName: d.manager_name } : null,
       teams: teams.filter((t) => t.departmentId === d.id),
       directMembers: [],
       memberCount: 0,
@@ -236,50 +253,58 @@ async function getOrgTree() {
     d.memberCount = d.directMembers.length + d.teams.reduce((n, t) => n + t.members.length, 0);
   }
 
-  return { departments, unassigned, reporting: buildReportingTree(empRes.rows, deptRes.rows, teamRes.rows) };
+  const deptById = new Map(departments.map((d) => [d.id, d]));
+  const people = empRes.rows.map((r) => {
+    const team = teamsById.get(r.team_id);
+    const dept = team ? deptById.get(team.departmentId) : deptByName.get(r.department);
+    const candidates = [
+      ['direct', r.manager_employee_id],
+      ['team', team?.lead?.id],
+      ['department', dept?.manager?.id],
+    ];
+    const match = candidates.find(([, id]) => id !== r.id && active.has(id));
+    return {
+      ...person(r), departmentId: dept?.id || null, department: dept?.name || r.department,
+      team: team?.name || null, managerSource: match?.[0] || null,
+      manager: match ? { id: match[1], fullName: active.get(match[1]).full_name } : null,
+    };
+  });
+  const reporting = buildReportingTree(people, deptRes.rows, teamRes.rows);
+  return { departments, unassigned, people, reporting };
 }
 
-/**
- * Who-reports-to-whom, built from employees.manager_employee_id: people without
- * a manager are the roots (CEO / owners) and everyone else hangs under their
- * manager. A cycle would otherwise hang the walk, so the first offender is
- * promoted to a root instead.
- */
-function buildReportingTree(employees, deptRows, teamRows) {
-  const deptManagerIds = new Set(deptRows.map((d) => d.manager_employee_id).filter(Boolean));
-  const leadIds = new Set(teamRows.map((t) => t.lead_employee_id).filter(Boolean));
-  const managerOf = new Map(employees.map((r) => [r.id, r.manager_employee_id || null]));
-
-  const byId = new Map();
-  for (const r of employees) {
-    byId.set(r.id, {
-      id: r.id,
-      fullName: r.full_name,
-      title: r.title || null,
-      department: r.department || null,
-      isDeptManager: deptManagerIds.has(r.id),
-      isTeamLead: leadIds.has(r.id),
-      children: [],
-    });
-  }
-
-  const roots = [];
-  for (const r of employees) {
-    const node = byId.get(r.id);
-    const parent = r.manager_employee_id ? byId.get(r.manager_employee_id) : null;
-    if (!parent || parent === node) { roots.push(node); continue; }
-    let cur = r.manager_employee_id;
-    const seen = new Set();
-    let cyclic = false;
-    while (cur) {
-      if (cur === r.id) { cyclic = true; break; }
-      if (seen.has(cur)) break;
-      seen.add(cur);
-      cur = managerOf.get(cur) || null;
+// Do not turn isolated employees into a very wide row of unrelated roots.
+// In a legacy cycle, drop the weakest inherited link before a direct assignment.
+function buildReportingTree(people, deptRows, teamRows) {
+  const deptManagerIds = new Set(deptRows.map((d) => d.manager_employee_id));
+  const leadIds = new Set(teamRows.map((t) => t.lead_employee_id));
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const done = new Set();
+  const weight = { department: 1, team: 2, direct: 3 };
+  for (const person of people) {
+    const path = new Map();
+    let node = person;
+    while (node && !done.has(node.id)) {
+      if (path.has(node.id)) {
+        const cycle = [...path.values()].slice(path.get(node.id).index);
+        const cut = cycle.reduce((a, b) => weight[a.person.managerSource] <= weight[b.person.managerSource] ? a : b).person;
+        cut.manager = null;
+        cut.managerSource = 'cycle';
+        break;
+      }
+      path.set(node.id, { person: node, index: path.size });
+      node = byId.get(node.manager?.id);
     }
-    if (cyclic) roots.push(node);
-    else parent.children.push(node);
+    for (const id of path.keys()) done.add(id);
   }
+  const nodes = new Map(people.map((p) => [p.id, {
+    id: p.id, fullName: p.fullName, title: p.title, department: p.department,
+    isDeptManager: deptManagerIds.has(p.id), isTeamLead: leadIds.has(p.id), children: [],
+  }]));
+  for (const p of people) {
+    if (p.manager) nodes.get(p.manager.id).children.push(nodes.get(p.id));
+  }
+  const roots = people.filter((p) => !p.manager && nodes.get(p.id).children.length).map((p) => nodes.get(p.id));
 
   // Biggest org branch first keeps the widest sub-tree on the left of the chart.
   const sortRec = (list) => {
@@ -319,7 +344,7 @@ async function resolveApprover(employeeId, level = 'manager') {
 
   const nameOf = async (id) => {
     if (!id || id === employeeId) return null;
-    const r = await query('SELECT id, full_name FROM employees WHERE id = $1', [id]);
+    const r = await query("SELECT id, full_name FROM employees WHERE id = $1 AND status = 'Active'", [id]);
     return r.rows[0] ? { id: r.rows[0].id, fullName: r.rows[0].full_name } : null;
   };
 
@@ -339,7 +364,8 @@ async function resolveApprover(employeeId, level = 'manager') {
   // Skip-level: the manager's manager (walk two hops up the reporting line).
   if (level === 'manager2') {
     const m1 = await resolveApprover(employeeId, 'manager');
-    return m1 ? resolveApprover(m1.id, 'manager') : null;
+    const m2 = m1 ? await resolveApprover(m1.id, 'manager') : null;
+    return m2?.id === employeeId ? null : m2;
   }
 
   // level === 'manager'
@@ -352,6 +378,7 @@ async function resolveApprover(employeeId, level = 'manager') {
 }
 
 module.exports = {
+  requireActiveEmployee,
   listDepartmentNames,
   addDepartment,
   removeDepartment,

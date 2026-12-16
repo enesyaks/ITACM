@@ -123,6 +123,7 @@ const DEFAULT_NOTIFY = {
   onboarding: true,
   handoverCompleted: false,
   ticketUpdates: false,
+  hrRequests: true,
   // The "we have your request" mail to the person who raised the ticket. On by
   // default, but it only ever goes out with ticketUpdates on — one switch turns
   // service-desk mail off entirely.
@@ -340,6 +341,11 @@ async function saveMailConfig({ smtp, notify }) {
     // `lastRunDate` is never set from the client — preserve whatever the
     // scheduler last stamped so saving settings can't re-trigger a same-day send.
     const prevNotify = (await getMailConfig()).notify;
+    const hrTo = notify.hrTo === undefined ? prevNotify.hrTo : notify.hrTo;
+    if (hrTo !== undefined && (!Array.isArray(hrTo) || hrTo.length > 20 ||
+        hrTo.some(x => typeof x !== 'string' || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x.trim())))) {
+      throw HttpError.badRequest('Enter up to 20 valid HR recipient addresses');
+    }
     params.push(JSON.stringify({
       enabled: !!notify.enabled,
       to,
@@ -350,6 +356,8 @@ async function saveMailConfig({ smtp, notify }) {
       onboarding: notify.onboarding !== false,
       handoverCompleted: !!notify.handoverCompleted,
       ticketUpdates: !!notify.ticketUpdates,
+      hrRequests: notify.hrRequests === undefined ? prevNotify.hrRequests !== false : !!notify.hrRequests,
+      hrTo: hrTo === undefined ? undefined : hrRecipients(hrTo, [], null),
       ticketAck: notify.ticketAck !== false,
       ackUnknownSenders: !!notify.ackUnknownSenders,
       schedule,
@@ -434,7 +442,11 @@ function mapSmtpError(err, smtp = {}) {
   return HttpError.badRequest(`SMTP error: ${msg.slice(0, 180)}`);
 }
 
-async function sendMail({ to, subject, text, html, attachments, replyTo }) {
+function hasMailTransport(smtp) {
+  return !!smtp.host || ['oauth2_delegated', 'oauth2_ms'].includes(smtp.authMethod);
+}
+
+async function sendMail({ to, subject, text, html, attachments, replyTo, blindCopy = false }) {
   const { smtp, companyName } = await getMailConfig();
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
@@ -474,7 +486,7 @@ async function sendMail({ to, subject, text, html, attachments, replyTo }) {
     await transport.sendMail({
       from,
       ...(replyTo && replyTo !== from ? { replyTo } : {}),
-      to: recipients.join(', '),
+      ...(blindCopy ? { bcc: recipients } : { to: recipients.join(', ') }),
       subject: String(subject || '').slice(0, 200),
       text: text || '',
       html: html || undefined,
@@ -547,7 +559,7 @@ async function runAlertDigest() {
     sections.push({
       heading: `Low stock (${a.lowStockCount})`,
       rows: itemRows(a.lowStockConsumables, (x) =>
-        `${x.name || x.id}: ${x.totalStock}/${x.minimumStockAlertLevel}`),
+        `${x.itemName || x.name || x.id}: ${x.totalStock}/${x.minimumStockAlertLevel}`),
     });
   }
   if (notify.eol && a.eolOverdueCount) {
@@ -809,7 +821,7 @@ async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, 
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
     if (!notify.enabled || !notify.ticketUpdates) return { skipped: true, reason: 'ticket notifications off' };
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.sla_breach, {
@@ -841,7 +853,7 @@ async function sendTicketResolved({ to, ticketId, ticketNumber, subject, resolut
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
     if (!notify.enabled || !notify.ticketUpdates) return { skipped: true, reason: 'ticket notifications off' };
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.ticket_resolved, {
@@ -865,7 +877,7 @@ async function sendTicketNotification({ to, ticketId, ticketNumber, subject, eve
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
     if (!notify.enabled || !notify.ticketUpdates) return { skipped: true, reason: 'ticket notifications off' };
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.ticket_update, {
@@ -899,7 +911,7 @@ async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterNam
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
     if (!notify.enabled || !notify.ticketUpdates) return { skipped: true, reason: 'ticket notifications off' };
     if (notify.ticketAck === false) return { skipped: true, reason: 'ticket acknowledgement off' };
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.ticket_ack, {
@@ -926,7 +938,7 @@ async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText,
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
     if (!notify.enabled || !notify.ticketUpdates) return { skipped: true, reason: 'ticket notifications off' };
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     // Files posted with the reply travel with it, and are named in the body so a
@@ -987,7 +999,7 @@ async function sendApprovalNotice(request, { reminder = false } = {}) {
     const recipients = rows.filter((r) => r.email);
     if (!recipients.length) return { skipped: true, reason: 'approver has no email' };
     const { smtp, companyName, companyLogo, companyAddress, notify } = await getMailConfig();
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.approval_request, {
@@ -1019,7 +1031,7 @@ async function sendApprovalDecisionEmail(request, { decision, deciderName } = {}
     const to = rows[0] && rows[0].email;
     if (!to) return { skipped: true, reason: 'requester has no email' };
     const { smtp, companyName, companyLogo, companyAddress, notify } = await getMailConfig();
-    if (!smtp.host) return { skipped: true, reason: 'no smtp host' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
     // The requester reads the outcome on their own ticket. ticketUrl carries a
@@ -1075,26 +1087,27 @@ async function sendPortalAccessEmail({ to, username, tempPassword, directory = f
 }
 
 
-async function sendHrRequestNotice(request) {
+function hrRecipients(configured, team, actorEmail) {
+  const normalize = value => String(value || '').trim().toLowerCase();
+  const selected = configured.length ? configured : team;
+  return [...new Set(selected.map(normalize).filter(address => address && address !== normalize(actorEmail)))];
+}
+
+async function sendHrRequestNotice(request, team = []) {
   try {
     const { smtp, notify, companyName } = await getMailConfig();
-    if (!smtp.host) return { skipped: true, reason: 'smtp not configured' };
-
-    let recipients = [];
-    if (notify.enabled && Array.isArray(notify.to) && notify.to.length) {
-      recipients = notify.to.slice();
-    } else {
-      const { rows } = await query(
-        "SELECT email FROM users WHERE role IN ('Owner', 'Admin') AND status = 'Active' AND email IS NOT NULL"
-      );
-      recipients = rows.map((r) => String(r.email).trim().toLowerCase()).filter(Boolean);
-    }
+    if (!notify.enabled || !notify.hrRequests) return { skipped: true, reason: 'notifications disabled' };
+    if (!hasMailTransport(smtp)) return { skipped: true, reason: 'smtp not configured' };
+    // Older installations keep their configured recipients until an explicit HR list is saved.
+    const configured = Array.isArray(notify.hrTo) ? notify.hrTo : (notify.to || []);
+    const actor = request.createdBy && (await query('SELECT email FROM users WHERE id = $1',[request.createdBy])).rows[0];
+    const recipients = hrRecipients(configured, team, actor?.email);
     if (!recipients.length) return { skipped: true, reason: 'no recipients' };
 
     const templates = await getEmailTemplates();
     const isOff = request && request.type === 'offboard';
     const tpl = isOff ? templates.hr_offboard_request : templates.hr_onboard_request;
-    const appUrl = process.env.APP_URL || process.env.PUBLIC_URL || 'http://localhost:8000';
+    const appUrl = appBaseUrl(notify) || process.env.APP_URL || process.env.PUBLIC_URL || 'http://localhost:8000';
     const items = (request.items || []).map((it) => `- ${it.category} x${it.qty || 1}`).join('\n')
       || '(none)';
     const rendered = renderTemplate(tpl, {
@@ -1106,7 +1119,7 @@ async function sendHrRequestNotice(request) {
       itemList: items,
       notes: request.notes || '—',
       requestedBy: request.createdByName || 'HR',
-      appUrl,
+      appUrl: request.id ? appUrl.replace(/\/+$/,'') + '/#/dashboard?hrRequest=' + encodeURIComponent(request.id) : appUrl,
       requestType: isOff ? 'offboard' : 'onboard',
     });
     const html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
@@ -1114,6 +1127,7 @@ async function sendHrRequestNotice(request) {
       + `${rendered.bodyHtml}</body></html>`;
     await sendMail({
       to: recipients,
+      blindCopy: recipients.length > 1,
       subject: rendered.subject,
       text: rendered.bodyText,
       html,
@@ -1126,6 +1140,7 @@ async function sendHrRequestNotice(request) {
 }
 
 module.exports = {
+  hrRecipients,
   getMailConfig, saveMailConfig, clearMailConfig, sendTestEmail, runAlertDigest, runScheduledDigest, notifyHandoverCompleted, sendMail,
   getEmailTemplates, saveEmailTemplates, sendOnboardingWelcomeEmail, sendPortalAccessEmail, sendHrRequestNotice,
   sendTicketAck, sendTicketResolved, sendTicketNotification, sendTicketReply, sendSlaBreachNotification, sendApprovalNotice, sendApprovalDecisionEmail,

@@ -28,7 +28,7 @@ router.use(authenticate);
 /* --- In-app notifications (bell). Any signed-in user has their own feed. --- */
 router.get('/notifications', asyncHandler(async (req, res) => {
   const [items, unread] = await Promise.all([
-    inappService.listForUser(req.user.uid, { limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1' }),
+    inappService.listForUser(req.user.uid, { limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
     inappService.unreadCount(req.user.uid),
   ]);
   res.json({ success: true, data: { items, unread } });
@@ -53,7 +53,7 @@ const requireTicketing = asyncHandler(async (req, res, next) => {
 });
 
 router.get('/tickets', requireTicketing, asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await ticketService.listMyTickets(req.user) });
+  res.json({ success: true, data: await ticketService.listMyTickets(req.user, {limit:req.query.limit, offset:req.query.offset}) });
 }));
 router.post('/tickets', requireTicketing, asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: await ticketService.createMyTicket(req.body || {}, req.user) });
@@ -97,14 +97,20 @@ router.post('/tickets/:id/documents', requireTicketing, express.json({ limit: '1
 /* Service-request templates the employee can raise (enabled only). */
 router.get('/request-templates', requireTicketing, asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
-  const list = await requestTemplateService.listTemplates({ enabledOnly: true });
+  const [list,enabled] = await Promise.all([
+    requestTemplateService.listTemplates({enabledOnly:true}),approvalService.isEnabled()
+  ]);
   const out = [];
   for (const tpl of list) {
     let approval = [];
-    if (emp && Array.isArray(tpl.approvalLevels) && tpl.approvalLevels.length) {
-      approval = await approvalService.previewChain(emp.id, tpl.approvalLevels).catch(() => []);
+    if (enabled && emp && Array.isArray(tpl.approvalLevels) && tpl.approvalLevels.length) {
+      const preview = await approvalService.previewChain(emp.id, tpl.approvalLevels);
+      approval = preview.map((step,i)=>({
+        ...step, conditional: tpl.amountThreshold != null && typeof tpl.approvalLevels[i] === 'string'
+          && tpl.approvalLevels[i].startsWith('emp:')
+      }));
     }
-    out.push({ id: tpl.id, name: tpl.name, description: tpl.description, category: tpl.category, approval, amountThreshold: tpl.amountThreshold != null ? Number(tpl.amountThreshold) : null });
+    out.push({ id: tpl.id, name: tpl.name, description: tpl.description, category: tpl.category, approval, amountThreshold: approval.some(step=>step.conditional) ? Number(tpl.amountThreshold) : null });
   }
   res.json({ success: true, data: out });
 }));

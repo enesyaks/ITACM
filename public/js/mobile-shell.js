@@ -213,33 +213,31 @@ async function startQuickScan() {
 
 function closeMobileMore() {
   const sheet = $('#mobile-more');
-  if (sheet) sheet.classList.add('hidden');
+  if (sheet && !sheet.classList.contains('hidden')) {
+    sheet.classList.add('hidden');
+    $('#mobile-more-btn')?.focus({ preventScroll: true });
+  }
   document.body.classList.remove('mobile-more-open');
 }
 
 function openMobileMore() {
   const sheet = $('#mobile-more');
   if (!sheet) return;
+  renderMobileMoreSheet();
   sheet.classList.remove('hidden');
+  const panel = sheet.querySelector('[role=dialog]');
+  panel.focus({ preventScroll: true });
   document.body.classList.add('mobile-more-open');
 }
 
 
-function mobileNavAllowed(hash, route) {
-  if (typeof isPortalUser === 'function' && isPortalUser()) return hash === '#/zimmetlerim';
-  if (typeof isHrUser === 'function' && isHrUser()) {
-    return hash === '#/hr' || hash === '#/zimmetlerim';
-  }
-  return !route.perm || Auth.can(route.perm);
-}
-
 function renderMobileNav() {
   const nav = $('#mobile-nav');
   if (!nav) return;
-  const hash = (location.hash.split('?')[0]) || '#/dashboard';
+  const hash = location.hash.split('?')[0] || (isPortalUser() ? PORTAL_HASH : isHrConfined() ? HR_HOME_HASH : '#/dashboard');
   const itemHtml = (item) => {
     const active = hash === item.hash ? ' active' : '';
-    return `<a href="${item.hash}" class="mnav-item${active}" data-mnav="${item.hash}">
+    return `<a href="${item.hash}" class="mnav-item${active}" data-mnav="${item.hash}"${active ? ' aria-current="page"' : ''}>
       <span class="ms">${item.icon}</span>
       <span class="mnav-label">${esc(t(item.labelKey))}</span>
     </a>`;
@@ -289,63 +287,47 @@ function renderMobileMoreSheet() {
   const moreCanScan = (typeof Auth !== 'undefined' && typeof Auth.canIam === 'function')
     ? Auth.canIam('asset', 'read')
     : !((typeof isPortalUser === 'function' && isPortalUser()) || (typeof isHrUser === 'function' && isHrUser()));
-  const hash = (location.hash.split('?')[0]) || '#/dashboard';
-  const primary = new Set(MOBILE_PRIMARY.map((p) => p.hash));
-  const extras = Object.entries(ROUTES)
-    .filter(([h, r]) => {
-      if (typeof isHrUser === 'function' && isHrUser()) {
-        // Mirror the sidebar: HR's own two screens PLUS the self-service ones
-        // (own tickets, help centre, notifications). Without these an HR
-        // account on a phone had no way to reach its own tickets at all.
-        const hrOk = typeof HR_ALLOWED_HASHES !== 'undefined'
-          ? HR_ALLOWED_HASHES.has(h)
-          : (h === '#/hr' || h === '#/zimmetlerim');
-        const selfOk = typeof isSelfServiceHash === 'function' && isSelfServiceHash(h);
-        return (hrOk || selfOk) && !primary.has(h);
-      }
-      if (typeof isPortalUser === 'function' && isPortalUser()) return false;
-      return !primary.has(h) && (!r.perm || Auth.can(r.perm));
-    });
-
-  const NAV_KEY_ALIAS = { assets: 'hardware', licenses: 'software' };
-  const label = (r) => {
-    const primaryKey = 'nav.' + r.view;
-    const alias = NAV_KEY_ALIAS[r.view] ? 'nav.' + NAV_KEY_ALIAS[r.view] : null;
-    const v = t(primaryKey);
-    if (v !== primaryKey) return v;
-    if (alias) {
-      const a = t(alias);
-      if (a !== alias) return a;
-    }
-    return r.title;
-  };
+  const hash = location.hash.split('?')[0] || (isPortalUser() ? PORTAL_HASH : isHrConfined() ? HR_HOME_HASH : '#/dashboard');
+  const staffTools = !isPortalUser() && !isHrUser();
+  const primary = new Set($$('#mobile-nav [data-mnav]').map((a) => a.dataset.mnav));
+  const extras = orderedNavEntries(permittedNavEntries())
+    .filter(([hash]) => !primary.has(hash) && !navPref.hidden.has(hash));
 
   sheet.innerHTML = `
     <div class="mobile-more-backdrop" data-more-close></div>
-    <div class="mobile-more-panel" role="dialog" aria-label="${esc(t('qs.more'))}">
+    <div class="mobile-more-panel" role="dialog" aria-modal="true" tabindex="-1" aria-label="${esc(t('qs.more'))}">
       <div class="mobile-more-handle"></div>
-      <div class="mobile-more-title">${esc(t('qs.more'))}</div>
+      <div class="mobile-more-title">${esc(t('qs.more'))}
+        <button type="button" class="icon-btn" data-more-close aria-label="${esc(t('common.close'))}"><span class="ms">close</span></button>
+      </div>
+      <div id="more-filter"></div>
       <div class="mobile-more-grid">
         ${extras.map(([h, r]) => `
-          <a href="${h}" class="mobile-more-item${hash === h ? ' active' : ''}" data-more-link>
+          <a href="${h}" class="mobile-more-item${hash === h ? ' active' : ''}" data-more-link${hash === h ? ' aria-current="page"' : ''}>
             <span class="ms">${r.icon}</span>
-            <span>${esc(label(r))}</span>
+            <span class="module-label">${esc(navLabel(r))}</span>
           </a>`).join('')}
-        <button type="button" class="mobile-more-item" id="mobile-more-search">
+        ${staffTools ? `<button type="button" class="mobile-more-item" id="mobile-more-search">
           <span class="ms">search</span>
           <span>${esc(t('common.search'))}</span>
-        </button>
+        </button>` : ''}
         ${moreCanScan ? `<button type="button" class="mobile-more-item" id="mobile-more-scan">
           <span class="ms">qr_code_scanner</span>
           <span>${esc(t('qs.scanAsset'))}</span>
         </button>` : ''}
-        <button type="button" class="mobile-more-item" id="mobile-more-settings">
+        ${staffTools ? `<button type="button" class="mobile-more-item" id="mobile-more-settings">
           <span class="ms">settings</span>
           <span>${esc(t('common.settings'))}</span>
-        </button>
+        </button>` : ''}
       </div>
     </div>`;
 
+  const panel = sheet.querySelector('[role=dialog]');
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMobileMore();
+    else containDialogTab(e, panel);
+  });
+  bindModuleFilter($('#more-filter', sheet), $$('[data-more-link]', sheet));
   sheet.querySelectorAll('[data-more-close], [data-more-link]').forEach((el) => {
     el.addEventListener('click', () => closeMobileMore());
   });

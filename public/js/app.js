@@ -11,7 +11,7 @@ const ROUTES = {
   '#/my-tickets': { title: 'My Tickets', view: 'myTickets', icon: 'support_agent', module: 'ticketing', portalOnly: true },
   '#/my-kb': { title: 'Help Center', view: 'myKb', icon: 'menu_book', module: 'ticketing', portalOnly: true },
   // Portal users have no topbar bell, so their notifications live on a page.
-  '#/notifications': { title: 'Notifications', view: 'notifications', icon: 'notifications', portalOnly: true },
+  '#/notifications': { title: 'Notifications', view: 'notifications', icon: 'notifications' },
   // HR-only screen. IT never opens this page — they review and approve tickets
   // from the Dashboard HR card, so the filing surface and the approving surface
   // stay separate.
@@ -164,6 +164,7 @@ function permittedNavEntries() {
   return Object.entries(ROUTES).filter(([hash, r]) => {
     if (isPortalUser()) return hash === PORTAL_HASH || isSelfServiceHash(hash);
     if (isHrConfined()) return HR_ALLOWED_HASHES.has(hash) || isSelfServiceHash(hash);
+    if (hash === '#/notifications') return false; // staff use the bell
     if (r.portalOnly) return false; // self-service-only routes never show for staff
     // Optional module (e.g. Service Desk): hidden unless the Owner enabled it.
     if (r.module && !moduleOn(r.module)) return false;
@@ -197,9 +198,56 @@ function navLabel(r) {
 }
 
 /** Re-apply the active highlight — renderNav() replaces the whole list. */
-function markActiveNav() {
-  const hash = location.hash || '';
-  $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.route === hash));
+function markActiveNav(hash = location.hash.split('?')[0] || (isPortalUser() ? PORTAL_HASH : isHrConfined() ? HR_HOME_HASH : '#/dashboard')) {
+  $$('#nav a').forEach((a) => {
+    const active = a.dataset.route === hash;
+    a.classList.toggle('active', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+}
+
+// The filter is local to the already rendered menu. It never changes saved preferences.
+function bindModuleFilter(host, links) {
+  host.replaceChildren();
+  if (links.length < 5) return;
+  const label = esc(t('nav.find'));
+  host.innerHTML = `<label class="module-filter">
+    <span class="ms" aria-hidden="true">search</span>
+    <input type="search" autocomplete="off" placeholder="${label}" aria-label="${label}">
+  </label><div role="status" class="module-empty" hidden>${esc(t('common.noResults'))}</div>`;
+  const field = host.querySelector('input');
+  const normalize = (value) => value.toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i').trim();
+  const apply = () => {
+    const term = normalize(field.value);
+    let matches = 0;
+    for (const link of links) {
+      link.hidden = !normalize(link.querySelector('.module-label').textContent).includes(term);
+      if (!link.hidden) matches++;
+    }
+    host.querySelector('[role=status]').hidden = matches > 0;
+  };
+  field.addEventListener('input', apply);
+  field.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Escape' && field.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      field.value = '';
+      apply();
+    } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const first = links.find((a) => !a.hidden);
+      if (!first) return;
+      if (e.key === 'Enter') { field.value = ''; apply(); first.click(); }
+      else first.focus();
+    }
+  });
+  links.forEach((link) => link.addEventListener('click', () => {
+    field.value = '';
+    apply();
+  }));
 }
 
 function renderNav() {
@@ -208,11 +256,12 @@ function renderNav() {
   document.body.classList.toggle('is-portal', isPortalUser());
   document.body.classList.toggle('is-hr', isHrUser());
 
+  Workspace.theme();
   const permitted = permittedNavEntries();
   const links = orderedNavEntries(permitted)
     .filter(([hash]) => !navPref.hidden.has(hash))
     .map(([hash, r]) =>
-      `<a href="${hash}" data-route="${hash}"><span class="ms">${r.icon}</span> ${esc(navLabel(r))}</a>`)
+      `<a href="${hash}" data-route="${hash}"><span class="ms" aria-hidden="true">${r.icon}</span><span class="module-label">${esc(navLabel(r))}</span></a>`)
     .join('');
 
   // Only worth offering where there is actually a menu to arrange — a Portal
@@ -223,6 +272,7 @@ function renderNav() {
          <span class="ms">tune</span> ${esc(t('nav.customize'))}</button>`
     : '');
 
+  bindModuleFilter($('#nav-filter'), $$('#nav a[data-route]'));
   const btn = $('#nav-customize');
   if (btn) btn.addEventListener('click', openNavCustomizer);
   markActiveNav();
@@ -363,7 +413,7 @@ async function navigate() {
 
   // Unknown / mistyped hash → 404 screen (nav stays usable). Empty hash → home.
   if (rawHash && rawHash !== '#/' && rawHash !== '#' && !ROUTES[rawHash]) {
-    $$('#nav a').forEach((a) => a.classList.remove('active'));
+    markActiveNav(null);
     view.dataset.navGen = String(gen);
     renderErrorState(view, {
       icon: 'wrong_location', code: '404',
@@ -395,7 +445,7 @@ async function navigate() {
   if (route.hrOnly && !isHrUser()) { location.hash = homeHash; return; }
   // A route the user isn't permitted to open → 403 screen (clearer than a silent bounce).
   if ((route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
-    $$('#nav a').forEach((a) => a.classList.remove('active'));
+    markActiveNav(null);
     view.dataset.navGen = String(gen);
     renderErrorState(view, {
       icon: 'lock', code: '403',
@@ -404,7 +454,8 @@ async function navigate() {
     return;
   }
 
-  markActiveNav();
+  Workspace.visit(hash);
+  markActiveNav(hash);
 
   view.dataset.navGen = String(gen);
   if (view._viewAbort) view._viewAbort.abort(); // drop stale delegated listeners
@@ -429,11 +480,14 @@ async function navigate() {
 }
 
 function openNav() {
+  $('#menu-toggle').setAttribute('aria-expanded', 'true');
   document.body.classList.add('nav-open');
   const backdrop = $('#sidebar-backdrop');
   if (backdrop) backdrop.hidden = false;
+  $('#nav a[aria-current], #nav a')?.focus({ preventScroll: true });
 }
 function closeNav() {
+  $('#menu-toggle').setAttribute('aria-expanded', 'false');
   document.body.classList.remove('nav-open');
   const backdrop = $('#sidebar-backdrop');
   if (backdrop) backdrop.hidden = true;
@@ -2439,45 +2493,7 @@ function topbarSearchVisible() {
 
 /** Cmd/Ctrl+K (and mobile search button): focus topbar, or open a prompt when it is hidden. */
 function focusGlobalSearch() {
-  if (!Auth.profile) return;
-  const gs = $('#global-search');
-  if (gs && topbarSearchVisible()) {
-    gs.focus();
-    try { gs.select(); } catch { /* ignore */ }
-    return;
-  }
-  openGlobalSearchPrompt(gs ? gs.value : '');
-}
-
-function openGlobalSearchPrompt(prefill = '') {
-  openModal({
-    title: typeof t === 'function' ? t('common.search') : 'Search',
-    body: `
-      <p class="cell-sub" style="margin:0 0 12px">${esc(typeof t === 'function' ? t('topbar.search') : 'Search assets, employees, or tags')}</p>
-      <label class="gs-prompt-label">
-        <span class="ms">search</span>
-        <input type="search" id="gs-modal-input" autocomplete="off" enterkeyhint="search"
-          placeholder="${esc(typeof t === 'function' ? t('common.search') : 'Search')}…"
-          value="${esc(prefill || '')}">
-      </label>`,
-    foot: `
-      <button class="btn btn-outline" data-close>${esc(typeof t === 'function' ? t('common.cancel') : 'Cancel')}</button>
-      <button class="btn btn-primary" id="gs-modal-go"><span class="ms">search</span> ${esc(typeof t === 'function' ? t('common.search') : 'Search')}</button>`,
-    onMount(overlay) {
-      const input = $('#gs-modal-input', overlay);
-      const run = () => {
-        const v = (input.value || '').trim();
-        if (!v) { input.focus(); return; }
-        closeModal();
-        globalSearch(v).catch((e) => toast(e.message, 'error'));
-      };
-      $('#gs-modal-go', overlay).addEventListener('click', run);
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); run(); }
-      });
-      setTimeout(() => { input.focus(); input.select(); }, 40);
-    },
-  });
+  if (Auth.profile) Workspace.palette($('#global-search')?.value || '');
 }
 
 async function globalSearch(qText) {
@@ -2532,7 +2548,7 @@ async function globalSearch(qText) {
       const again = $('#gs-again', overlay);
       if (again) again.addEventListener('click', () => {
         closeModal();
-        openGlobalSearchPrompt(needle);
+        Workspace.palette(needle);
       });
       overlay.querySelectorAll('[data-gs-asset]').forEach((it) => it.addEventListener('click', () => {
         closeModal(); showAssetDetail(it.dataset.gsAsset);
@@ -2689,13 +2705,24 @@ function notifIcon(type) {
 
 // Poll the unread count, paint the bell badge, and pop a toast when new ones land.
 let _lastNotifUnread = null;
+let notifOwner, notifSequence=0;
 async function refreshNotifBadge() {
   if (!Auth.profile) return;
+  const profile=Auth.profile;
+  const sequence=++notifSequence;
+  if(notifOwner!==profile.uid){notifOwner=profile.uid;_lastNotifUnread=null;}
   try {
     const d = await api('/me/notifications?unread=1&limit=1');
+    if(sequence!==notifSequence || profile!==Auth.profile)return;
     const n = (d && d.unread) || 0;
     const badge = document.getElementById('notif-badge');
     if (badge) { badge.textContent = n > 9 ? '9+' : String(n); badge.classList.toggle('hidden', !n); }
+    document.querySelectorAll('a[data-route="#/notifications"]').forEach(a=>{
+      let count=a.querySelector('.ops-unread');
+      if(!count){count=document.createElement('span');count.className='ops-unread';a.append(count);}
+      count.textContent=n>99?'99+':String(n);
+      count.hidden=!n;
+    });
     if (_lastNotifUnread != null && n > _lastNotifUnread) {
       const diff = n - _lastNotifUnread;
       toast(diff === 1 ? t('notif.one') : t('notif.many').replace('{n}', String(diff)), 'info');
@@ -2705,13 +2732,13 @@ async function refreshNotifBadge() {
 }
 
 async function showNotifications() {
-  const d = await api('/dashboard/stats');
-  const inapp = await api('/me/notifications?limit=20').catch(() => ({ items: [], unread: 0 }));
+  const [d,inapp] = await Promise.all([api('/dashboard/stats').catch(()=>null), api('/me/notifications?limit=20')]);
+  if (!d?.alerts) { location.hash = '#/notifications'; return; }
   const inappItems = (inapp.items || []).map((n) => ({
     id: `inapp:${n.id}`,
     icon: notifIcon(n.type),
     tone: n.readAt ? 'slate' : 'indigo',
-    text: n.title + (n.body ? ` — ${n.body}` : ''),
+    text: notificationTitle(n) + (n.body ? ` — ${n.body}` : ''),
     go: n.link || null,
     unread: !n.readAt,
   }));
@@ -2753,45 +2780,31 @@ async function showNotifications() {
       text: `${d.assets.inRepair} device(s) currently in repair`, go: '#/maintenance',
     }] : []),
   ];
-  const items = raw.filter((n) => !dismissed[n.id]);
+  const items = raw.filter(n => n.id.startsWith('inapp:') || !dismissed[n.id]);
+  const alerts = items.filter(n=>!n.id.startsWith('inapp:'));
   openModal({
-    title: `Notifications (${items.length})`,
-    body: items.length === 0 ? '<div class="table-empty">All clear — no active alerts.</div>' :
-      items.map((n, i) => `
-      <div class="gs-item ${n.unread ? 'is-unread' : ''}" data-note="${i}">
-        ${iconChip(n.icon, n.tone)}
-        <div style="flex:1">${esc(n.label || n.text)}</div>
-        <button type="button" class="btn btn-outline btn-sm" data-dismiss="${i}" title="Dismiss"><span class="ms">close</span></button>
-        <span class="ms">chevron_right</span>
-      </div>`).join(''),
-    foot: `${items.length ? '<button class="btn btn-outline" id="notif-clear-all">Clear all</button>' : ''}
-           <button class="btn btn-outline" data-close>Close</button>`,
+    title: t('notif.title') + ' (' + inapp.unread + ')',
+    body: items.length ? items.map((n,i)=>`<div class="ops-alert ${n.unread?'is-unread':''}">
+      <button class="ops-note" data-note="${i}">${iconChip(n.icon,n.tone)}<span>${esc(n.label||n.text)}</span></button>
+      ${!n.id.startsWith('inapp:')?`<button class="btn btn-ghost" data-dismiss="${i}" aria-label="${esc(t('common.close'))}"><span class="ms">close</span></button>`:''}</div>`).join('') : `<div class="table-empty">${esc(t('notif.none'))}</div>`,
+    foot: `${alerts.length ? `<button class="btn btn-outline" id="notif-clear-all">${esc(t('ops.clear'))}</button>`:''}
+      <button class="btn btn-primary" id="notif-feed">${esc(t('notif.title'))} · ${esc(t('ops.all'))}</button>`,
     onMount(overlay) {
-      // Opening the bell marks the persistent (in-app) notifications read and
-      // clears the badge; the dashboard-derived alerts keep their dismiss flow.
-      if (inappItems.some((n) => n.unread)) {
-        api('/me/notifications/read-all', { method: 'POST' }).then(refreshNotifBadge).catch(() => {});
-      }
-      overlay.querySelectorAll('[data-dismiss]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const n = items[Number(btn.dataset.dismiss)];
-          if (!n) return;
-          dismissNotifIds([n.id]);
-          closeModal();
-          toast('Notification dismissed', 'success');
-          if (typeof refreshOnboardingBell === 'function') refreshOnboardingBell();
-        });
-      });
-      $('#notif-clear-all', overlay)?.addEventListener('click', () => {
-        dismissNotifIds(items.map((n) => n.id));
+      $('#notif-feed',overlay).onclick=()=>{closeModal();location.hash='#/notifications';};
+      const dismiss = list => {
+        dismissNotifIds(list.map(n=>n.id));
         closeModal();
-        toast('Notifications cleared', 'success');
         if (typeof refreshOnboardingBell === 'function') refreshOnboardingBell();
-      });
-      overlay.querySelectorAll('[data-note]').forEach((it) => it.addEventListener('click', (e) => {
-        if (e.target.closest('[data-dismiss]')) return;
+      };
+      overlay.querySelectorAll('[data-dismiss]').forEach(btn=>btn.onclick=()=>dismiss([items[Number(btn.dataset.dismiss)]]));
+      $('#notif-clear-all',overlay)?.addEventListener('click',()=>dismiss(alerts));
+      overlay.querySelectorAll('[data-note]').forEach((it) => it.addEventListener('click', async () => {
         const n = items[Number(it.dataset.note)];
+        if(n.unread && n.id.startsWith('inapp:')){
+          it.disabled=true;
+          try {await api('/me/notifications/'+encodeURIComponent(n.id.slice(6))+'/read',{method:'POST'});refreshNotifBadge();}
+          catch(err){toast(err.message,'error');it.disabled=false;return;}
+        }
         closeModal();
         if (n.onboardId && typeof openOnboardingDueModal === 'function') {
           openOnboardingDueModal({ force: true, focusId: n.onboardId }).catch((err) => toast(err.message, 'error'));
@@ -2885,12 +2898,11 @@ function renderPageTip(opts = {}) {
   }
   el.classList.remove('hidden');
   el.innerHTML = `
-    <span class="ms">lightbulb</span>
-    <div class="page-tip-body">
-      <strong>${esc(tip.title)}</strong>
-      <span>${esc(tip.desc || tip.tip)}</span>
-    </div>
-    <button type="button" class="page-tip-dismiss" id="page-tip-hide" title="Hide tips">
+    <details class="page-tip-body" ${opts.force ? 'open' : ''}>
+      <summary><span class="ms">lightbulb</span>${esc(tip.title)} · ${esc(t('ob.tipsTitle'))}<span class="ms">expand_more</span></summary>
+      <p>${esc(tip.desc || tip.tip)}</p>
+    </details>
+    <button type="button" class="page-tip-dismiss" id="page-tip-hide" aria-label="${esc(t('common.close'))}">
       <span class="ms">close</span>
     </button>`;
   const hide = $('#page-tip-hide', el);
@@ -3147,7 +3159,7 @@ function showSettings() {
   const hasLogo = !!AppConfig.companyLogo;
 
   openModal({
-    title: 'Company & branding',
+    title: t('ops.branding'),
     xwide: true,
     body: `
       <div class="settings-shell">
@@ -3244,32 +3256,33 @@ function showSettings() {
           <header class="settings-panel-head">
             <span class="icon-chip chip-indigo"><span class="ms">qr_code_2</span></span>
             <div>
-              <h4>Barcode label</h4>
-              <p>Applies to every Print Labels action across the app.</p>
+              <h4>${esc(t('ops.barcode'))}</h4>
+              <p>${esc(t('ops.barhint'))}</p>
             </div>
           </header>
+          <div class="ops-sizes">${[[40,25,9],[58,32,12],[70,40,16],[100,50,22]].map(([w,h,bc])=>`<button type="button" class="btn btn-outline btn-sm" data-roll="${w},${h},${bc}">${w} × ${h} mm</button>`).join('')}</div>
           <div class="form-grid">
-            <div class="form-field"><label>Width (mm)</label>
+            <div class="form-field"><label for="lbl-w">${esc(t('ops.width'))} (mm)</label>
               <input type="number" id="lbl-w" min="20" max="150"></div>
-            <div class="form-field"><label>Height (mm)</label>
+            <div class="form-field"><label for="lbl-h">${esc(t('ops.height'))} (mm)</label>
               <input type="number" id="lbl-h" min="10" max="150"></div>
-            <div class="form-field"><label>Barcode height (mm)</label>
+            <div class="form-field"><label for="lbl-bc">${esc(t('ops.bars'))} (mm)</label>
               <input type="number" id="lbl-bc" min="5" max="40"></div>
-            <div class="form-field"><label>Copies per asset</label>
+            <div class="form-field"><label for="lbl-copies">${esc(t('ops.copies'))}</label>
               <input type="number" id="lbl-copies" min="1" max="50"></div>
             <div class="form-field full">
-              <label>Fields on the label</label>
+              <label>${esc(t('ops.fields'))}</label>
               <div id="lbl-toggles" class="lbl-toggles settings-toggles">
                 <label class="settings-toggle"><input type="checkbox" id="lbl-logo"> Logo</label>
-                <label class="settings-toggle"><input type="checkbox" id="lbl-company"> Company</label>
-                <label class="settings-toggle"><input type="checkbox" id="lbl-model"> Brand &amp; model</label>
-                <label class="settings-toggle"><input type="checkbox" id="lbl-category"> Category</label>
-                <label class="settings-toggle"><input type="checkbox" id="lbl-serial"> Serial</label>
+                <label class="settings-toggle"><input type="checkbox" id="lbl-company"> ${esc(t('ops.co'))}</label>
+                <label class="settings-toggle"><input type="checkbox" id="lbl-model"> ${esc(t('ops.model'))}</label>
+                <label class="settings-toggle"><input type="checkbox" id="lbl-category"> ${esc(t('ops.category'))}</label>
+                <label class="settings-toggle"><input type="checkbox" id="lbl-serial"> ${esc(t('ops.serial'))}</label>
               </div>
             </div>
             <div class="form-field full">
-              <label>Live preview</label>
-              <div id="lbl-preview" class="lbl-preview"></div>
+              <label>${esc(t('ops.labelPreview'))}</label>
+              <output id="lbl-summary"></output><div id="lbl-preview" class="lbl-preview"></div>
             </div>
           </div>
         </section>
@@ -3284,8 +3297,8 @@ function showSettings() {
           </div>
         </section>
       </div>`,
-    foot: `<button class="btn btn-outline" data-close>Cancel</button>
-           <button class="btn btn-primary" id="set-save"><span class="ms">save</span> Save settings</button>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+           <button class="btn btn-primary" id="set-save"><span class="ms">save</span> ${esc(t('common.save'))}</button>`,
     onMount(overlay) {
       $('#set-logo', overlay).addEventListener('change', (e) => {
         const file = e.target.files[0];
@@ -3331,8 +3344,22 @@ function showSettings() {
       const renderLabelPreview = () => {
         const box = $('#lbl-preview', overlay);
         if (!box || typeof assetLabelHTML !== 'function') return;
-        box.innerHTML = assetLabelHTML(sampleAsset, readLabelCfg());
+        const cfg = readLabelCfg();
+        box.innerHTML = assetLabelHTML(sampleAsset, cfg);
+        const tag = box.firstElementChild;
+        const scale = Math.min(1, (box.clientWidth - 36) / tag.offsetWidth);
+        if (scale > 0) tag.style.zoom = scale;
+        $('#lbl-summary',overlay).textContent = `${cfg.widthMm} × ${cfg.heightMm} mm · CODE 128 · ×${cfg.copies}${tag.dataset.compact ? ' · '+t('ops.compact') : ''}`;
+        overlay.querySelectorAll('[data-roll]').forEach(btn => {
+          const [w,h] = btn.dataset.roll.split(',').map(Number);
+          btn.setAttribute('aria-pressed',String(cfg.widthMm===w && cfg.heightMm===h));
+        });
       };
+      overlay.querySelectorAll('[data-roll]').forEach(btn=>btn.onclick=()=>{
+        const values=btn.dataset.roll.split(',');
+        ['w','h','bc'].forEach((key,i)=>$('#lbl-'+key,overlay).value=values[i]);
+        renderLabelPreview();
+      });
       overlay.querySelectorAll('#lbl-w, #lbl-h, #lbl-bc, #lbl-copies, #lbl-toggles input')
         .forEach((inp) => inp.addEventListener('input', renderLabelPreview));
       renderLabelPreview();
@@ -3371,6 +3398,8 @@ function showSettings() {
 
       $('#set-save', overlay).addEventListener('click', async () => {
         try {
+          const invalid = [...overlay.querySelectorAll('#lbl-w,#lbl-h,#lbl-bc,#lbl-copies')].find(el=>!el.value||!el.checkValidity());
+          if(invalid){invalid.focus();toast(t('ops.invalidLabel'),'error');return;}
           const langChoice = $('#set-lang', overlay).value;
           const currencyChoice = $('#set-currency', overlay).value;
           const tagPrefixChoice = String(($('#set-tag-prefix', overlay) && $('#set-tag-prefix', overlay).value) || 'IT')
@@ -3492,8 +3521,8 @@ function showTemplateCustomizer() {
     employeeName: 'Ahmet Yılmaz', employeeId: 'EMP12345', department: 'Bilgi İşlem', title: 'Sistem Uzmanı',
     deliveredByName: (Auth.profile && Auth.profile.username) || 'IT Department', termsHtml: sampleTerms,
     items: [
-      { brand: 'Dell', model: 'Latitude 5540', category: 'Laptop', serialNumber: 'SN-10231', macAddress: 'AA:BB:CC:11:22', conditionNote: 'New' },
-      { brand: 'LG', model: '27UP850', category: 'Monitor', serialNumber: 'MN-88120', macAddress: 'N/A', conditionNote: 'Good' },
+      { assetTag: 'IT-1042', brand: 'Dell', model: 'Latitude 5540', category: 'Laptop', serialNumber: 'SN-10231', macAddress: '02:00:00:00:10:42', conditionNote: 'New' },
+      { assetTag: 'IT-1120', brand: 'LG', model: '27UP850', category: 'Monitor', serialNumber: 'MN-88120', macAddress: 'N/A', conditionNote: 'Good' },
       { kind: 'line', phoneNumber: '+90 532 000 00 00', operator: 'Turkcell', plan: 'Kurumsal 20GB', simSerial: '8990012345678901234' },
     ],
   };
@@ -3954,9 +3983,26 @@ async function init() {
   }  window.addEventListener('itacm:logout', showLogin);
   window.addEventListener('hashchange', () => { if (Auth.profile) navigate(); });
 
+  const density = $('#btn-density');
+  function setCompact(on) {
+    document.body.classList.toggle('compact-tables', on);
+    density.setAttribute('aria-pressed', String(on));
+  }
+  try { setCompact(localStorage.getItem('itacm:compact') === '1'); } catch { setCompact(false); }
+  density.addEventListener('click', () => {
+    const on = !document.body.classList.contains('compact-tables');
+    setCompact(on);
+    try { localStorage.setItem('itacm:compact', on ? '1' : '0'); } catch { /* session only */ }
+  });
   const menuToggle = $('#menu-toggle');
   const backdrop = $('#sidebar-backdrop');
   if (menuToggle) menuToggle.addEventListener('click', () => toggleNav());
+  $('#sidebar').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('nav-open')) {
+      closeNav();
+      menuToggle.focus();
+    }
+  });
   if (backdrop) backdrop.addEventListener('click', () => closeNav());
   // Close the drawer after picking a nav item on phones.
   $('#nav').addEventListener('click', (e) => {

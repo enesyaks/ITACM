@@ -18,7 +18,13 @@ const MIGRATION_LOCK_ID = 758231004;
 let ensured = null;
 
 async function ensureDatabase() {
-  if (!ensured) ensured = provision();
+  if (!ensured) {
+    ensured = provision().catch((err) => {
+      // Share in-flight work, but let the next startup retry actually reconnect.
+      ensured = null;
+      throw err;
+    });
+  }
   return ensured;
 }
 

@@ -6,7 +6,7 @@
  * pick a template in the portal; the request then routes through those approvers
  * before the service desk fulfils it.
  */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 
@@ -58,18 +58,18 @@ async function listTemplates({ enabledOnly = false } = {}) {
   return mapRows(rows).map((r) => ({ ...r, amountThreshold: r.amountThreshold == null ? null : Number(r.amountThreshold) }));
 }
 
-async function getTemplate(id) {
+async function getTemplate(id, run = query) {
   if (!isUuid(id)) throw HttpError.notFound('Template not found');
-  const { rows } = await query('SELECT * FROM request_templates WHERE id = $1', [id]);
+  const { rows } = await run('SELECT * FROM request_templates WHERE id = $1', [id]);
   if (!rows[0]) throw HttpError.notFound('Template not found');
   const r = mapRow(rows[0]);
   return { ...r, amountThreshold: r.amountThreshold == null ? null : Number(r.amountThreshold) };
 }
 
-async function createTemplate(body) {
+async function createTemplate(body, run = query) {
   const name = String((body && body.name) || '').trim().slice(0, 160);
   if (!name) throw HttpError.badRequest('A template name is required');
-  const { rows } = await query(
+  const { rows } = await run(
     `INSERT INTO request_templates (name, description, category, approval_levels, enabled, sort_order, amount_threshold)
      VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7) RETURNING id`,
     [name,
@@ -80,11 +80,11 @@ async function createTemplate(body) {
       Number.isFinite(Number(body.sortOrder)) ? Number(body.sortOrder) : 0,
       cleanAmount(body.amountThreshold)]
   );
-  return getTemplate(rows[0].id);
+  return getTemplate(rows[0].id, run);
 }
 
-async function updateTemplate(id, body) {
-  await getTemplate(id);
+async function updateTemplate(id, body, run = query) {
+  await getTemplate(id, run);
   const sets = [];
   const vals = [];
   const set = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
@@ -95,14 +95,47 @@ async function updateTemplate(id, body) {
   if (body.enabled !== undefined) set('enabled', !!body.enabled);
   if (body.sortOrder !== undefined) set('sort_order', Number(body.sortOrder) || 0);
   if (body.amountThreshold !== undefined) set('amount_threshold', cleanAmount(body.amountThreshold));
-  if (sets.length) { vals.push(id); await query(`UPDATE request_templates SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals); }
-  return getTemplate(id);
+  if (sets.length) { vals.push(id); await run(`UPDATE request_templates SET ${sets.join(', ')} WHERE id = $${vals.length}`, vals); }
+  return getTemplate(id, run);
 }
 
-async function deleteTemplate(id) {
+async function deleteTemplate(id, run = query) {
   if (!isUuid(id)) throw HttpError.notFound('Template not found');
-  await query('DELETE FROM request_templates WHERE id = $1', [id]);
+  await run('DELETE FROM request_templates WHERE id = $1', [id]);
   return { id, deleted: true };
 }
 
-module.exports = { listTemplates, getTemplate, createTemplate, updateTemplate, deleteTemplate, LEVELS };
+// Only delete records explicitly removed in this editor. Another operator may
+// have added a template since the dialog opened.
+async function saveEditor({ items, removed, approvals } = {}) {
+  if (!Array.isArray(items) || !Array.isArray(removed) || !removed.every(id=>isUuid(id))
+      || typeof approvals?.enabled !== 'boolean'
+      || ![approvals.reminderDays, approvals.escalateDays].every(n=>Number.isInteger(n) && n>=0 && n<=90)) {
+    throw HttpError.badRequest('Invalid template configuration');
+  }
+  const ids = [...items.map(item=>item?.id).filter(Boolean), ...removed];
+  if (new Set(ids).size !== ids.length) throw HttpError.badRequest('Duplicate template');
+  const { enabled, reminderDays, escalateDays } = approvals;
+  return withTransaction(async client => {
+    const run = client.query.bind(client);
+    await run(`UPDATE app_settings SET approvals=COALESCE(approvals,'{}'::jsonb) || $1::jsonb WHERE id=1`,
+      [JSON.stringify({enabled,reminderDays,escalateDays})]);
+    const saved = [];
+    for (const item of items) {
+      const levels=item?.approvalLevels;
+      if (!Array.isArray(levels) || levels.length>6 || !levels.every(level=>
+        typeof level === 'string' ? isValidLevel(level) :
+          Array.isArray(level?.levels) && level.levels.length && level.levels.every(isValidLevel) && ['all','any'].includes(level.mode))) {
+        throw HttpError.badRequest('Invalid approval chain');
+      }
+      if (item.amountThreshold != null && cleanAmount(item.amountThreshold) == null) {
+        throw HttpError.badRequest('Invalid approval threshold');
+      }
+      saved.push(item.id ? await updateTemplate(item.id,item,run) : await createTemplate(item,run));
+    }
+    for(const id of removed) await deleteTemplate(id,run);
+    return saved;
+  });
+}
+
+module.exports = { saveEditor, listTemplates, getTemplate, createTemplate, updateTemplate, deleteTemplate, LEVELS };

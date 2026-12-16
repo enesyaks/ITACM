@@ -117,20 +117,22 @@ router.delete('/specs/:type/:value', requirePermission('catalog', 'delete'), asy
   res.json({ success: true, data: saved.specOptions });
 }));
 
-/* ---- Company departments (stored in settings, feed the employee form) ---- */
+/* ---- Company departments (shared with the organization directory) ---- */
 
 /** GET /api/catalog/departments — department list. İzin: catalog:read */
 router.get('/departments', requirePermission('catalog', 'read'), asyncHandler(async (req, res) => {
-  const s = await settingsService.getSettings();
-  res.json({ success: true, data: s.departments });
+  res.json({ success: true, data: await orgService.listDepartmentNames() });
 }));
 
 /** POST /api/catalog/departments — add a department. İzin: catalog:create
  *  Single source of truth: writes the `departments` table (org chart reads it too). */
-router.post('/departments', requirePermission('catalog', 'create'), asyncHandler(async (req, res) => {
-  const names = await orgService.addDepartment((req.body || {}).name);
-  res.status(201).json({ success: true, data: names });
-}));
+router.post('/departments', requirePermission('catalog', 'create'),
+  (req, res, next) => req.body?.managerEmployeeId
+    ? requirePermission('employee', 'manage')(req, res, next) : next(),
+  asyncHandler(async (req, res) => {
+    const names = await orgService.addDepartment(req.body?.name, req.body?.managerEmployeeId);
+    res.status(201).json({ success: true, data: names });
+  }));
 
 /** DELETE /api/catalog/departments/:name — remove a department. İzin: catalog:delete */
 router.delete('/departments/:name', requirePermission('catalog', 'delete'), asyncHandler(async (req, res) => {

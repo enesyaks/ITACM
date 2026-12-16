@@ -1,31 +1,39 @@
 /* ===================== KNOWLEDGE BASE (portal self-service) ===================== */
 
 Views.myKb = async function (el) {
+  const generation=el.dataset.navGen;
+  let searchVersion=0;
   let searchTerm = '';
-  const cardHtml = (a) => `<div class="card card-pad kb-card" data-open="${esc(a.id)}" style="cursor:pointer;margin-bottom:10px">
+  const cardHtml = (a) => `<div role="button" tabindex="0" data-enter-open class="card card-pad kb-card" data-open="${esc(a.id)}" style="cursor:pointer;margin-bottom:10px">
       <div class="cell-title">${esc(a.title)}</div>
       ${a.category ? `<div class="cell-sub" style="margin-top:2px"><span class="ms ms-sm" style="vertical-align:-3px">sell</span> ${esc(a.category)}</div>` : ''}
     </div>`;
 
   async function refresh() {
-    const list = await api('/me/kb?search=' + encodeURIComponent(searchTerm)).catch(() => []);
+    const version=++searchVersion;
+    const list = await api('/me/kb?search=' + encodeURIComponent(searchTerm)).catch(err=>{
+      if(version===searchVersion && generation===el.dataset.navGen)toast(err.message,'error');
+      return null;
+    });
+    if(!list || version!==searchVersion || generation!==el.dataset.navGen)return;
     const box = $('#mkb-list', el);
     if (box) box.innerHTML = (Array.isArray(list) && list.length) ? list.map(cardHtml).join('')
       : `<div class="table-empty" style="padding:24px">${esc(t('kb.noneEmp'))}</div>`;
     el.querySelectorAll('.kb-card[data-open]').forEach((c) => c.addEventListener('click', () => openArticle(c.dataset.open)));
   }
 
-  const list = await api('/me/kb').catch(() => []);
+  const list = await api('/me/kb');
+  if(generation!==el.dataset.navGen)return;
   el.innerHTML = `
     ${pageHead(t('mkb.title'), t('mkb.subtitle'), '')}
     <div class="card card-pad" style="margin-bottom:14px">
-      <input type="search" id="mkb-search" class="ops-select" placeholder="${esc(t('kb.searchPh'))}" style="min-width:280px;width:100%;max-width:480px"></div>
+      <input type="search" id="mkb-search" class="ops-select" placeholder="${esc(t('kb.searchPh'))}" style="min-width:0;width:100%"></div>
     <div id="mkb-list">${(Array.isArray(list) && list.length) ? list.map(cardHtml).join('')
       : `<div class="table-empty" style="padding:24px">${esc(t('kb.noneEmp'))}</div>`}</div>`;
 
   el.querySelectorAll('.kb-card[data-open]').forEach((c) => c.addEventListener('click', () => openArticle(c.dataset.open)));
   let searchTimer = null;
-  $('#mkb-search', el).addEventListener('input', (e) => { searchTerm = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); });
+  $('#mkb-search', el).addEventListener('input', (e) => { searchVersion++; searchTerm = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); });
 
   async function openArticle(id) {
     const a = await api('/me/kb/' + encodeURIComponent(id)).catch((e) => { toast(e.message, 'error'); return null; });

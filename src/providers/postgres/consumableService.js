@@ -27,7 +27,7 @@ async function listConsumables({ companyId } = {}) {
     companyId: c.company_id,
     companyName: c.company_name,
     createdAt: c.created_at,
-    lowStock: c.total_stock <= c.minimum_stock_alert_level,
+    lowStock: c.minimum_stock_alert_level > 0 && c.total_stock <= c.minimum_stock_alert_level,
   }));
 }
 
@@ -69,7 +69,7 @@ async function adjustStock(consumableId, delta) {
       id: consumableId,
       itemName: c.item_name,
       totalStock: next,
-      lowStock: next <= c.minimum_stock_alert_level,
+      lowStock: c.minimum_stock_alert_level > 0 && next <= c.minimum_stock_alert_level,
     };
   });
 }
@@ -103,7 +103,7 @@ async function updateConsumable(consumableId, body = {}) {
     params
   );
   if (!rows[0]) throw HttpError.notFound(`Consumable ${consumableId} not found`);
-  rows[0].lowStock = rows[0].totalStock <= rows[0].minimumStockAlertLevel;
+  rows[0].lowStock = rows[0].minimumStockAlertLevel > 0 && rows[0].totalStock <= rows[0].minimumStockAlertLevel;
   return rows[0];
 }
 

@@ -1,5 +1,7 @@
 /* =============================== HANDOVERS =============================== */
 Views.handover = async function (el) {
+  const generation=el.dataset.navGen;
+  let employeeSeq=0,stockSeq=0,lineSeq=0;
   const canDo = Auth.canIam('handover', 'create');
   const canCreateEmp = Auth.canIam('employee', 'create');
   // The company list gates the letterhead line, the cross-company badges and the
@@ -9,6 +11,7 @@ Views.handover = async function (el) {
     api('/handovers?limit=8'),
     Companies.load().catch(() => []),
   ]).then(([emps, hist]) => [emps, hist]);
+  if(generation!==el.dataset.navGen)return;
   let empList = employeeList(initialEmpsRes).items; // current employee search results (fetched server-side)
   let stock = [];
   let stockTotal = 0;
@@ -205,23 +208,30 @@ Views.handover = async function (el) {
   async function searchEmps(term) {
     const q = new URLSearchParams({ status: 'Active', limit: '50' });
     if (term) q.set('search', term);
-    try { empList = employeeList(await api('/employees?' + q.toString())).items; } catch { empList = []; }
+    const seq=++employeeSeq;
+    const data=await api('/employees?'+q.toString()).catch(e=>{toast(e.message,'error');return null;});
+    if(!data||seq!==employeeSeq||generation!==el.dataset.navGen)return;
+    empList=employeeList(data).items;
     renderEmps();
   }
 
   async function loadStock() {
     const q = new URLSearchParams({ status: 'In Stock', limit: '500' });
     if (state.hwFilter) q.set('search', state.hwFilter);
+    const seq=++stockSeq;
     const res = await api('/assets?' + q.toString());
+    if(seq!==stockSeq||generation!==el.dataset.navGen)return;
     stock = (res.items || []).filter((x) => x.category !== 'Network' && x.category !== 'Server');
     stockTotal = stock.length;
     renderStock();
   }
 
   async function loadLines() {
-    const q = new URLSearchParams({ status: 'Active', limit: '500' });
+    const q = new URLSearchParams({ status: 'Active' });
     if (state.lineFilter) q.set('search', state.lineFilter);
-    const all = await api('/lines?' + q.toString()).catch(() => []);
+    const seq=++lineSeq;
+    const all=Auth.canIamOp('line','read') ? await fetchInventoryPages('/lines?'+q.toString()).catch(e=>{toast(e.message,'error');return null;}) : [];
+    if(!all||seq!==lineSeq||generation!==el.dataset.navGen)return;
     freeLines = all.filter((l) => !l.currentEmployeeId && !l.reservedForEmployeeId);
     renderLines();
   }
@@ -434,19 +444,19 @@ Views.handover = async function (el) {
   });
   $('#ho-emp-search', el).addEventListener('input', (e) => {
     const term = e.target.value.trim();
-    clearTimeout(empSearchTimer);
+    employeeSeq++;clearTimeout(empSearchTimer);
     empSearchTimer = setTimeout(() => searchEmps(term), 220);
   });
   let hwTimer;
   $('#ho-hw-search', el).addEventListener('input', (e) => {
     state.hwFilter = e.target.value.trim();
-    clearTimeout(hwTimer);
+    stockSeq++;clearTimeout(hwTimer);
     hwTimer = setTimeout(() => loadStock().catch((err) => toast(err.message, 'error')), 300);
   });
   let lineTimer;
   $('#ho-line-search', el).addEventListener('input', (e) => {
     state.lineFilter = e.target.value.trim();
-    clearTimeout(lineTimer);
+    lineSeq++;clearTimeout(lineTimer);
     lineTimer = setTimeout(() => loadLines().catch((err) => toast(err.message, 'error')), 300);
   });
   el.querySelectorAll('input[name="doctype"]').forEach((r) => r.addEventListener('change', () => {
@@ -537,8 +547,10 @@ function fitReceiptsToOnePage() {
     const h = r.scrollHeight;
     // Shrink only when content overflows the printable headroom. Cap at 1.0 —
     // never upscale short forms to fill the page.
-    if (h > PRINT_H) {
-      const z = Math.min(1, Math.max(0.52, PRINT_H / h));
+    const isSheet = r.classList.contains('handover-sheet');
+    const limit = isSheet ? PRINT_H - 32 : PRINT_H;
+    if (h > limit) {
+      const z = isSheet ? limit / h : Math.max(0.52, limit / h);
       if (safari) {
         // Safari print: zoom is a no-op; scale visually and collapse leftover layout box.
         r.style.transformOrigin = 'top left';
@@ -575,29 +587,31 @@ function endSafariPrintMode() {
    Labels follow the active UI language (i18n). Shared by print + template preview. */
 function handoverReceiptHTML(ctx, tpl) {
   const lang = (typeof i18nLang === 'function' && i18nLang()) || 'en';
-  const title = (lang === 'tr' && tpl.titleTr) ? tpl.titleTr
-    : (lang === 'en' && tpl.titleEn) ? tpl.titleEn
-      : (tpl.titleEn || tpl.titleTr || t('handover.title'));
-  const subtitle = tpl.subtitle || t('handover.subtitle');
+  const customTitle = lang === 'tr' ? tpl.titleTr : tpl.titleEn;
+  const title = customTitle && !['Asset Handover', 'Zimmet Belgesi'].includes(customTitle)
+    ? customTitle : t('handover.title');
+  const subtitle = tpl.subtitle && tpl.subtitle !== 'Corporate Resource Management'
+    ? tpl.subtitle : t('handover.subtitle');
 
   const infoField = (label, value, accent) => `
     <div class="f">
       <small>${esc(label)}</small>
       <div${accent ? ' class="accent"' : ''}>${esc(value || '—')}</div>
     </div>`;
-  const empFields = [infoField(t('handover.fullName'), ctx.employeeName)];
-  if (tpl.showEmployeeId) empFields.push(infoField(t('handover.employeeId'), ctx.employeeId, true));
+  const empFields = [];
   if (tpl.showDepartment) empFields.push(infoField(t('handover.department'), ctx.department));
   if (tpl.showTitle) empFields.push(infoField(t('handover.position'), ctx.title));
 
   // Column widths always sum to 100% so the table fills the card (no empty right void).
   // Keep MODEL from stealing space when MAC/CONDITION are on (avoids a hollow gap before SERIAL).
-  const cols = [{ h: t('handover.colNo'), weight: 0.06, cell: (i, idx) => idx + 1 }];
+  const cols = [{ h: t('handover.colNo'), weight: 0.06, cell: (i, idx) => (ctx.assetOffset || 0) + idx + 1 }];
+  if (ctx.tagColumn) cols.push({ h: t('asset.f.assetTag'), weight: 0.16, cell: i => esc(i.assetTag || '—') });
   if (tpl.colCategory) cols.push({ h: t('handover.colCategory'), weight: 0.14, cell: (i) => esc(i.category || '—') });
   cols.push({
     h: t('handover.colModel'),
     weight: (tpl.colMac && tpl.colCondition) ? 0.22 : (tpl.colMac || tpl.colCondition) ? 0.28 : 0.36,
-    cell: (i) => `${esc(i.brand)} ${esc(i.model)}`,
+    cell: (i) => `<strong>${esc(i.brand)} ${esc(i.model)}</strong>${!ctx.tagColumn && i.assetTag
+      ? `<small class="r-tag">${esc(i.assetTag)}</small>` : ''}`,
   });
   if (tpl.colSerial) cols.push({ h: t('handover.colSerial'), weight: 0.20, cls: 'mono', cell: (i) => esc(i.serialNumber) });
   if (tpl.colMac) cols.push({ h: t('handover.colMac'), weight: 0.18, cls: 'mono', cell: (i) => esc(i.macAddress || 'N/A') });
@@ -634,9 +648,12 @@ function handoverReceiptHTML(ctx, tpl) {
   const bodyRows = assets.map((i, idx) =>
     `<tr>${cols.map((c) => `<td${c.cls ? ` class="${c.cls}"` : ''}>${c.cell(i, idx)}</td>`).join('')}</tr>`).join('');
 
+  function range(size, offset, total) {
+    return total && total !== size ? `${offset + 1}–${offset + size} / ${total}` : size;
+  }
   const lineTable = lineItems.length ? `
         <section class="r-card">
-          <div class="r-card-h"><span class="ms">sim_card</span> ${esc(t('handover.lines'))}</div>
+          <div class="r-card-h"><span class="ms">sim_card</span> ${esc(t('handover.lines'))}<span class="r-count">${range(lineItems.length, ctx.lineOffset, ctx.lineTotal)}</span></div>
           <table class="r-items">
             <colgroup>
               ${ctx.showOwnerCol
@@ -655,7 +672,7 @@ function handoverReceiptHTML(ctx, tpl) {
             </tr></thead>
             <tbody>
               ${lineItems.map((i, idx) => `<tr>
-                <td>${idx + 1}</td>
+                <td>${(ctx.lineOffset || 0) + idx + 1}</td>
                 <td class="mono">${esc(i.phoneNumber || i.model || '—')}</td>
                 <td>${esc(i.operator || i.brand || '—')}</td>
                 <td>${esc(i.plan || '—')}</td>
@@ -670,7 +687,7 @@ function handoverReceiptHTML(ctx, tpl) {
 
   const assetsSection = assets.length ? `
         <section class="r-card">
-          <div class="r-card-h"><span class="ms">devices_other</span> ${esc(t('handover.assets'))}</div>
+          <div class="r-card-h"><span class="ms">devices_other</span> ${esc(t('handover.assets'))}<span class="r-count">${range(assets.length, ctx.assetOffset, ctx.assetTotal)}</span></div>
           <table class="r-items">
             ${colgroup}
             <thead>${thead}</thead>
@@ -678,40 +695,40 @@ function handoverReceiptHTML(ctx, tpl) {
           </table>
         </section>` : '';
 
-  const issuedLabel = t('handover.issuedBy');
-  const receivedLabel = t('handover.receivedBy');
+  const issuedLabel = tpl.deliveredByLabel || t('handover.issuedBy');
+  const receivedLabel = tpl.receivedByLabel || t('handover.receivedBy');
   const address = (ctx.companyAddress || '').trim();
   const design = ['terminal', 'classic', 'corporate', 'slate'].includes(tpl.design)
     ? tpl.design : 'terminal';
 
   return `
-    <div class="receipt receipt-v2 design-${design}">
+    <div class="receipt receipt-v2 design-${design} handover-sheet${ctx.tagColumn ? ' sheet-list' : ''}" lang="${esc(lang)}">
       <header class="r-banner">
         <div class="r-banner-left">
           ${tpl.showLogo ? `<div class="r-logo">${ctx.companyLogo
             ? `<img src="${esc(ctx.companyLogo)}" alt="logo">`
             : esc((ctx.companyName || 'A')[0].toUpperCase())}</div>` : ''}
           <div>
-            <h1>${esc((ctx.companyName || 'IT ASSET CONTROL PRO').toUpperCase())}</h1>
-            ${address ? `<div class="r-address">${esc(address)}</div>` : ''}
+            <h1>${esc(ctx.companyName || 'IT ASSET CONTROL PRO')}</h1>
             <small>${esc(subtitle)}</small>
           </div>
         </div>
-        <div class="r-banner-right">
-          <h2>${esc(title)}</h2>
-          ${t('handover.titleAlt') && t('handover.titleAlt').toLowerCase() !== String(title).toLowerCase()
-            ? `<h3>(${esc(t('handover.titleAlt'))})</h3>` : ''}
-          <div class="r-meta">
-            <span>${esc(t('handover.refId'))}</span><strong class="mono accent">${esc(ctx.formNo)}${esc(ctx.formSuffix || '')}</strong>
-            <span>${esc(t('handover.date'))}</span><strong class="mono">${esc(ctx.dateStr)}</strong>
-          </div>
-        </div>
+        ${address ? `<div class="r-address">${esc(address)}</div>` : ''}
       </header>
+      <div class="sheet-title">
+        <h2>${esc(title)}</h2>
+        <div><small>${esc(t('handover.refId'))}</small><strong class="accent">${esc(ctx.formNo)}${esc(ctx.formSuffix || '')}</strong></div>
+        <div><small>${esc(t('handover.date'))}</small><strong>${esc(ctx.dateStr)}</strong></div>
+      </div>
 
       <div class="r-body">
-        <section class="r-card">
-          <div class="r-card-h"><span class="ms">person</span> ${esc(t('handover.assignee'))}</div>
-          <div class="r-info${empFields.length >= 3 ? ' r-info-3' : ''}">${empFields.join('')}</div>
+        <section class="sheet-person">
+          <div class="sheet-name">
+            <small>${esc(t('handover.assignee'))}</small>
+            <strong>${esc(ctx.employeeName)}</strong>
+            ${tpl.showEmployeeId ? `<span>${esc(t('handover.employeeId'))} &nbsp; / &nbsp; ${esc(ctx.employeeId || '—')}</span>` : ''}
+          </div>
+          ${empFields.length ? `<div class="sheet-details">${empFields.join('')}</div>` : ''}
         </section>
 
         ${assetsSection}
@@ -781,6 +798,7 @@ function handoverReceiptHTML(ctx, tpl) {
 
         <footer class="r-footer">
           <p><span class="ms">verified_user</span> ${esc(tpl.footerNote || t('handover.generatedBy'))}</p>
+          <strong>${esc(ctx.formNo)}${esc(ctx.formSuffix || '')} · ${esc(String(ctx.pageNum || 1))} / ${esc(String(ctx.pageTotal || 1))}</strong>
         </footer>
       </div>
     </div>`;
@@ -852,7 +870,7 @@ async function printHandover(h) {
     : '';
   // Cross-company clause first, matching the PDF — there the terms box is
   // height-capped, so anything appended after the boilerplate can be cut off.
-  const termsHtml = crossNote + (useCustom
+  const termsHtml = (useCustom
     ? stored.split(/\n\s*\n/).filter((p) => p.trim())
       .map((p) => `<p>${esc(p.trim())}</p>`).join('')
     : `<p>${esc(t('handover.termsBody'))}</p>`);
@@ -862,7 +880,6 @@ async function printHandover(h) {
     companyAddress: brandAddress,
     ownerNameOf,
     formNo, dateStr,
-    pageTotal: groups.length,
     employeeName: h.employeeName,
     employeeId: emp ? String(emp.id).slice(0, 8).toUpperCase() : '',
     department: emp && emp.department, title: emp && emp.title,
@@ -876,18 +893,22 @@ async function printHandover(h) {
     || (AppConfig.handoverTemplates && AppConfig.handoverTemplates[0] && AppConfig.handoverTemplates[0].id)
     || 'default';
 
+  let pages;
   function buildPrintRoot(tplId) {
     const tpl = resolveHandoverTpl(tplId);
     selectedTplId = tpl.id || tplId;
     // Templates saved before the toggle existed have no key — treat that as on.
     const showOwnerCol = multiCompanyForm && tpl.colOwnerCompany !== false;
-    $('#print-root').innerHTML = groups.map((group, gi) => handoverReceiptHTML({
+    pages = handoverPages(groups, tpl, showOwnerCol);
+    $('#print-root').innerHTML = pages.map((page, index) => handoverReceiptHTML({
       ...ctxBase,
+      ...page,
       showOwnerCol,
-      formSuffix: groups.length > 1 ? '-' + (gi + 1) : '',
-      pageNum: gi + 1,
-      items: group,
-    }, tpl)).join('');
+      formSuffix: groups.length > 1 ? '-' + (page.groupIndex + 1) : '',
+      pageNum: index + 1,
+      pageTotal: pages.length,
+      termsHtml: (page.items.some(isForeignOwner) ? crossNote : '') + termsHtml,
+    }, { ...tpl, showReturnSection: page.last && tpl.showReturnSection })).join('');
   }
 
   buildPrintRoot(selectedTplId);
@@ -900,7 +921,7 @@ async function printHandover(h) {
       <div class="edit-hint"><span class="ms ms-sm">edit</span>
         ${esc(t('handover.editHint'))}</div>
       <div class="preview-scroll" id="ho-preview-scroll">
-      ${groups.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
+      ${pages.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
         $('#print-root').children[gi].outerHTML
       }</div>`).join('')}
     </div>`,
@@ -915,7 +936,7 @@ async function printHandover(h) {
         buildPrintRoot(sel ? sel.value : selectedTplId);
         const scroll = $('#ho-preview-scroll', overlay);
         if (scroll) {
-          scroll.innerHTML = groups.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
+          scroll.innerHTML = pages.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
             $('#print-root').children[gi].outerHTML
           }</div>`).join('');
         }

@@ -48,9 +48,11 @@ Views.kb = async function (el) {
   const canManage = Auth.canIam('ticket', 'manage');
   // Only privileged staff may hand out a shareable article link.
   const canShare = ['Owner', 'Admin', 'Helpdesk'].includes(Auth.profile && Auth.profile.role);
+  const generation=el.dataset.navGen;
+  let searchVersion=0;
   let searchTerm = '';
 
-  const rowHtml = (a) => `<tr data-open="${esc(a.id)}" class="tk-row" style="cursor:pointer">
+  const rowHtml = (a) => `<tr tabindex="0" data-enter-open data-open="${esc(a.id)}" class="tk-row" style="cursor:pointer">
       <td><div class="cell-title">${esc(a.title)}</div>${a.category ? `<div class="cell-sub">${esc(a.category)}</div>` : ''}</td>
       <td>${a.published ? '<span class="pill pill-emerald">' + esc(t('kb.published')) + '</span>' : '<span class="pill pill-slate">' + esc(t('kb.draft')) + '</span>'}</td>
       <td class="cell-sub">${esc(String(a.views || 0))}</td>
@@ -88,7 +90,12 @@ Views.kb = async function (el) {
   }
 
   async function refresh() {
-    const list = await api('/kb?search=' + encodeURIComponent(searchTerm)).catch(() => []);
+    const version=++searchVersion;
+    const list = await api('/kb?search=' + encodeURIComponent(searchTerm)).catch(err=>{
+      if(version===searchVersion && generation===el.dataset.navGen)toast(err.message,'error');
+      return null;
+    });
+    if(!list || version!==searchVersion || generation!==el.dataset.navGen)return;
     const body = $('#kb-rows', el);
     if (body) body.innerHTML = (Array.isArray(list) && list.length) ? list.map(rowHtml).join('')
       : `<tr><td colspan="4" class="table-empty">${esc(t('kb.none'))}</td></tr>`;
@@ -97,7 +104,8 @@ Views.kb = async function (el) {
     bindOpen();
   }
 
-  const list = await api('/kb').catch(() => []);
+  const list = await api('/kb');
+  if(generation!==el.dataset.navGen)return;
   el.innerHTML = `
     ${pageHead(t('kb.title'), t('kb.subtitle'), canManage
       ? `<button class="btn btn-primary" id="kb-new"><span class="ms">add</span> ${esc(t('kb.new'))}</button>` : '')}
@@ -116,7 +124,7 @@ Views.kb = async function (el) {
   const nb = $('#kb-new', el);
   if (nb) nb.addEventListener('click', () => openEditor(null));
   let searchTimer = null;
-  $('#kb-search', el).addEventListener('input', (e) => { searchTerm = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); });
+  $('#kb-search', el).addEventListener('input', (e) => { searchVersion++; searchTerm = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); });
 
   function openEditor(a) {
     openModal({
@@ -147,9 +155,12 @@ Views.kb = async function (el) {
           } catch (err) { toast(err.message, 'error'); }
         });
         $('#kb-e-del', ov)?.addEventListener('click', async () => {
-          if (!(await confirmModal(t('kb.deleteConfirm')))) return;
-          try { await api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' }); closeModal(); toast(t('tk.saved'), 'success'); refresh(); }
-          catch (err) { toast(err.message, 'error'); }
+          confirmModal(t('kb.deleteConfirm'), async () => {
+            await api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' });
+            closeModal();
+            toast(t('tk.saved'),'success');
+            refresh();
+          });
         });
         // Attachment management (edit mode only).
         if (a) {

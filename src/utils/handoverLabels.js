@@ -4,6 +4,7 @@
  */
 const LABELS = {
   en: {
+    assetTag: 'Asset tag',
     title: 'Asset Handover',
     titleAlt: 'HANDOVER FORM',
     subtitle: 'Corporate Resource Management',
@@ -48,6 +49,7 @@ const LABELS = {
     crossCompanyNote: 'Items marked with another company above are the property of that group company and are handed to the employee for business use only; ownership does not transfer.',
   },
   tr: {
+    assetTag: 'Varlık etiketi',
     title: 'Zimmet Belgesi',
     titleAlt: 'ZİMMET TUTANAĞI',
     subtitle: 'Kurumsal Kaynak Yönetimi',
@@ -92,6 +94,7 @@ const LABELS = {
     crossCompanyNote: 'Yukarıda farklı bir firma ile işaretlenen cihazlar ilgili grup şirketinin mülkiyetindedir ve çalışana yalnızca iş amaçlı kullanım için teslim edilmiştir; mülkiyet devri söz konusu değildir.',
   },
   de: {
+    assetTag: 'Asset-Tag',
     title: 'Geräteübergabe',
     titleAlt: 'ÜBERGABEPROTOKOLL',
     subtitle: 'Unternehmensressourcenverwaltung',

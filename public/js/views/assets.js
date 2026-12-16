@@ -130,14 +130,18 @@ Views.assets = async function (el, params = {}) {
   if (params.search) q.set('search', params.search);
   q.set('sort', sortKey);
   q.set('order', sortOrder);
-  if (useLifecycle) {
-    q.set('limit', '2000');
-  } else {
+  async function loadHardware(query) {
+    const path = '/assets?' + query.toString();
+    if (!useLifecycle) return api(path);
+    const items = await fetchInventoryPages(path);
+    return { items, total: items.length };
+  }
+  if (!useLifecycle) {
     q.set('limit', String(PAGE_SIZE));
     q.set('offset', String((page - 1) * PAGE_SIZE));
   }
   let [{ items, total }, stats] = await Promise.all([
-    api('/assets?' + q.toString()),
+    loadHardware(q),
     scopedView
       ? Promise.resolve({ assets: { total: 0, inStock: 0, inRepair: 0, assigned: 0 } })
       : api('/dashboard/stats').catch(() => ({ assets: { total: 0, inStock: 0, inRepair: 0, assigned: 0 } })),
@@ -186,11 +190,11 @@ Views.assets = async function (el, params = {}) {
   let safePage = Math.min(page, Math.max(1, Math.ceil((useLifecycle ? items.length : total) / PAGE_SIZE)));
   const chips = [];
   selectedStatus.forEach((s) => chips.push({ key: 'status', value: s, label: `${t('common.status')}: ${statusLabel(s)}` }));
-  selectedCats.forEach((c) => chips.push({ key: 'category', value: c, label: `Category: ${c}` }));
-  selectedLocs.forEach((l) => chips.push({ key: 'location', value: l, label: `Location: ${l}` }));
+  selectedCats.forEach((c) => chips.push({ key: 'category', value: c, label: `${t('asset.f.category')}: ${c}` }));
+  selectedLocs.forEach((l) => chips.push({ key: 'location', value: l, label: `${t('asset.f.location')}: ${l}` }));
   selectedCompanies.forEach((c) => chips.push({ key: 'companyId', value: c, label: `${t('co.field')}: ${Companies.nameOf(c)}` }));
-  if (params.lifecycle) chips.push({ key: 'lifecycle', label: `Lifecycle: ${params.lifecycle === 'overdue' ? 'Past EOL' : 'EOL soon'}` });
-  if (params.search) chips.push({ key: 'search', label: `Search: ${params.search}` });
+  if (params.lifecycle) chips.push({ key: 'lifecycle', label: `${t(params.lifecycle === 'overdue' ? 'network.pastEol' : 'asset.eolSoon')}` });
+  if (params.search) chips.push({ key: 'search', label: `${t('common.search')}: ${params.search}` });
 
   const setHash = (next) => {
     const p = new URLSearchParams();
@@ -302,11 +306,11 @@ Views.assets = async function (el, params = {}) {
     return `
     <div class="card hw-card">
     <div class="m-asset-list">
-      ${pageItems.length === 0 ? `<div class="table-empty" style="padding:24px">No assets found.</div>` :
+      ${pageItems.length === 0 ? `<div class="table-empty" style="padding:24px">${esc(t('common.noResults'))}</div>` :
         pageItems.map((x) => {
           const specsBits = x.specs ? [x.specs.cpu, x.specs.ram].filter(Boolean).join(', ') : '';
           return `
-          <div class="m-asset-card ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''} ${x.status === 'Reserved' ? 'row-reserved' : ''}" data-open-asset="${esc(x.id)}">
+          <div tabindex="0" data-enter-open class="m-asset-card ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''} ${x.status === 'Reserved' ? 'row-reserved' : ''}" data-open-asset="${esc(x.id)}">
             <div class="m-asset-top">
               <span class="icon-chip chip-indigo"><span class="ms">${esc(catIcon(x.category))}</span></span>
               <div style="flex:1;min-width:0">
@@ -323,16 +327,16 @@ Views.assets = async function (el, params = {}) {
     </div>
     <div class="table-wrap"><table class="data hw-table">
       <thead><tr>
-        <th class="hw-col-check"><input type="checkbox" id="sel-all" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}></th>
+        <th class="hw-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}></th>
         ${cols.headerCells({ sort: sortKey, order: sortOrder })}
         <th class="hw-col-actions"></th>
       </tr></thead>
       <tbody>
-        ${pageItems.length === 0 ? `<tr><td colspan="${colCount}" class="table-empty">No assets found.</td></tr>` :
+        ${pageItems.length === 0 ? `<tr><td colspan="${colCount}" class="table-empty">${esc(t('common.noResults'))}</td></tr>` :
           pageItems.map((x) => `
-            <tr class="hw-row asset-row ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''}" data-open-asset="${esc(x.id)}">
+            <tr tabindex="0" data-enter-open class="hw-row asset-row ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''}" data-open-asset="${esc(x.id)}">
               <td class="hw-col-check">
-                <input type="checkbox" data-sel="${esc(x.id)}" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}>
+                <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}>
               </td>
               ${cols.bodyCells(x)}
               <td class="actions">${rowActions(x)}</td>
@@ -340,12 +344,11 @@ Views.assets = async function (el, params = {}) {
       </tbody>
     </table></div>
     <div class="table-foot">
-      Showing ${pageItems.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1} to ${Math.min(safePage * PAGE_SIZE, useLifecycle ? items.length : total)}
-      of ${total != null ? total : pageItems.length} assets
+      <span>${pageItems.length ? (safePage - 1) * PAGE_SIZE + 1 : 0}–${pageItems.length ? (safePage - 1) * PAGE_SIZE + pageItems.length : 0} / ${useLifecycle ? items.length : (total ?? pageItems.length)}</span>
       <span class="spacer"></span>
-      <button class="btn btn-outline btn-sm" data-page="${safePage - 1}" ${safePage <= 1 ? 'disabled' : ''}>‹ Prev</button>
-      <span style="padding:0 6px">Page ${safePage} / ${pages}</span>
-      <button class="btn btn-outline btn-sm" data-page="${safePage + 1}" ${safePage >= pages ? 'disabled' : ''}>Next ›</button>
+      <button class="btn btn-outline btn-sm" data-page="${safePage - 1}" ${safePage <= 1 ? 'disabled' : ''}>‹ ${esc(t('common.prev'))}</button>
+      <span style="padding:0 6px">${safePage} / ${pages}</span>
+      <button class="btn btn-outline btn-sm" data-page="${safePage + 1}" ${safePage >= pages ? 'disabled' : ''}>${esc(t('common.next'))} ›</button>
     </div>
     </div>`;
   };
@@ -421,10 +424,10 @@ Views.assets = async function (el, params = {}) {
       }) : ''}
       <div style="margin-left:auto">${cols.gearHtml()}</div>
     </div>
-    ${chips.length ? `<div class="filter-chips"><strong>Active Filters:</strong>
+    ${chips.length ? `<div class="filter-chips"><strong>${esc(t('crb.filters'))}</strong>
       ${chips.map((c) => `<span class="chip">${esc(c.label)}
         <button type="button" data-clear="${esc(c.key)}" ${c.value != null ? `data-clear-val="${esc(c.value)}"` : ''}><span class="ms">close</span></button></span>`).join('')}
-      <a href="#/assets" id="clear-all">Clear All</a></div>` : ''}
+      <a href="#/assets" id="clear-all">${esc(t('common.clear'))}</a></div>` : ''}
 
     <div id="bulk-bar-slot"></div>
 
@@ -438,13 +441,13 @@ Views.assets = async function (el, params = {}) {
     slot.innerHTML = `
       <div class="bulk-bar">
         <span class="ms" style="color:var(--indigo-700)">check_box</span>
-        <strong>${selected.size} selected</strong>
+        <strong>${esc(t('tk.selected').replace('{n}',selected.size))}</strong>
         <span class="spacer"></span>
-        <button class="btn btn-outline btn-sm" id="bulk-labels"><span class="ms">barcode</span> Print Labels</button>
-        ${canUnassign ? '<button class="btn btn-outline btn-sm" id="bulk-return"><span class="ms">undo</span> Return to Stock</button>' : ''}
-        ${canRepair ? '<button class="btn btn-outline btn-sm" id="bulk-repair"><span class="ms">build</span> Send to Repair</button>' : ''}
-        ${canUpdate ? '<button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span> Scrap</button>' : ''}
-        <button class="btn btn-outline btn-sm" id="bulk-clear">Clear</button>
+        <button class="btn btn-outline btn-sm" id="bulk-labels"><span class="ms">barcode</span>${esc(t('network.bulkLabels'))}</button>
+        ${canUnassign ? `<button class="btn btn-outline btn-sm" id="bulk-return"><span class="ms">undo</span>${esc(t('hw.stockReturn'))}</button>` : ''}
+        ${canRepair ? `<button class="btn btn-outline btn-sm" id="bulk-repair"><span class="ms">build</span>${esc(t('network.bulkRepair'))}</button>` : ''}
+        ${canUpdate ? `<button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span>${esc(t('network.bulkScrapConfirm'))}</button>` : ''}
+        <button class="btn btn-outline btn-sm" id="bulk-clear">${esc(t('common.clear'))}</button>
       </div>`;
 
     const pick = () => items.filter((x) => selected.has(x.id));
@@ -454,68 +457,11 @@ Views.assets = async function (el, params = {}) {
     $('#bulk-clear', slot).addEventListener('click', () => {
       selected.clear();
       el.querySelectorAll('input[data-sel]').forEach((c) => { c.checked = false; });
-      $('#sel-all', el).checked = false;
+      $('#sel-all', el).checked = $('#sel-all', el).indeterminate = false;
       renderBulkBar();
     });
 
-    $('#bulk-return', slot)?.addEventListener('click', async () => {
-      const targets = pick().filter((x) => x.status === 'Assigned');
-      if (!targets.length) return toast('None of the selected assets are Assigned', 'error');
-      let ok = 0;
-      for (const x of targets) {
-        try { await api(`/assets/${x.id}/return`, { method: 'POST', body: { conditionNote: 'Bulk return' } }); ok++; }
-        catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-      }
-      toast(`${ok}/${targets.length} asset(s) returned to stock`, 'success');
-      rerender({});
-    });
-
-    $('#bulk-repair', slot)?.addEventListener('click', () => {
-      const targets = pick().filter((x) => x.status === 'In Stock' || x.status === 'Assigned');
-      if (!targets.length) return toast('Selected assets cannot be sent to repair', 'error');
-      formModal({
-        title: `Send ${targets.length} asset(s) to repair`,
-        // Cost is entered later when each repair is closed (it isn't known yet).
-        fields: [
-          { name: 'serviceCompany', label: 'Service company *', required: true },
-          { name: 'issueDescription', label: 'Issue description *', type: 'textarea', required: true, full: true },
-        ],
-        submitLabel: 'Send all to repair',
-        async onSubmit(d) {
-          let ok = 0;
-          for (const x of targets) {
-            try { await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } }); ok++; }
-            catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-          }
-          toast(`${ok}/${targets.length} asset(s) sent to repair`, 'success');
-          rerender({});
-        },
-      });
-    });
-
-    $('#bulk-scrap', slot)?.addEventListener('click', () => {
-      const targets = pick().filter((x) => x.status === 'In Stock' || x.status === 'In Repair');
-      const skipped = selected.size - targets.length;
-      if (!targets.length) return toast('Only In Stock / In Repair assets can be scrapped (return assigned ones first)', 'error');
-      confirmModal(
-        `Scrap ${targets.length} asset(s)?${skipped ? ` (${skipped} assigned/scrapped skipped)` : ''} This marks them as end-of-life.`,
-        async () => {
-          let ok = 0;
-          let pending = 0;
-          for (const x of targets) {
-            try {
-              const res = await api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Scrap' } });
-              // The server answers 202 with pendingApproval when the disposal
-              // policy needs sign-off — the asset is NOT scrapped yet.
-              if (res && res.pendingApproval) pending++; else ok++;
-            } catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-          }
-          if (ok) toast(`${ok}/${targets.length} asset(s) scrapped`, 'success');
-          if (pending) toast(`${pending} × ${t('asset.sentForApproval')}`, 'info');
-          rerender({});
-        }
-      );
-    });
+    bindAssetBatchActions(slot, pick, () => rerender({page:safePage}));
   }
 
   // The select-all + row checkboxes live inside #asset-results, so they must be
@@ -531,6 +477,9 @@ Views.assets = async function (el, params = {}) {
     });
     el.querySelectorAll('input[data-sel]').forEach((c) => c.addEventListener('change', () => {
       if (c.checked) selected.add(c.dataset.sel); else selected.delete(c.dataset.sel);
+      const count = el.querySelectorAll('input[data-sel]').length;
+      selAll.checked = selected.size === count;
+      selAll.indeterminate = selected.size > 0 && selected.size < count;
       renderBulkBar();
     }));
   }
@@ -553,7 +502,10 @@ Views.assets = async function (el, params = {}) {
   // In-place search: refetch and repaint ONLY the results region, leaving the
   // search box mounted. A full re-render would rebuild the input and — on mobile —
   // close the keyboard on every keystroke (programmatic focus can't reopen it).
+  let searchGeneration = 0;
   async function refreshResults(searchVal) {
+    const searchId = ++searchGeneration;
+    const navId = el.dataset.navGen;
     const nextSearch = String(searchVal || '').trim();
     params.search = nextSearch; // keep cur() in sync for later filter/sort nav
     page = 1;                    // a new search starts at page 1
@@ -567,19 +519,16 @@ Views.assets = async function (el, params = {}) {
     } catch { /* ignore */ }
 
     showAssetsSkeleton(el);
-    const rq = new URLSearchParams();
-    if (selectedStatus.length) rq.set('status', selectedStatus.join(','));
-    if (selectedCats.length) rq.set('categories', selectedCats.join(',')); else rq.set('categories', HW_CATS.join(','));
-    if (selectedLocs.length) rq.set('location', selectedLocs.join(','));
-    if (nextSearch) rq.set('search', nextSearch);
-    rq.set('sort', sortKey);
-    rq.set('order', sortOrder);
-    if (useLifecycle) { rq.set('limit', '2000'); } else { rq.set('limit', String(PAGE_SIZE)); rq.set('offset', '0'); }
+    // Keep company, status, location, sort and category identical to the initial load.
+    const rq = new URLSearchParams(q);
+    if (nextSearch) rq.set('search', nextSearch); else rq.delete('search');
+    if (!useLifecycle) rq.set('offset', '0');
 
     let res;
     try {
-      res = await api('/assets?' + rq.toString());
+      res = await loadHardware(rq);
     } catch (err) {
+      if (searchId !== searchGeneration || navId !== el.dataset.navGen) return;
       // Never leave the skeleton stuck on a failed search — repaint the current
       // (unchanged) rows so the list stays usable, then surface the error.
       if (!isStaleView(el)) {
@@ -590,7 +539,7 @@ Views.assets = async function (el, params = {}) {
       toast((err && err.message) || 'Search failed', 'error');
       return;
     }
-    if (isStaleView(el)) return;
+    if (searchId !== searchGeneration || navId !== el.dataset.navGen || isStaleView(el)) return;
     items = res.items || [];
     total = res.total;
     if (useLifecycle) {
@@ -826,6 +775,7 @@ async function assetForm(asset, done) {
     title,
     wide: true,
     body: `
+      <nav class="device-index" aria-label="${esc(title)}"></nav>
       <form id="af" class="af-form" novalidate>
         <section class="af-sec">
           <div class="af-sec-head"><strong>${esc(t('asset.f.secIdentity'))}</strong><span>${esc(t('asset.f.secIdentitySub'))}</span></div>
@@ -846,15 +796,6 @@ async function assetForm(asset, done) {
               maxlength="60" placeholder="${esc(t('asset.f.customCatPh'))}"
               value="${esc(state.customCategory || '')}">`}
           </div>
-          <div class="form-field"><label>${esc(t('asset.f.purchaseDate'))}</label>
-            <input type="date" name="purchaseDate" value="${asset && asset.purchaseDate ? String(asset.purchaseDate).slice(0, 10) : ''}"></div>
-          <div class="form-field"><label>${esc(t('asset.f.purchaseCost'))} <span class="ob-hint">${esc(appCurrency())}</span></label>
-            <input type="number" name="cost" min="0" step="0.01" placeholder="0.00"
-              value="${asset && Number(asset.cost) > 0 ? esc(asset.cost) : ''}"></div>
-          <div class="form-field"><label>${esc(t('asset.f.salvage'))} <span class="ob-hint">${esc(t('asset.f.salvageHint'))}</span></label>
-            <input type="number" name="salvageValue" min="0" step="0.01" placeholder="0.00"
-              value="${asset && asset.salvageValue != null ? esc(asset.salvageValue) : ''}">
-            <div class="cell-sub hidden" id="af-salvage-suggest" style="margin-top:6px"></div></div>
           ${Companies.isMulti() ? `
           <div class="form-field"><label>${esc(t('co.field'))}
             <span class="ob-hint">${esc(t('co.ownerHint'))}</span></label>
@@ -926,9 +867,9 @@ async function assetForm(asset, done) {
             const opts = (AppConfig.specOptions || {})[k] || [];
             const cur = s[k] || '';
             const known = !cur || opts.includes(cur);
-            return `<div class="form-field" data-f="${k}"><label>${k.toUpperCase()} *</label>
+            return `<div class="form-field" data-f="${k}"><label>${esc(k==='storage'?t('crb.col.storage'):k.toUpperCase())} *</label>
               <select name="${k}">
-                <option value="">${esc((t('asset.f.selectPh') || 'Select {x}…').replace('{x}', k.toUpperCase()))}</option>
+                <option value="">${esc((t('asset.f.selectPh') || 'Select {x}…').replace('{x}', k==='storage'?t('crb.col.storage'):k.toUpperCase()))}</option>
                 ${known ? '' : `<option selected>${esc(cur)}</option>`}
                 ${opts.map((o) => `<option ${cur === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
               </select></div>`;
@@ -950,6 +891,18 @@ async function assetForm(asset, done) {
         </section>
 
         <section class="af-sec">
+          <div class="af-sec-head"><strong>${esc(t('po.title'))}</strong><span>${esc(appCurrency())}</span></div>
+          <div class="form-field"><label>${esc(t('asset.f.purchaseDate'))}</label>
+            <input type="date" name="purchaseDate" value="${asset && asset.purchaseDate ? String(asset.purchaseDate).slice(0, 10) : ''}"></div>
+          <div class="form-field"><label>${esc(t('asset.f.purchaseCost'))} <span class="ob-hint">${esc(appCurrency())}</span></label>
+            <input type="number" name="cost" min="0" step="0.01" placeholder="0.00"
+              value="${asset && Number(asset.cost) > 0 ? esc(asset.cost) : ''}"></div>
+          <div class="form-field"><label>${esc(t('asset.f.salvage'))} <span class="ob-hint">${esc(t('asset.f.salvageHint'))}</span></label>
+            <input type="number" name="salvageValue" min="0" step="0.01" placeholder="0.00"
+              value="${asset && asset.salvageValue != null ? esc(asset.salvageValue) : ''}">
+            <div class="cell-sub hidden" id="af-salvage-suggest" style="margin-top:6px"></div></div>
+        </section>
+        <section class="af-sec">
           <div class="af-sec-head"><strong>${esc(t('asset.f.secNotes'))}</strong><span>${esc(t('asset.f.secNotesSub'))}</span></div>
           <div class="form-field full"><label>${esc(t('asset.f.note'))}</label>
             <textarea name="notes" rows="3" maxlength="2000" placeholder="${esc(t('asset.f.notePh'))}">${esc((asset && asset.notes) || '')}</textarea></div>
@@ -960,6 +913,50 @@ async function assetForm(asset, done) {
     foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
            <button class="btn btn-primary" type="submit" form="af">${esc(t('common.save'))}</button>`,
     onMount(overlay) {
+      const index = overlay.querySelector('.device-index');
+      const form = overlay.querySelector('#af');
+      const scroller = overlay.querySelector('.modal-body');
+      const steps = [...form.querySelectorAll(':scope > .af-sec')];
+      const icons = ['qr_code_2','hub','devices','memory','payments','notes'];
+      steps.forEach((section,i)=>{
+        section.id = 'device-step-'+i;
+        const heading = section.querySelector('.af-sec-head strong');
+        if(!heading)return;
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.setAttribute('aria-controls',section.id);
+        btn.innerHTML=`<span class="ms">${icons[i] || 'tune'}</span>${esc(heading.textContent)}`;
+        index.append(btn);
+        btn.onclick=()=>{
+          section.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+          [...section.querySelectorAll('input,select,textarea')].find(field=>!field.disabled && field.getClientRects().length)?.focus({preventScroll:true});
+        };
+      });
+      function updateSteps(){
+        const edge=scroller.getBoundingClientRect().top + (matchMedia('(max-width:760px)').matches?110:76);
+        let active=0;
+        steps.forEach((section,i)=>{
+          const button=index.children[i];
+          if(!button)return;
+          button.hidden=section.classList.contains('hidden');
+          if(!button.hidden && section.getBoundingClientRect().top<=edge)active=i;
+        });
+        if(scroller.scrollTop>0 && scroller.scrollTop+scroller.clientHeight>=scroller.scrollHeight-1)active=steps.length-1;
+        [...index.children].forEach((btn,i)=>btn.setAttribute('aria-current',i===active?'step':'false'));
+      }
+      scroller.addEventListener('scroll',updateSteps,{passive:true});
+      form.addEventListener('input',event=>{
+        event.target.removeAttribute('aria-invalid');
+        $('#af-error',overlay).textContent='';
+      });
+      form.querySelectorAll('.form-field').forEach((field,i)=>{
+        const input=field.querySelector('input:not([type=hidden]),select,textarea');
+        const label=field.querySelector('label');
+        if(input && label && !label.htmlFor) {
+          input.id ||= 'device-control-'+i;
+          label.htmlFor=input.id;
+        }
+      });
       // Category-dependent fields: only show what makes sense for the device type.
       const FIELD_RULES = {
         Laptop: ['macEthernet', 'macWifi', 'cpu', 'ram', 'storage', 'os'],
@@ -1000,10 +997,9 @@ async function assetForm(asset, done) {
         const infra = state.category === 'Network' || state.category === 'Server';
         const locLab = $('#af-location-label', overlay);
         if (locLab) {
-          locLab.innerHTML = infra
-            ? 'Location * <span class="ob-hint">required for Network/Server</span>'
-            : 'Location';
+          locLab.textContent = t('asset.f.location') + (infra ? ' *' : '');
         }
+        updateSteps();
         if (infra) {
           renderRackPicker();
           renderUPicker();
@@ -1250,9 +1246,9 @@ async function assetForm(asset, done) {
           const known = models.includes(state.model);
           mSlot.innerHTML = `
             <select id="af-model">
-              <option value="">Select model…</option>
+              <option value="">${esc(t('asset.f.selectPh').replace('{x}',t('asset.f.model')))}</option>
               ${models.map((m) => `<option ${state.model === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
-              <option value="${OTHER}" ${state.model && !known ? 'selected' : ''}>Other (type manually)…</option>
+              <option value="${OTHER}" ${state.model && !known ? 'selected' : ''}>${esc(t('asset.f.manual'))}</option>
             </select>
             <input id="af-model-text" class="${state.model && !known ? '' : 'hidden'}" style="margin-top:6px" placeholder="${esc(t('asset.f.model'))}" value="${known ? '' : esc(state.model)}">`;
           $('#af-model', overlay).addEventListener('change', (e) => {
@@ -1274,9 +1270,9 @@ async function assetForm(asset, done) {
           const known = brands.includes(state.brand);
           bSlot.innerHTML = `
             <select id="af-brand">
-              <option value="">Select brand…</option>
+              <option value="">${esc(t('asset.f.selectPh').replace('{x}',t('asset.f.brand')))}</option>
               ${brands.map((b) => `<option ${state.brand === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}
-              <option value="${OTHER}" ${state.brand && !known ? 'selected' : ''}>Other (type manually)…</option>
+              <option value="${OTHER}" ${state.brand && !known ? 'selected' : ''}>${esc(t('asset.f.manual'))}</option>
             </select>
             <input id="af-brand-text" class="${state.brand && !known ? '' : 'hidden'}" style="margin-top:6px" placeholder="${esc(t('asset.f.brand'))}" value="${known ? '' : esc(state.brand)}">`;
           $('#af-brand', overlay).addEventListener('change', (e) => {
@@ -1537,6 +1533,16 @@ async function assetForm(asset, done) {
       $('#af', overlay).addEventListener('submit', async (e) => {
         e.preventDefault();
         const f = e.target.elements;
+        const mandatory = [...form.querySelectorAll('[required],#af-brand,#af-model,#af-brand-text,#af-model-text,select[name=cpu],select[name=ram],select[name=storage],#af-cat-other')];
+        const missing = mandatory.filter(input=>!input.disabled && input.getClientRects().length && !input.value.trim());
+        if(missing.length) {
+          missing.forEach(input=>input.setAttribute('aria-invalid','true'));
+          const first=missing[0];
+          first.scrollIntoView({block:'center'});
+          first.focus({preventScroll:true});
+          toast(t('asset.f.missing').replace('{n}',missing.length),'error');
+          return;
+        }
         const allowed = allowedFields();
         const take = (name) => (allowed.includes(name) ? f[name].value || null : null);
         let resolvedCategory = state.category;
@@ -1699,7 +1705,7 @@ async function assetForm(asset, done) {
           }
           toast(msg, 'error');
           const box = $('#af-error', overlay);
-          if (box) box.innerHTML = '';
+          if (box) { box.textContent=msg; box.setAttribute('role','alert'); }
         }
       });
     },
@@ -1900,6 +1906,14 @@ async function showAssetDetail(id, onChange) {
     return kvText(d.label, v);
   }).join('');
 
+  const events = [
+    {date:x.purchaseDate,label:t('cols.purchase')},
+    ...(x.history||[]).map(h=>({date:h.timestamp,label:h.actionType,detail:h.employeeName||h.notes})),
+    ...repairs.flatMap(m=>[{date:m.sentDate,label:t('hw.d.secRepair'),detail:m.vendor},
+      {date:m.returnDate,label:t('hw.d.resolution'),detail:m.resolutionNote}])
+  ].filter(e=>e.date).sort((a,b)=>new Date(b.date)-new Date(a.date));
+  const timeline = events.map(e=>`<div class="ad-timeline-item"><div class="ad-timeline-when">${esc(fmtDate(e.date))}</div>
+    <div class="ad-timeline-body"><strong>${esc(t(e.label))}</strong> ${esc(e.detail||'')}</div></div>`).join('');
   const historyHtml = !(x.history || []).length
     ? `<div class="ad-empty-block">${esc(t('hw.d.noHistory'))}</div>`
     : x.history.map((h) => {
@@ -1944,7 +1958,7 @@ async function showAssetDetail(id, onChange) {
 
   openModal({
     title: `${x.assetTag} — ${x.brand} ${x.model}`,
-    wide: true,
+    wide: true, drawer: true,
     body: `
       <div class="ad-detail">
         <header class="ad-hero">
@@ -1961,6 +1975,7 @@ async function showAssetDetail(id, onChange) {
           <div class="ad-hero-status">${badge(x.status)}</div>
         </header>
         ${lifeHtml}
+        ${timeline?`<details class="ad-sec"><summary>${esc(t('ws.timeline'))} · ${events.length}</summary><div class="ad-timeline">${timeline}</div></details>`:''}
         ${sec(t('hw.d.secOverview'), null, overviewHtml)}
         ${sec(t('hw.d.secSpecs'), null, specsHtml)}
         ${sec(t('asset.f.secInfra'), null, infraHtml)}

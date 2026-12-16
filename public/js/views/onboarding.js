@@ -32,12 +32,12 @@ function lineList(res) {
 }
 
 async function openOnboardWizard(existingEmp) {
-  const canEdit = Auth.canIamOp('onboarding', 'create') || Auth.canIamOp('onboarding', 'update');
+  const canEdit = Auth.canIam('onboarding', 'create');
   if (!canEdit) return;
 
   const [stockRes, linesRes] = await Promise.all([
-    api('/assets?status=In+Stock&limit=500').catch(() => ({ items: [] })),
-    api('/lines?status=Active&limit=500').catch(() => []),
+    iamCanList('asset') ? fetchInventoryPages('/assets?status=In+Stock').catch(err=>{toast(err.message,'error');return [];}) : [],
+    Auth.canIamOp('line','read') ? fetchInventoryPages('/lines?status=Active').catch(err=>{toast(err.message,'error');return [];}) : [],
   ]);
   const stock = assetList(stockRes).filter((a) => a.category !== 'Network' && a.category !== 'Server');
   const freeLines = lineList(linesRes).filter((l) => !l.currentEmployeeId && !l.reservedForEmployeeId);
@@ -79,11 +79,13 @@ async function openOnboardWizard(existingEmp) {
             <input name="email" type="email" autocomplete="email" value="${esc(stash.email)}"></div>
           <div class="form-field"><label>${esc(t('onb.fldDept'))}</label>
             <select name="department">
-              <option value="">—</option>
+              <option value="">${esc(t('dept.none'))}</option>
+              ${stash.department && !(AppConfig.departments || []).includes(stash.department) ? `<option selected value="${esc(stash.department)}">${esc(stash.department)}</option>` : ''}
               ${(AppConfig.departments || []).map((d) =>
                 `<option value="${esc(d)}" ${stash.department === d ? 'selected' : ''}>${esc(d)}</option>`
               ).join('')}
-            </select></div>
+            </select>
+            ${AppConfig.departments?.length ? '' : `<div class="cell-sub">${esc(t('dept.empty'))}</div>`}</div>
           <div class="form-field"><label>${esc(t('onb.fldTitle'))}</label>
             <input name="title" value="${esc(stash.title)}"></div>
         </div>
@@ -569,8 +571,8 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
         lists.innerHTML = `<div class="cell-sub">${esc(t('common.loading'))}</div>`;
 
         const [stockRes, linesRes] = await Promise.all([
-          api('/assets?status=In+Stock&limit=500').catch(() => ({ items: [] })),
-          api('/lines?status=Active&limit=500').catch(() => []),
+          iamCanList('asset') ? fetchInventoryPages('/assets?status=In+Stock').catch(err=>{toast(err.message,'error');return [];}) : [],
+          Auth.canIamOp('line','read') ? fetchInventoryPages('/lines?status=Active').catch(err=>{toast(err.message,'error');return [];}) : [],
         ]);
         const stock = assetList(stockRes).filter((a) => a.category !== 'Network' && a.category !== 'Server');
         const freeLines = lineList(linesRes).filter((l) => !l.currentEmployeeId && !l.reservedForEmployeeId);

@@ -6,7 +6,7 @@ const config = require('../../config');
 const {
   DEFAULT_HANDOVER_TERMS, DEFAULT_LIFECYCLES, DEFAULT_LOCATIONS, DEFAULT_SPEC_OPTIONS,
   DEFAULT_HANDOVER_TEMPLATE, DEFAULT_HANDOVER_TEMPLATES, MAX_HANDOVER_TEMPLATES,
-  DEFAULT_LABEL_CONFIG, DEFAULT_DEPARTMENTS, DEFAULT_PROVIDER_CATEGORIES,
+  DEFAULT_LABEL_CONFIG, DEFAULT_PROVIDER_CATEGORIES,
   DEFAULT_CONTRACT_CATEGORIES, DEFAULT_CURRENCY, DEFAULT_ASSET_TAG_PREFIX, HANDOVER_DESIGN_IDS,
 } = require('../../utils/defaults');
 
@@ -301,20 +301,14 @@ async function getSettings() {
   const { rows } = await query(
     `SELECT company_name, company_logo, company_address, onboarded, handover_terms, lifecycles,
             locations, default_location, spec_options, document_storage, handover_template,
-            handover_templates, departments, language, currency, label_config,
+            handover_templates, language, currency, label_config,
             provider_categories, contract_categories, asset_tag_prefix, approvals, update_check,
             zimmet_ocr, ticketing_enabled
      FROM app_settings WHERE id = 1`
   );
   const s = rows[0] || {};
-  // Departments live in their own table now (single source of truth for the org
-  // chart + the Product Catalog list). Fall back to the legacy JSONB column, then
-  // the built-in defaults, so a fresh or mid-migration DB never returns an empty list.
-  let departmentNames = null;
-  try {
-    const dres = await query('SELECT name FROM departments ORDER BY name');
-    departmentNames = dres.rows.map((r) => r.name);
-  } catch { departmentNames = null; }
+  // Migration 036 imported legacy names once. An empty directory stays empty.
+  const departmentNames = await require('./orgService').listDepartmentNames();
   const handoverTemplates = normalizeTemplates(s.handover_templates, s.handover_template);
   const handoverTemplate = { ...DEFAULT_HANDOVER_TEMPLATE, ...handoverTemplates[0] };
   let currency = DEFAULT_CURRENCY;
@@ -338,9 +332,7 @@ async function getSettings() {
     lifecycles: sanitizeLifecycles(s.lifecycles),
     locations: (s.locations && s.locations.length) ? s.locations : [...DEFAULT_LOCATIONS],
     defaultLocation: s.default_location || null,
-    departments: (departmentNames && departmentNames.length)
-      ? departmentNames
-      : ((s.departments && s.departments.length) ? s.departments : [...DEFAULT_DEPARTMENTS]),
+    departments: departmentNames,
     approvals: (s.approvals && typeof s.approvals === 'object') ? s.approvals : { enabled: false },
     // NULL in the column means "inherit the UPDATE_CHECK env default"; an
     // explicit Owner toggle stores TRUE/FALSE. Exposed as an effective boolean.
@@ -414,7 +406,7 @@ function validateSpecOptions(so) {
 async function saveSettings({
   companyName, companyLogo, companyAddress, onboarded, handoverTerms, lifecycles,
   locations, defaultLocation, specOptions, documentStorage, handoverTemplate,
-  handoverTemplates, defaultTemplateId, departments, language, currency, labelConfig,
+  handoverTemplates, defaultTemplateId, language, currency, labelConfig,
   providerCategories, contractCategories, assetTagPrefix, approvals, updateCheck, zimmetOcr,
   ticketingEnabled,
 }) {
@@ -490,19 +482,18 @@ async function saveSettings({
        spec_options   = CASE WHEN $8::jsonb IS NOT NULL THEN $8 ELSE spec_options END,
        document_storage = CASE WHEN $9::jsonb IS NOT NULL THEN $9 ELSE document_storage END,
        handover_template = CASE WHEN $10::jsonb IS NOT NULL THEN $10 ELSE handover_template END,
-       departments    = CASE WHEN $11::jsonb IS NOT NULL THEN $11 ELSE departments END,
-       language       = CASE WHEN $12::text IS NOT NULL THEN $12 ELSE language END,
-       company_address = CASE WHEN $13::text IS NOT NULL THEN $13 ELSE company_address END,
-       handover_templates = CASE WHEN $14::jsonb IS NOT NULL THEN $14 ELSE handover_templates END,
-       label_config   = CASE WHEN $15::jsonb IS NOT NULL THEN $15 ELSE label_config END,
-       provider_categories = CASE WHEN $16::jsonb IS NOT NULL THEN $16 ELSE provider_categories END,
-       contract_categories = CASE WHEN $17::jsonb IS NOT NULL THEN $17 ELSE contract_categories END,
-       currency = CASE WHEN $18::text IS NOT NULL THEN $18 ELSE currency END,
-       asset_tag_prefix = CASE WHEN $19::text IS NOT NULL THEN $19 ELSE asset_tag_prefix END,
-       approvals = CASE WHEN $20::jsonb IS NOT NULL THEN $20 ELSE approvals END,
-       update_check = CASE WHEN $21::boolean IS NOT NULL THEN $21 ELSE update_check END,
-       zimmet_ocr = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE zimmet_ocr END,
-       ticketing_enabled = CASE WHEN $23::boolean IS NOT NULL THEN $23 ELSE ticketing_enabled END
+       language       = CASE WHEN $11::text IS NOT NULL THEN $11 ELSE language END,
+       company_address = CASE WHEN $12::text IS NOT NULL THEN $12 ELSE company_address END,
+       handover_templates = CASE WHEN $13::jsonb IS NOT NULL THEN $13 ELSE handover_templates END,
+       label_config   = CASE WHEN $14::jsonb IS NOT NULL THEN $14 ELSE label_config END,
+       provider_categories = CASE WHEN $15::jsonb IS NOT NULL THEN $15 ELSE provider_categories END,
+       contract_categories = CASE WHEN $16::jsonb IS NOT NULL THEN $16 ELSE contract_categories END,
+       currency = CASE WHEN $17::text IS NOT NULL THEN $17 ELSE currency END,
+       asset_tag_prefix = CASE WHEN $18::text IS NOT NULL THEN $18 ELSE asset_tag_prefix END,
+       approvals = CASE WHEN $19::jsonb IS NOT NULL THEN $19 ELSE approvals END,
+       update_check = CASE WHEN $20::boolean IS NOT NULL THEN $20 ELSE update_check END,
+       zimmet_ocr = CASE WHEN $21::boolean IS NOT NULL THEN $21 ELSE zimmet_ocr END,
+       ticketing_enabled = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE ticketing_enabled END
      WHERE id = 1`,
     [companyName ?? null, companyLogo ?? null, onboarded ?? null, handoverTerms ?? null,
      lifecyclesClean ? JSON.stringify(lifecyclesClean) : null,
@@ -511,7 +502,6 @@ async function saveSettings({
      specOptions ? JSON.stringify(specOptions) : null,
      documentStorage ? JSON.stringify(documentStorage) : null,
      defaultMirror ? JSON.stringify(defaultMirror) : null,
-     departments ? JSON.stringify(departments.map((d) => String(d).trim()).filter(Boolean)) : null,
      language ?? null,
      companyAddress !== undefined ? String(companyAddress || '') : null,
      templatesToSave ? JSON.stringify(templatesToSave) : null,

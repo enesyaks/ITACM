@@ -30,7 +30,7 @@ async function create({ userId, type, title, body = null, link = null }) {
 async function createForEmployee(employeeId, payload) {
   if (!isUuid(employeeId)) return null;
   const { rows } = await query(
-    `SELECT u.id, u.role FROM employees e JOIN users u ON lower(u.email) = lower(e.email) WHERE e.id = $1 LIMIT 1`,
+    `SELECT u.id, u.role FROM employees e JOIN users u ON lower(u.email) = lower(e.email) WHERE e.id = $1 AND u.status = 'Active' LIMIT 1`,
     [employeeId]
   );
   if (!rows[0]) return null;
@@ -39,13 +39,13 @@ async function createForEmployee(employeeId, payload) {
   return create({ ...rest, link, userId: rows[0].id });
 }
 
-async function listForUser(userId, { limit = 30, unreadOnly = false } = {}) {
+async function listForUser(userId, { limit = 30, unreadOnly = false, offset = 0 } = {}) {
   if (!isUuid(userId)) return [];
   const { rows } = await query(
     `SELECT ${LIST_COLS} FROM notifications
       WHERE user_id = $1 ${unreadOnly ? 'AND read_at IS NULL' : ''}
-      ORDER BY created_at DESC LIMIT $2`,
-    [userId, Math.min(Math.max(Number(limit) || 30, 1), 100)]
+      ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
+    [userId, Math.min(Math.max(Number(limit) || 30, 1), 100), Math.max(0, Math.trunc(Number(offset) || 0))]
   );
   return mapRows(rows);
 }

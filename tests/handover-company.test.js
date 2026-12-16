@@ -177,3 +177,46 @@ test('company terms override the workspace terms', async () => {
   const text = await textOf(buf);
   assert.match(text, /Acme special handover clause applies/);
 });
+
+test('a long handover retains tags, terms and signatures across sheets', async () => {
+  const items = Array.from({ length: 21 }, (_, index) => ({
+    ...asset('INV-' + index, ACME, 'Acme Teknoloji'),
+    serialNumber: 'DEVICE-' + index,
+  }));
+  const buf = await render({
+    handover: handover(items),
+    branding: { companyId: ACME, companyName: 'Acme Teknoloji' },
+    settings: {
+      ...SETTINGS,
+      handoverTerms: 'Equipment agreement. '.repeat(80) + 'End of agreement.',
+      handoverTemplates: [{
+        id: 'standard', name: 'Standard', titleEn: 'Equipment receipt',
+        showReturnSection: true, deliveredByLabel: 'Custodian', receivedByLabel: 'Recipient',
+      }],
+    },
+    templateId: 'standard',
+  });
+  const { pages } = await extractPages(buf);
+  assert.equal(pages.length, 2);
+  const text = pages.map(page => page.text.replace(/\s+/g, ' '));
+  for (const sheet of text) {
+    for (const value of ['Equipment receipt', 'End of agreement.', 'CUSTODIAN', 'RECIPIENT']) {
+      assert.ok(sheet.includes(value), value);
+    }
+  }
+  assert.deepEqual(text.join(' ').match(/INV-\d+/g), items.map(item => item.assetTag));
+  assert.doesNotMatch(text[0], /equipment return/i);
+  assert.match(text[1], /equipment return/i);
+});
+
+test('mixed baskets retain distinct asset and line numbering and company boundaries', () => {
+  const { handoverPages } = require('../public/js/handover-pages');
+  const devices = Array.from({ length: 15 }, (_, i) => asset(String(i), ACME, 'Acme'));
+  const lines = Array.from({ length: 12 }, (_, i) => ({ kind: 'line', phoneNumber: String(i) }));
+  const other = [asset('BETA', BETA, 'Beta')];
+  const pages = handoverPages([[...devices, ...lines], other], { showReturnSection: true }, true);
+  assert.deepEqual(pages.flatMap(page => page.items), [...devices, ...lines, ...other]);
+  assert.deepEqual(pages.filter(page => page.last).map(page => page.groupIndex), [0, 1]);
+  assert.equal(pages.at(-1).assetOffset, 0);
+  assert.equal(pages.at(-2).lineOffset + pages.at(-2).items.length, lines.length);
+});

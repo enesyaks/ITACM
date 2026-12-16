@@ -70,7 +70,7 @@ Views.integrations = async function (el, params = {}) {
   ).join('') || '<option value="ollama">Ollama</option><option value="deepseek">DeepSeek</option>';
 
   el.innerHTML = `
-    ${pageHead('Integrations', 'SMTP alerts, API keys, webhooks, custom fields, AI assistant, and sync connectors.', '')}
+    ${pageHead('nav.integrations', 'int.subtitle')}
     ${readOnly ? `<div class="card card-pad" style="margin-bottom:16px;border-style:dashed">
       <span class="ms" style="vertical-align:-3px;color:var(--on-surface-variant)">lock</span>
       <span class="cell-sub">${lockedTip}</span>
@@ -142,15 +142,21 @@ Views.integrations = async function (el, params = {}) {
             <input id="int-smtp-oauth-client" value="${esc(smtp.oauthClientId || '')}" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"${inputDis}></div>
           <div class="form-field"><label>${esc(t('int.mail.oauthSecret'))} ${smtp.oauthSecretConfigured ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : ''}</label>
             <input id="int-smtp-oauth-secret" type="password" value="" placeholder="${smtp.oauthSecretConfigured ? '••••••••' : ''}" autocomplete="new-password"${inputDis}></div>
-          <div class="form-field"><label>Recipients (comma-separated)</label>
+          <div class="form-field"><label>${esc(t('ops.recipients'))}</label>
             <input id="int-notify-to" value="${esc((notify.to || []).join(', '))}" placeholder="ops@company.com"${inputDis}></div>
           <div class="form-field full"><label>${esc(t('int.appUrl.label'))} <span class="ob-hint">${esc(t('int.appUrl.hint'))}</span></label>
             <input id="int-notify-appurl" type="url" value="${esc(notify.appUrl || '')}" placeholder="https://itacm.company.com"${inputDis}></div>
           <div class="form-field full" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-            <label><input type="checkbox" id="int-notify-on" ${notify.enabled ? 'checked' : ''}${chkDis}> Enable digests</label>
+            <label><input type="checkbox" id="int-notify-on" ${notify.enabled ? 'checked' : ''}${chkDis}> ${esc(t('ops.mailMaster'))}</label>
             <label title="Only for servers that require implicit TLS on 465. Leave off for iCloud (587)."><input type="checkbox" id="int-smtp-secure" ${smtp.secure ? 'checked' : ''}${chkDis}> TLS (port 465)</label>
             <label><input type="checkbox" id="int-notify-ho" ${notify.handoverCompleted ? 'checked' : ''}${chkDis}> Email on handover</label>
-            <label title="Notify the requester and assignee on replies, status changes and assignment."><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> Email on ticket updates</label>
+            <label title="Notify the requester and assignee on replies, status changes and assignment."><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> ${esc(t('ops.ticketMail'))}</label>
+          </div>
+          <div class="form-field full ops-mail">
+            <label><input type="checkbox" id="int-hr-enable" ${notify.hrRequests !== false?'checked':''}${chkDis}> ${esc(t('ops.hrMail'))}</label>
+            <label for="int-hr-to">${esc(t('ops.hrTeam'))}</label>
+            <input type="email" multiple id="int-hr-to" value="${esc((notify.hrTo ?? notify.to ?? []).join(', '))}"${inputDis}>
+            <small class="cell-sub">${esc(t('ops.hrHint'))}</small>
           </div>
           <div class="form-field full" style="display:flex;flex-direction:column;gap:8px">
             <label style="display:flex;gap:8px;align-items:flex-start;margin:0">
@@ -1257,6 +1263,8 @@ GET /api/integrations/licenses/:id/sam
             to,
             handoverCompleted: $('#int-notify-ho', el).checked,
             ticketUpdates: $('#int-notify-tickets', el).checked,
+            hrRequests: $('#int-hr-enable',el).checked,
+            hrTo: $('#int-hr-to',el).value.split(/[,;\s]+/).filter(Boolean),
             ticketAck: $('#int-notify-ack', el).checked,
             ackUnknownSenders: $('#int-notify-ack-unknown', el).checked,
             schedule: $('#int-notify-schedule', el).value,
@@ -1306,6 +1314,8 @@ GET /api/integrations/licenses/:id/sam
             to: toList,
             handoverCompleted: $('#int-notify-ho', el).checked,
             ticketUpdates: $('#int-notify-tickets', el).checked,
+            hrRequests: $('#int-hr-enable',el).checked,
+            hrTo: $('#int-hr-to',el).value.split(/[,;\s]+/).filter(Boolean),
             ticketAck: $('#int-notify-ack', el).checked,
             ackUnknownSenders: $('#int-notify-ack-unknown', el).checked,
             schedule: $('#int-notify-schedule', el).value,

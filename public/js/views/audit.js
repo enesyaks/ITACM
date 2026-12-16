@@ -451,8 +451,9 @@ Views.audit = async function (el, params = {}) {
     return;
   }
 
+  const generation=el.dataset.navGen;
   const PAGE = 50;
-  const page = Math.max(1, Number(params.page) || 1);
+  const page = Number.isSafeInteger(Number(params.page)) ? Math.max(1, Number(params.page)) : 1;
   const q = new URLSearchParams();
   if (params.source) q.set('source', params.source);
   if (params.search) q.set('q', params.search);
@@ -463,6 +464,7 @@ Views.audit = async function (el, params = {}) {
   q.set('offset', String((page - 1) * PAGE));
 
   const data = await api('/audit?' + q.toString());
+  if(generation!==el.dataset.navGen)return;
   if (isStaleView(el)) return;
   const items = (data && data.items) || [];
   const total = (data && data.total) || 0;
@@ -586,6 +588,11 @@ Views.audit = async function (el, params = {}) {
   const go = (p) => {
     if (isStaleView(el)) return;
     const next = { ...params, ...p };
+    if(next.from && next.to && next.from>next.to){
+      $('#audit-to',el).focus();
+      toast(t('ops.range'),'error');
+      return;
+    }
     Object.keys(next).forEach((k) => { if (!next[k]) delete next[k]; });
     location.hash = '#/audit' + (Object.keys(next).length ? '?' + new URLSearchParams(next).toString() : '');
   };
@@ -600,9 +607,9 @@ Views.audit = async function (el, params = {}) {
   }));
   const clearBtn = $('#audit-clear', el);
   if (clearBtn) clearBtn.addEventListener('click', () => { location.hash = '#/audit'; });
-  $('#audit-q', el).addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') $('#audit-apply', el).click();
-  });
+  el.querySelectorAll('#audit-q,#audit-actor,#audit-from,#audit-to').forEach(input=>input.addEventListener('keydown',e=>{
+    if(e.key==='Enter')$('#audit-apply',el).click();
+  }));
   el.querySelectorAll('[data-pg]').forEach((b) => {
     b.addEventListener('click', () => go({ page: b.dataset.pg }));
   });

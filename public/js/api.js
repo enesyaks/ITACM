@@ -263,3 +263,18 @@ function employeeList(data) {
   if (Array.isArray(data)) return { items: data, total: data.length };
   return data || { items: [], total: 0 };
 }
+
+// Only for complete reports and breakdowns. Regular lists stay paginated.
+// Assets and employees return { items, total }. Repairs and receipts return arrays.
+async function fetchInventoryPages(path, limit = 2000) {
+  const items = [];
+  const prefix = path + (path.includes('?') ? '&' : '?') + 'limit=' + limit + '&offset=';
+  for (;;) {
+    const page = await api(prefix + items.length);
+    const rows = Array.isArray(page) ? page : page.items;
+    // A server still running an older version may ignore offset.
+    if (items.length && rows[0]?.id && rows[0].id === items[0].id) throw new Error(t('error.crashMsg'));
+    items.push(...rows);
+    if (rows.length < limit || items.length >= page.total) return items;
+  }
+}

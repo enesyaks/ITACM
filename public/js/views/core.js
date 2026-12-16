@@ -11,10 +11,61 @@ var Views = window.Views || {};
 window.Views = Views;
 
 function pageHead(title, sub, actionsHtml = '') {
-  return `<div class="page-head">
-    <div><h2>${esc(t(title))}</h2><div class="sub">${esc(t(sub))}</div></div>
+  const route = typeof ROUTES === 'undefined' ? null : ROUTES[location.hash.split('?')[0]];
+  const icon = route?.icon;
+  return `<div class="page-head module-heading" data-module="${esc(route?.view || '')}">
+    <div class="module-caption">
+      ${icon ? `<span class="ms module-emblem" aria-hidden="true">${esc(icon)}</span>` : ''}
+      <div><h2>${esc(t(title))}</h2>${sub ? `<div class="sub">${esc(t(sub))}</div>` : ''}</div>
+    </div>
     <div class="actions">${actionsHtml}</div>
   </div>`;
+}
+
+// Keep nested controls independent from the row action.
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('keydown', event=>{
+    if(event.defaultPrevented || event.repeat || !['Enter',' '].includes(event.key))return;
+    if(!event.target.matches?.('[data-enter-open]'))return;
+    event.preventDefault();
+    event.target.click();
+  });
+}
+
+// One filter for the desktop rows and their mobile card equivalents.
+function recordFilter(el, initial = '') {
+  const rows = [...el.querySelectorAll('tr[data-open]')];
+  if (!rows.length) return;
+  const entries = rows.map(row=>({
+    row, text:row.textContent.replace(/\s+/g,' ').toLowerCase(),
+    state: row.querySelector('.pill')?.textContent.trim()
+  }));
+  const cards = [...el.querySelectorAll('.m-rec-card[data-open]')];
+  const states = [...new Set(entries.map(x=>x.state).filter(Boolean))];
+  const bar=document.createElement('div');
+  bar.className='ops-toolbar card';
+  bar.innerHTML=`<span class="ms">search</span><input type="search" placeholder="${esc(t('ops.filterRows'))}" aria-label="${esc(t('ops.filterRows'))}">
+    ${cards.length && states.length>1 ? `<select aria-label="${esc(t('tk.statusCol'))}"><option value="">${esc(t('ops.all'))}</option>${states.map(v=>`<option>${esc(v)}</option>`).join('')}</select>`:''}
+    <output></output>`;
+  el.querySelector('.module-heading')?.after(bar);
+  const input=bar.querySelector('input');
+  const select=bar.querySelector('select');
+  input.value=initial;
+  function apply(){
+    const term=input.value.trim().toLowerCase();
+    const shown=new Set();
+    let count=0;
+    entries.forEach(({row,text,state})=>{
+      const match=(!select?.value || select.value===state) && text.includes(term);
+      row.classList.toggle('hidden',!match);
+      if(match){shown.add(row.dataset.open);count++;}
+    });
+    cards.forEach(card=>card.classList.toggle('hidden',!shown.has(card.dataset.open)));
+    bar.querySelector('output').textContent=count? count+' / '+rows.length:t('ops.noMatch');
+  }
+  input.oninput=apply;
+  if(select)select.onchange=apply;
+  apply();
 }
 
 const CATEGORY_ICONS = {
@@ -27,6 +78,10 @@ const catIcon = (c) => CATEGORY_ICONS[c] || 'devices_other';
 
 /** Lifecycle: centrally-managed months per category, applied to every asset. */
 function lifecycleInfo(x) {
+  if (x.lifecycle && typeof x.lifecycle.months === 'number') {
+    return { ...x.lifecycle, eol: x.lifecycle.eol ? new Date(x.lifecycle.eol) : null };
+  }
+  // Fallback for local previews without a server lifecycle snapshot.
   const lc = AppConfig.lifecycles || {};
   // Resolution: per-asset override -> catalog model default -> category default.
   // A category set to 0 in the Product Catalog is excluded from EOL tracking.
@@ -35,10 +90,9 @@ function lifecycleInfo(x) {
   if (!months) return { months: 0, eol: null, pct: null, overdue: false, excluded: true };
   if (!x.purchaseDate) return { months, eol: null, pct: null, overdue: false };
   const start = new Date(x.purchaseDate._seconds ? x.purchaseDate._seconds * 1000 : x.purchaseDate);
-  const eol = new Date(start);
-  eol.setMonth(eol.getMonth() + months);
-  const pct = Math.max(0, Math.round(((Date.now() - start) / (eol - start)) * 100));
-  return { months, eol, pct, overdue: Date.now() > eol.getTime() };
+  const eol = new Date(start.getTime() + months * 30.4375 * 86400000);
+  const pct = Math.max(0, Math.floor(((Date.now() - start) / (eol - start)) * 100));
+  return { months, eol, pct, overdue: Date.now() >= eol.getTime() };
 }
 function lifecycleLabel(x) {
   const l = lifecycleInfo(x);
@@ -63,8 +117,8 @@ function labelOpts() {
 function assetLabelHTML(a, opts = LABEL_DEFAULTS) {
   let bc = '';
   try {
-    bc = code128SVG(a.assetTag, { height: Math.round(opts.barcodeMm * MM_TO_PX), moduleWidth: 2, margin: 6 });
-  } catch { bc = `<div class="mono">${esc(a.assetTag)}</div>`; }
+    bc = code128SVG(a.assetTag, { height: Math.round(opts.barcodeMm * MM_TO_PX), moduleWidth: 2, margin: 20, showText:false }).replace('<svg ', '<svg preserveAspectRatio="none" ');
+  } catch { bc = ''; }
   const info = [a.brand, a.model].filter(Boolean).join(' ');
   const logo = (opts.showLogo && AppConfig.companyLogo)
     ? `<img class="al-logo" src="${esc(AppConfig.companyLogo)}" alt="">` : '';
@@ -76,11 +130,21 @@ function assetLabelHTML(a, opts = LABEL_DEFAULTS) {
   if (opts.showCategory && a.category) metaParts.push(`<span class="al-cat">${esc(a.category)}</span>`);
   if (opts.showSerial) metaParts.push(`<span class="al-sn mono">SN ${esc(a.serialNumber || '—')}</span>`);
   const meta = metaParts.length ? `<div class="al-meta">${metaParts.join('')}</div>` : '';
-  return `<div class="asset-label" style="width:${opts.widthMm}mm;height:${opts.heightMm}mm">
-    ${head}
-    <div class="al-bc">${bc}</div>
-    ${model}
-    ${meta}
+  // Reserve a readable tag and quiet zones before fitting optional lines.
+  const h = opts.heightMm;
+  const small = h < 20;
+  const header = h >= 20 ? head : '';
+  const product = h >= 16 ? model : '';
+  const details = h >= 24 ? meta : '';
+  const reserved = (small ? 5 : 7) + (header ? 5 : 0) + (product ? 3.5 : 0) + (details ? 3 : 0);
+  const barHeight = Math.min(opts.barcodeMm, Math.max(4, h-reserved));
+  const compact = header !== head || product !== model || details !== meta || barHeight < opts.barcodeMm;
+  const font = Math.min(small ? 2.6 : 3.6, (opts.widthMm-3)/(Math.max(1,String(a.assetTag).length)*0.68));
+  return `<div class="asset-label ops-label" ${compact?'data-compact="1"':''} style="width:${opts.widthMm}mm;height:${h}mm;--tag-font:${font}mm">
+    ${header}
+    <div class="al-bc" style="height:${barHeight}mm">${bc}</div>
+    <strong class="ops-tag" dir="ltr">${esc(a.assetTag)}</strong>
+    ${product}${details}
   </div>`;
 }
 

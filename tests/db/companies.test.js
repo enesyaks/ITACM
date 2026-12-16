@@ -170,4 +170,26 @@ test('companies', db.skipReason ? { skip: db.skipReason } : {}, async (t) => {
     const junk = await assetService.listAssets({ companyId: 'not-a-uuid', limit: 100 });
     assert.equal(junk.total, 0, 'an unparseable scope returns nothing rather than everything');
   });
+
+  await t.test('licence reports page by company even for cross-company assignments', async () => {
+    const service = require('../../src/providers/postgres/licenseService');
+    const company = await companyService.createCompany({ name: `Licences ${Date.now()}` });
+    const employee = await db.makeEmployee();
+    const scope = { companyId: company.id, limit: 1 };
+    for (const softwareName of ['Suite A', 'Suite B']) {
+      const lic = await service.createLicense({ softwareName, companyId: company.id, totalSeats: 2, expirationDate: '2099-01-01' });
+      await service.assignLicense(lic.id, employee.id, db.IT_USER);
+    }
+    const other = await db.makeLicense({ totalSeats: 2 });
+    await service.assignLicense(other.id, employee.id, db.IT_USER);
+    for (const list of [service.listLicenses, service.listAssignments]) {
+      const first = await list(scope);
+      const second = await list({ ...scope, offset: 1 });
+      assert.equal(first.length, 1);
+      assert.equal(second.length, 1);
+      assert.notEqual(first[0].id, second[0].id);
+      assert.deepEqual(await list({ ...scope, offset: 2 }), []);
+      assert.deepEqual(await list({ companyId: 'invalid' }), []);
+    }
+  });
 });

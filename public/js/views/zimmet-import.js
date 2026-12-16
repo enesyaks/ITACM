@@ -1,6 +1,7 @@
 /* Bulk historical zimmet PDF import — 3-step wizard:
    upload PDFs → review split forms & name matches → attach to profiles. */
 Views.zimmetImport = async function (el) {
+  const generation=el.dataset.navGen;
   let files = [];        // [{ name, size, base64 }]
   let batch = null;      // analyze result
   let employees = [];    // [{ id, fullName, department }] — the caller's scoped roster
@@ -40,6 +41,7 @@ Views.zimmetImport = async function (el) {
 
   /* ---------- Step 1: upload ---------- */
   function renderUpload() {
+    if(generation!==el.dataset.navGen)return;
     el.innerHTML = `
       ${pageHead(t('zim.title'), t('zim.sub'), '')}
       <div class="card card-pad">
@@ -80,6 +82,7 @@ Views.zimmetImport = async function (el) {
       analyze.disabled = true; analyze.innerHTML = `<span class="ms">hourglass_empty</span> ${esc(t('zim.analyzing'))}`;
       try {
         batch = await api('/import/zimmet/analyze', { method: 'POST', body: { files: files.map((f) => ({ filename: f.name, base64: f.base64 })) } });
+        if(!analyze.isConnected||generation!==el.dataset.navGen){discardBatch();return;}
         if (batch.failures && batch.failures.length) toast(t('zim.readFail').replace('{n}', batch.failures.length), 'error');
         if (!batch.items.length) { toast(t('zim.noForms'), 'error'); resetAnalyze(); return; }
         // analyze() returns the roster it actually matched against — already
@@ -262,6 +265,9 @@ Views.zimmetImport = async function (el) {
 
     const commit = $('#zim-commit', el);
     const runCommit = async () => {
+      if(!commit.isConnected||commit.disabled)return;
+      const locked=[...el.querySelectorAll('#zim-back,#zim-discard,#zim-commit')];
+      locked.forEach(btn=>btn.disabled=true);
       commit.disabled = true; commit.innerHTML = `<span class="ms">hourglass_empty</span> ${esc(t('zim.committing'))}`;
       const assignments = batch.items.map((it) => ({ itemId: it.id, employeeId: assign.get(it.id) || null }));
       try {
@@ -271,6 +277,7 @@ Views.zimmetImport = async function (el) {
         files = []; batch = null; renderUpload();
       } catch (err) {
         toast(err.message, 'error');
+        locked.forEach(btn=>btn.disabled=false);
         commit.disabled = false; commit.innerHTML = `<span class="ms">done_all</span> ${esc(t('zim.commit'))}`;
       }
     };

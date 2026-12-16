@@ -68,4 +68,20 @@ function depreciationFor(
   return { bookValue: value, depreciated, depreciationPct, lifeMonths };
 }
 
-module.exports = { resolveLifecycles, resolveLifeMonths, bookValue, depreciationFor, round2 };
+// Keep the dashboard, report filters and book value on the same time scale.
+// Only round down for display so a 89.9% asset does not enter the 90% queue.
+function lifecycleProgress(purchaseDate, months, now = Date.now()) {
+  const start = purchaseDate ? new Date(purchaseDate).getTime() : NaN;
+  if (!Number.isFinite(start) || !(months > 0)) {
+    return { months, eol: null, pct: null, overdue: false, excluded: !(months > 0) };
+  }
+  const duration = months * MS_PER_MONTH;
+  const end = start + duration;
+  return {
+    months, eol: new Date(end).toISOString(),
+    pct: Math.max(0, Math.floor(100 * (now - start) / duration)),
+    overdue: now >= end,
+  };
+}
+
+module.exports = { lifecycleProgress, resolveLifecycles, resolveLifeMonths, bookValue, depreciationFor, round2 };

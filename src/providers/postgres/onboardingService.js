@@ -221,7 +221,7 @@ async function upsertEmployee(t, body) {
   // The manager an HR ticket named, if any. Validated where it was entered;
   // re-checked here because this path is also reachable from IT's own form.
   const managerId = String(body.managerEmployeeId || '').trim();
-  if (managerId && !isUuid(managerId)) throw HttpError.badRequest('Invalid managerEmployeeId');
+  if (managerId) await require('./orgService').requireActiveEmployee(managerId, t.query.bind(t));
   const companyId = String(body.companyId || '').trim();
   if (companyId && !isUuid(companyId)) throw HttpError.badRequest('Invalid companyId');
 
@@ -313,35 +313,43 @@ async function addItemsTx(t, onboarding, employee, assetItems, lineItems, itUser
   }
 }
 
-async function createOnboarding(body, itUser) {
+async function scheduleOnboardingTx(t, body, itUser) {
   const startDate = parseDateOnly(body.startDate);
   if (!startDate) throw HttpError.badRequest('startDate is required');
   const { assetItems, lineItems } = normalizeItems(body.assets || body.items, body.lines);
   const a = actor(itUser);
   const notes = String(body.notes || '').trim().slice(0, 2000);
 
-  const ob = await withTransaction(async (t) => {
-    const employee = await upsertEmployee(t, body);
-    const existing = await t.query(
-      `SELECT id FROM employee_onboardings
-       WHERE employee_id = $1 AND status = 'scheduled'`,
-      [employee.id]
-    );
-    if (existing.rows[0]) {
-      throw HttpError.conflict('This employee already has a scheduled onboarding');
-    }
+  const employee = await upsertEmployee(t, body);
+  const existing = await t.query(
+    `SELECT id FROM employee_onboardings
+     WHERE employee_id = $1 AND status = 'scheduled'`,
+    [employee.id]
+  );
+  if (existing.rows[0]) {
+    throw HttpError.conflict('This employee already has a scheduled onboarding');
+  }
 
-    const { rows } = await t.query(
-      `INSERT INTO employee_onboardings
-         (employee_id, start_date, status, notes, created_by, created_by_name)
-       VALUES ($1,$2,'scheduled',$3,$4,$5) RETURNING *`,
-      [employee.id, startDate, notes, a.id, a.name]
-    );
-    const onboarding = rows[0];
-    await addItemsTx(t, onboarding, employee, assetItems, lineItems, itUser);
-    return onboarding;
-  });
+  const { rows } = await t.query(
+    `INSERT INTO employee_onboardings
+       (employee_id, start_date, status, notes, created_by, created_by_name)
+     VALUES ($1,$2,'scheduled',$3,$4,$5) RETURNING *`,
+    [employee.id, startDate, notes, a.id, a.name]
+  );
+  const onboarding = rows[0];
+  await addItemsTx(t, onboarding, employee, assetItems, lineItems, itUser);
+  return onboarding;
+}
 
+async function createOnboarding(body, itUser) {
+  const ob = await withTransaction((t) => scheduleOnboardingTx(t, body, itUser));
+  return scheduledDetails(ob, itUser);
+}
+
+// Read the linked HR request and emit audit events only after commit.
+async function scheduledDetails(ob, itUser) {
+  const a = actor(itUser);
+  const startDate = require('../../utils/pgDate').toDateString(ob.start_date);
   const items = await fetchItems(query, ob.id);
   const data = await enrichOnboarding(ob, items);
   try {
@@ -451,77 +459,46 @@ async function removeItem(onboardingId, itemId, itUser) {
 }
 
 async function completeOnboarding(onboardingId, body, itUser) {
-  const detail = await getOnboarding(onboardingId);
-  if (detail.status !== 'scheduled') {
-    throw HttpError.conflict('Onboarding is not scheduled');
-  }
-  if (!detail.items.length) {
-    throw HttpError.badRequest('Add at least one device or line before creating the zimmet document');
-  }
-  if (detail.employee?.status !== 'Active') {
-    throw HttpError.conflict('Employee is inactive');
-  }
-
-  const assets = detail.items
-    .filter((i) => i.kind === 'asset')
-    .map((i) => ({ assetId: i.assetId, conditionNote: i.conditionNote }));
-  const lines = detail.items
-    .filter((i) => i.kind === 'line')
-    .map((i) => ({ lineId: i.lineId, conditionNote: i.conditionNote }));
-
-  const receipt = await executeHandover(
-    {
-      employeeId: detail.employeeId,
+  const groupSettings = await require('./settingsService').getSettings();
+  const receipt = await withTransaction(async (t) => {
+    // addItems, removeItem and cancelOnboarding lock the same row first.
+    const ob = await loadOnboardingRow(t, onboardingId, { forUpdate: true });
+    if (ob.status !== 'scheduled') throw HttpError.conflict('Onboarding is not scheduled');
+    const items = await fetchItems(t, onboardingId);
+    if (!items.length) {
+      throw HttpError.badRequest('Add at least one device or line before creating the zimmet document');
+    }
+    const result = await executeHandover({
+      employeeId: ob.employee_id,
       documentType: body.documentType || 'single',
       templateId: body.templateId || null,
-      items: assets,
-      lines,
-    },
-    itUser,
-    { allowReservedForEmployeeId: detail.employeeId }
-  );
+      items,
+    }, itUser, { client: t, groupSettings, allowReservedForEmployeeId: ob.employee_id });
 
-  await withTransaction(async (t) => {
-    const ob = await loadOnboardingRow(t, onboardingId, { forUpdate: true });
-    if (ob.status !== 'scheduled') {
-      throw HttpError.conflict('Onboarding changed during complete');
-    }
-    // Clear line reservation flags (assignment already set by handover).
-    await t.query(
-      `UPDATE mobile_lines SET reserved_for_employee_id = NULL, updated_at = now()
-       WHERE id IN (SELECT line_id FROM onboarding_items WHERE onboarding_id = $1 AND line_id IS NOT NULL)`,
-      [onboardingId]
-    );
     await t.query(
       `UPDATE employee_onboardings
-       SET status = 'completed', completed_at = now(), handover_id = $2
-       WHERE id = $1`,
-      [onboardingId, receipt.handoverId]
+          SET status = 'completed', completed_at = now(), handover_id = $2
+        WHERE id = $1`,
+      [onboardingId, result.handoverId]
     );
+    // A manually scheduled plan has no HR row. An actual write error must roll
+    // back the assignment, the line reservations and the receipt together.
+    await t.query(
+      `UPDATE hr_requests SET fulfilled_at = now(), fulfilled_handover_id = $2
+        WHERE onboarding_id = $1`,
+      [onboardingId, result.handoverId]
+    );
+    return result;
   });
-
-  // Close the loop back to the HR ticket that asked for this, so HR can tell
-  // "IT picked it up" apart from "the person actually has their kit".
-  //
-  // Deliberately AFTER the transaction: a failure here (e.g. a database without
-  // the hr_* tables) must not abort and roll back a handover that already
-  // happened — inside a transaction the first error poisons every later
-  // statement regardless of any catch.
-  await query(
-    `UPDATE hr_requests
-        SET fulfilled_at = now(), fulfilled_handover_id = $2
-      WHERE onboarding_id = $1 AND fulfilled_at IS NULL`,
-    [onboardingId, receipt.handoverId]
-  ).catch(() => {});
 
   const a = actor(itUser);
   try {
     await auditService.logEvent({
       action: 'employee.onboard.complete',
       source: 'employees',
-      summary: `Completed onboarding zimmet for ${detail.employee?.fullName || detail.employeeId}`,
+      summary: `Completed onboarding zimmet for ${receipt.employee.fullName}`,
       entityType: 'employee',
-      entityId: detail.employeeId,
+      entityId: receipt.employee.id,
       actorId: a.id,
       actorEmail: (itUser && itUser.email) || null,
       actorName: a.name,
@@ -574,6 +551,7 @@ async function cancelOnboarding(onboardingId, itUser) {
 }
 
 module.exports = {
+  scheduleOnboardingTx, scheduledDetails,
   createOnboarding,
   listOnboardings,
   getOnboarding,

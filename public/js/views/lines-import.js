@@ -453,7 +453,9 @@ function fmtPhone(raw) {
  * and on a status that is not "Active".
  */
 Views.lines = async function (el, params = {}) {
-  const canEdit = Auth.canIam('line', 'create') || Auth.canIam('line', 'update') || Auth.canIam('line', 'manage');
+  const generation=el.dataset.navGen;
+  const canCreate = Auth.canIamOp('line','create');
+  const canEdit = Auth.canIamOp('line','update');
   const canAssign = Auth.canIam('line', 'assign') || Auth.canIam('line', 'manage');
   const canUnassign = Auth.canIam('line', 'unassign') || Auth.canIam('line', 'manage');
   const canViewCosts = Auth.canIam('line', 'view_confidential') || Auth.can('canViewLineCosts');
@@ -466,9 +468,10 @@ Views.lines = async function (el, params = {}) {
   // not change shape while somebody types in the search box. The list below it
   // is the filtered view; only when a filter is on is a second read needed.
   const [items, whole] = await Promise.all([
-    api('/lines?' + q.toString()),
-    filtered ? api('/lines').catch(() => null) : Promise.resolve(null),
+    fetchInventoryPages('/lines' + (filtered?'?'+q.toString():'')),
+    filtered ? fetchInventoryPages('/lines') : Promise.resolve(null),
   ]);
+  if(generation!==el.dataset.navGen)return;
   const estate = whole || items;
 
   // A line set aside for an onboarding is not waste — it is about to be used —
@@ -574,7 +577,7 @@ Views.lines = async function (el, params = {}) {
   const emptyHtml = `<div class="table-empty" style="padding:36px 16px">${esc(filtered ? t('lines.noMatch') : t('lines.noLinesYet'))}</div>`;
 
   el.innerHTML = `
-    ${pageHead(t('nav.lines') || 'Mobile Lines', '', canEdit
+    ${pageHead(t('nav.lines') || 'Mobile Lines', '', canCreate
     ? `<button class="btn btn-primary" id="line-new"><span class="ms">sim_card</span> ${esc(t('lines.newLine'))}</button>` : '')}
     ${ledeHtml}
     <div class="ln-tools">
@@ -625,7 +628,7 @@ Views.lines = async function (el, params = {}) {
     },
   });
 
-  if (canEdit) $('#line-new', el).addEventListener('click', () => lineForm(null));
+  if (canCreate) $('#line-new', el).addEventListener('click', () => lineForm(null));
 
   bindView(el, async (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -729,6 +732,33 @@ function normalizeImportRows(rows, headersFromFile = null) {
     return row;
   });
   return { rows: out, ignoredHeaders: [...new Set(ignored)] };
+}
+
+async function readInventoryFile(file) {
+  if(!/\.xlsx$/i.test(file.name))return parseCsv(await file.text());
+  if(!window.ExcelJS)await new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='/js/vendor/exceljs.min.js';
+    script.onload=resolve;
+    script.onerror=()=>reject(new Error(t('common.error')));
+    document.head.appendChild(script);
+  });
+  const workbook=new ExcelJS.Workbook();
+  await workbook.xlsx.load(await file.arrayBuffer());
+  const sheet=workbook.worksheets[0];
+  if(!sheet)return [];
+  const headers=[];
+  const list=[];
+  sheet.getRow(1).eachCell((cell,i)=>{if(cell.text.trim())headers.push([i,cell.text.trim()]);});
+  sheet.eachRow((row,n)=>{
+    if(n===1)return;
+    const values=headers.map(([i,label])=>{
+      const cell=row.getCell(i);
+      return [label,cell.value instanceof Date ? cell.value.toISOString().slice(0,10) : cell.text.trim()];
+    });
+    if(values.some(([,v])=>v))list.push(Object.fromEntries(values));
+  });
+  return list;
 }
 
 function showImportModal(onDone) {
@@ -942,9 +972,9 @@ function showImportModal(onDone) {
           <label class="imp-dropzone" for="imp-file">
             <span class="ms">cloud_upload</span>
             <strong>${esc(t('imp.dropHint') || 'Drop CSV here or click to browse')}</strong>
-            <span class="cell-sub">.csv · max 5000 rows</span>
+            <span class="cell-sub">.xlsx / .csv · 5.000</span>
           </label>
-          <input type="file" id="imp-file" accept=".csv,text/csv" hidden>
+          <input type="file" id="imp-file" accept=".xlsx,.csv,text/csv" hidden>
           <div id="imp-upload-status" class="cell-sub" style="margin-top:8px"></div>
         </div>
       </div>`;
@@ -989,12 +1019,22 @@ function showImportModal(onDone) {
         toast(t('imp.errorsDownloaded') || 'Error report downloaded', 'success');
       };
 
+      const waitForJob = async (job) => {
+        while(job?.state==='queued' && overlay.isConnected){
+          const msg=$('#imp-confirm-yes',overlay) || $('#imp-upload-status',overlay);
+          if(msg)msg.textContent=t('imp.background');
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          job=await api('/import/inventory/jobs?id='+encodeURIComponent(job.id));
+        }
+        if(!overlay.isConnected)return null;
+        if(job?.state!=='done')throw new Error(job?.result?.error||t('common.error'));
+        return job.result;
+      };
       const runAnalyse = async (file) => {
         const status = $('#imp-upload-status', overlay);
         if (status) status.textContent = t('imp.analysing') || 'Analysing…';
         try {
-          const text = await file.text();
-          const parsed = parseCsv(text);
+          const parsed = await readInventoryFile(file);
           if (!parsed.length) throw new Error(t('imp.noDataRows') || 'No data rows found — is the header row intact?');
           const headers = Object.keys(parsed[0] || {});
           const norm = normalizeImportRows(parsed, headers);
@@ -1020,7 +1060,7 @@ function showImportModal(onDone) {
         const onFiles = (files) => {
           const file = files && files[0];
           if (!file) return;
-          if (!/\.csv$/i.test(file.name) && file.type && !file.type.includes('csv') && !file.type.includes('text')) {
+          if (!/\.(csv|xlsx)$/i.test(file.name) && file.type && !file.type.includes('csv') && !file.type.includes('text')) {
             toast(t('imp.csvOnly') || 'Please upload a CSV file (Excel → Save as CSV).', 'error');
             return;
           }
@@ -1076,8 +1116,10 @@ function showImportModal(onDone) {
             yesBtn.innerHTML = `<span class="ms">hourglass_top</span> ${esc(t('imp.importing') || 'Importing…')}`;
           }
           try {
-            const r = await api('/import/inventory', { method: 'POST', body: { rows: state.rows, dryRun: false } });
-            state.result = r;
+            const background=state.rows.length>=500;
+            const r = await api('/import/inventory', { method: 'POST', body: { rows: state.rows, dryRun: false, background } });
+            state.result = background ? await waitForJob(r) : r;
+            if(!state.result)return;
             state.step = 4;
             redraw();
             if (onDone) onDone();
@@ -1096,6 +1138,21 @@ function showImportModal(onDone) {
         });
       };
 
+      api('/import/inventory/jobs').then(job=>{
+        const status=$('#imp-upload-status',overlay);
+        if(!job||!status||state.rows?.length)return;
+        const btn=document.createElement('button');
+        btn.className='btn btn-outline btn-sm';
+        btn.textContent=t('imp.latest')+' · '+fmtDateTime(job.createdAt);
+        btn.onclick=async()=>{
+          btn.disabled=true;
+          try{
+            const result=await waitForJob(job);
+            if(result){state.result=result;state.plan=result;state.step=4;redraw();if(onDone)onDone();}
+          }catch(err){toast(err.message,'error');btn.disabled=false;}
+        };
+        status.append(btn);
+      }).catch(()=>{});
       bind();
     },
   });

@@ -19,11 +19,53 @@ function catalogContractCategories() {
 
 function contractDaysLeft(endDate) {
   if (!endDate) return null;
-  const end = new Date(String(endDate).slice(0, 10) + 'T12:00:00');
-  if (Number.isNaN(end.getTime())) return null;
   const today = new Date();
-  today.setHours(12, 0, 0, 0);
-  return Math.ceil((end - today) / 86400000);
+  const end = Date.parse(String(endDate).slice(0,10));
+  return Number.isFinite(end) ? (end - Date.UTC(today.getFullYear(),today.getMonth(),today.getDate())) / 86400000 : null;
+}
+
+function pcState(c) {
+  return c.status === 'Active' && contractDaysLeft(c.endDate) < 0 ? 'Expired' : c.status;
+}
+
+function pcExpiring(c) {
+  return !!c.endDate && pcState(c) === 'Active' && contractDaysLeft(c.endDate) <= 60;
+}
+
+function pcLabel(s) {
+  return [...CONTRACT_STATUSES,'Inactive','Expiring'].includes(s) ? t('ops.'+s) : s;
+}
+
+function pcContractDetail(c, providers, refresh, edit) {
+  const fields = [
+    [t('providers.colProvider'), c.providerName],
+    [t('providers.colOwner'), c.ownerEmployee?.fullName],
+    [t('providers.colContract'), c.contractNumber],
+    [t('ctr.f.renewalDate'), c.renewalDate?fmtDate(c.renewalDate):''],
+    [t('ctr.f.billingCycle'), BILLING.includes(c.billingCycle)?t('ops.'+c.billingCycle):c.billingCycle],
+    [t('co.field'),c.companyName],
+    [t('ctr.f.noticePeriod'), c.noticeDays == null ? '' : c.noticeDays+' '+t('ops.days')],
+  ];
+  if(c.endDate && c.noticeDays != null) {
+    const deadline = new Date(String(c.endDate).slice(0,10));
+    deadline.setUTCDate(deadline.getUTCDate()-c.noticeDays);
+    if (Number.isFinite(+deadline)) fields.push([t('ops.notice'), fmtDate(deadline.toISOString().slice(0,10))]);
+  }
+  if(Auth.canIam('contract','view_confidential') || Auth.can('canViewContractCosts')) {
+    if(c.costAmount != null) fields.push([t('providers.colCost'), fmtMoney(c.costAmount,c.costCurrency)]);
+  }
+  openModal({
+    title: c.title,
+    body: `<div class="ops-period">${statusPill(pcState(c))}<strong>${fmtDate(c.startDate)||'—'} → ${fmtDate(c.endDate)||'—'}</strong>
+      ${c.autoRenew ? esc(t('providers.autoRenew')) : ''}</div>
+      <dl class="ops-fields">${fields.map(([k,v])=>`<div><dt class="cell-sub">${esc(k)}</dt><dd>${esc(v||'—')}</dd></div>`).join('')}</dl>
+      <div style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.notes||'')}</div>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+      ${edit?`<button class="btn btn-primary" id="pc-edit-detail">${esc(t('common.edit'))}</button>`:''}`,
+    onMount(root) {
+      root.querySelector('#pc-edit-detail')?.addEventListener('click',()=>{closeModal();openContractForm(c,providers,refresh);});
+    }
+  });
 }
 
 function statusPill(status) {
@@ -35,11 +77,12 @@ function statusPill(status) {
     Renewed: 'pill-blue',
     Inactive: 'pill-slate',
   };
-  return `<span class="pill ${map[status] || 'pill-slate'}">${esc(status)}</span>`;
+  return `<span class="pill ${map[status] || 'pill-slate'}">${esc(pcLabel(status))}</span>`;
 }
 
 Views.providers = async function (el, params = {}) {
-  if (isStaleView(el)) return;
+  const navGen=el.dataset.navGen;
+  if(navGen!==el.dataset.navGen || isStaleView(el))return;
   const canReadProvider = Auth.canIamOp('provider', 'read');
   const canReadContract = Auth.canIamOp('contract', 'read');
   if (!canReadProvider && !canReadContract) {
@@ -47,18 +90,12 @@ Views.providers = async function (el, params = {}) {
     return;
   }
 
-  const canEditProvider = Auth.canIam('provider', 'create') || Auth.canIam('provider', 'update') || Auth.canIam('provider', 'manage');
-  const canEditContract = Auth.canIam('contract', 'create') || Auth.canIam('contract', 'update') || Auth.canIam('contract', 'manage');
+  const canEditProvider = Auth.canIam('provider', 'update') || Auth.canIam('provider', 'manage');
+  const canEditContract = Auth.canIam('contract', 'update') || Auth.canIam('contract', 'manage');
   const canDeleteProvider = Auth.canIam('provider', 'delete') || Auth.canIam('provider', 'manage');
   const canDeleteContract = Auth.canIam('contract', 'delete') || Auth.canIam('contract', 'manage');
   const canCreateProvider = Auth.canIam('provider', 'create');
   const canCreateContract = Auth.canIam('contract', 'create');
-  const emptySummary = {
-    providers: { active: 0, total: 0 },
-    contracts: { active: 0, total: 0, expired: 0 },
-    expiringWithin60Days: 0,
-  };
-
   let tab = params.tab === 'contracts' ? 'contracts' : 'providers';
   if (tab === 'contracts' && !canReadContract) tab = 'providers';
   if (tab === 'providers' && !canReadProvider && canReadContract) tab = 'contracts';
@@ -67,13 +104,18 @@ Views.providers = async function (el, params = {}) {
   const statusFilter = params.status || '';
   const searchQ = (params.q || '').trim();
 
-  const [summary, providers, contracts] = await Promise.all([
-    canReadProvider ? api('/providers/summary').catch(() => emptySummary) : Promise.resolve(emptySummary),
+  const [providers, contracts] = await Promise.all([
     canReadProvider ? api('/providers') : Promise.resolve([]),
     canReadContract ? api('/contracts') : Promise.resolve([]),
   ]);
-  if (isStaleView(el)) return;
+  if(navGen!==el.dataset.navGen || isStaleView(el))return;
 
+  const summary = {
+    providers:{total:providers.length,active:providers.filter(p=>p.status==='Active').length},
+    contracts:{total:contracts.length,active:contracts.filter(c=>pcState(c)==='Active').length,
+      expired:contracts.filter(c=>pcState(c)==='Expired').length},
+    expiringWithin60Days:contracts.filter(pcExpiring).length,
+  };
   const setTab = (next, extra = {}) => {
     if (next === 'contracts' && !canReadContract) return;
     if (next === 'providers' && !canReadProvider) return;
@@ -95,11 +137,11 @@ Views.providers = async function (el, params = {}) {
     setTab('contracts', {
       providerId: patch.providerId !== undefined ? patch.providerId : providerFilterId,
       status: patch.status !== undefined ? patch.status : statusFilter,
-      q: patch.q !== undefined ? patch.q : searchQ,
+      q: patch.q !== undefined ? patch.q : ($('#pc-c-q',el)?.value ?? searchQ),
     });
   };
 
-  const refresh = () => Views.providers(el, params);
+  const refresh = () => navGen===el.dataset.navGen && Views.providers(el, {...params,contractId:'',q:$('#pc-c-q',el)?.value ?? searchQ});
   const filterProvider = providerFilterId
     ? providers.find((p) => p.id === providerFilterId) || null
     : null;
@@ -109,7 +151,7 @@ Views.providers = async function (el, params = {}) {
     visibleContracts = visibleContracts.filter((c) => c.providerId === providerFilterId);
   }
   if (statusFilter) {
-    visibleContracts = visibleContracts.filter((c) => c.status === statusFilter);
+    visibleContracts = visibleContracts.filter((c) => statusFilter === 'Expiring' ? pcExpiring(c) : pcState(c) === statusFilter);
   }
   // NOTE: the text search is NOT applied here. All provider/status rows are
   // rendered and the search hides/shows them client-side (see wireContractFilters),
@@ -118,7 +160,7 @@ Views.providers = async function (el, params = {}) {
   const filtersActive = !!(providerFilterId || statusFilter || searchQ);
   const headActions = [
     canCreateProvider ? `<button class="btn btn-outline" id="pc-new-provider"><span class="ms">apartment</span> ${esc(t('providers.addProvider') || 'Add provider')}</button>` : '',
-    canCreateContract && canReadContract ? `<button class="btn btn-primary" id="pc-new-contract"><span class="ms">description</span> ${esc(t('providers.addContract') || 'Add contract')}</button>` : '',
+    canCreateContract && canReadContract && canReadProvider ? `<button class="btn btn-primary" id="pc-new-contract"><span class="ms">description</span> ${esc(t('providers.addContract') || 'Add contract')}</button>` : '',
   ].filter(Boolean).join('');
 
   el.innerHTML = `
@@ -130,22 +172,22 @@ Views.providers = async function (el, params = {}) {
 
     <div class="grid ${canReadContract && canReadProvider ? 'grid-4' : 'grid-2'}" style="margin-bottom:20px">
       ${canReadProvider ? `
-      <div class="card card-pad metric">
+      <div class="card card-pad metric" data-pc-filter="Providers" tabindex="0" role="button">
         <div class="metric-top"><h3 class="card-title">${esc(t('providers.metricProviders') || 'Active providers')}</h3>${iconChip('apartment', 'indigo')}</div>
         <div class="metric-value">${summary.providers?.active ?? 0}</div>
-        <div class="cell-sub">${summary.providers?.total ?? 0} total</div>
+        <div class="cell-sub">${summary.providers?.total ?? 0} · ${esc(t('ops.total'))}</div>
       </div>` : ''}
       ${canReadContract ? `
-      <div class="card card-pad metric">
+      <div class="card card-pad metric" data-pc-filter="Active" tabindex="0" role="button">
         <div class="metric-top"><h3 class="card-title">${esc(t('providers.metricContracts') || 'Active contracts')}</h3>${iconChip('description', 'blue')}</div>
         <div class="metric-value">${summary.contracts?.active ?? 0}</div>
-        <div class="cell-sub">${summary.contracts?.total ?? 0} total</div>
+        <div class="cell-sub">${summary.contracts?.total ?? 0} · ${esc(t('ops.total'))}</div>
       </div>
-      <div class="card card-pad metric">
+      <div class="card card-pad metric" data-pc-filter="Expiring" tabindex="0" role="button">
         <div class="metric-top"><h3 class="card-title">${esc(t('providers.metricExpiring') || 'Expiring ≤60 days')}</h3>${iconChip('event_upcoming', summary.expiringWithin60Days ? 'amber' : 'emerald')}</div>
         <div class="metric-value">${summary.expiringWithin60Days ?? 0}</div>
       </div>
-      <div class="card card-pad metric">
+      <div class="card card-pad metric" data-pc-filter="Expired" tabindex="0" role="button">
         <div class="metric-top"><h3 class="card-title">${esc(t('providers.metricExpired') || 'Expired')}</h3>${iconChip('event_busy', summary.contracts?.expired ? 'rose' : 'slate')}</div>
         <div class="metric-value">${summary.contracts?.expired ?? 0}</div>
       </div>` : ''}
@@ -204,14 +246,23 @@ Views.providers = async function (el, params = {}) {
     providers,
     refresh
   ));
+  el.querySelectorAll('[data-pc-filter]').forEach(card=>{
+    const state=card.dataset.pcFilter;
+    card.onclick=()=>{
+      if(state!=='Providers') return setTab('contracts',{status:state});
+      if(tab!=='providers') location.hash='#/providers?active=1';
+      else { const field=el.querySelector('#pc-state'); if(field){field.value='Active';field.dispatchEvent(new Event('change'));} }
+    };
+    card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();card.click();}};
+  });
   const openContractId = params.contractId || '';
   if (openContractId && canReadContract) {
     const c = contracts.find((x) => x.id === openContractId);
     if (c) {
-      queueMicrotask(() => openContractForm(c, providers, refresh));
+      pcContractDetail(c, providers, refresh, canEditContract);
     } else {
       api(`/contracts/${openContractId}`).then((row) => {
-        if (!isStaleView(el)) openContractForm(row, providers, refresh);
+        if(navGen===el.dataset.navGen && !isStaleView(el)) pcContractDetail(row, providers, refresh, canEditContract);
       }).catch(() => {});
     }
   }
@@ -252,6 +303,14 @@ function renderProvidersTab(el, providers, opts = {}) {
     }] : []);
 
   el.innerHTML = `
+    <div class="ops-toolbar card">
+      <span class="ms">search</span>
+      <input type="search" id="pc-find" placeholder="${esc(t('ops.search'))}" aria-label="${esc(t('ops.search'))}">
+      <select id="pc-state" aria-label="${esc(t('providers.colStatus'))}">
+      <option value="">${esc(t('providers.filterAllStatuses'))}</option>
+      ${[...new Set(providers.map(p=>p.status).concat('Active'))].map(st=>`<option value="${esc(st)}">${esc(pcLabel(st))}</option>`).join('')}</select>
+      <output></output>
+    </div>
     <div class="pc-mini-grid">
       ${providers.map((p) => {
         const contacts = providerContacts(p);
@@ -268,9 +327,9 @@ function renderProvidersTab(el, providers, opts = {}) {
             <span class="pc-mini-avatar">${esc(initials)}</span>
             <div class="pc-mini-id">
               <span class="pc-mini-name" title="${esc(p.name)}">${esc(p.name)}</span>
-              <span class="pc-mini-cat">${esc(p.category)}${p.status !== 'Active' ? ` · ${esc(p.status)}` : ''}</span>
+              <span class="pc-mini-cat">${esc(p.category)}${p.status !== 'Active' ? ` · ${esc(pcLabel(p.status))}` : ''}</span>
             </div>
-            <span class="pc-mini-dot ${p.status === 'Active' ? 'is-active' : ''}" title="${esc(p.status)}"></span>
+            <span class="pc-mini-dot ${p.status === 'Active' ? 'is-active' : ''}" title="${esc(pcLabel(p.status))}"></span>
           </div>
           ${primary ? `<div class="pc-mini-contact" title="${esc(primary.name)}${primary.role ? ' — ' + esc(primary.role) : ''}">
             <span class="ms">person</span>${esc(primary.name)}${primary.role ? ` <span class="pc-mini-role">· ${esc(primary.role)}</span>` : ''}
@@ -279,6 +338,22 @@ function renderProvidersTab(el, providers, opts = {}) {
         </button>`;
       }).join('')}
     </div>`;
+
+  const find=el.querySelector('#pc-find'), state=el.querySelector('#pc-state');
+  const index=providers.map(p=>[p.name,p.category,p.email,...providerContacts(p).flatMap(c=>[c.name,c.email,c.phone])].join(' ').toLowerCase());
+  const filter=()=>{
+    let n=0;
+    const q=find.value.trim().toLowerCase();
+    el.querySelectorAll('[data-open-provider]').forEach((card,i)=>{
+      const show=(!state.value||providers[i].status===state.value)&&index[i].includes(q);
+      card.classList.toggle('hidden',!show);
+      if(show) n++;
+    });
+    el.querySelector('.ops-toolbar output').textContent=n+' / '+providers.length;
+  };
+  if(location.hash.includes('?active=1')) state.value='Active';
+  find.oninput=state.onchange=filter;
+  filter();
 
   const openDetail = (p) => openProviderDetail(p, {
     contacts: providerContacts(p),
@@ -432,7 +507,7 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
     allCount = contracts.length,
   } = opts;
 
-  const statuses = ['Draft', 'Active', 'Expired', 'Cancelled', 'Renewed'];
+  const statuses = [...CONTRACT_STATUSES,'Expiring'];
   const resultLabel = (t('providers.filterResult') || '{n} of {total}')
     .replace('{n}', String(contracts.length))
     .replace('{total}', String(allCount));
@@ -446,12 +521,12 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
 
   const contractCols = columnPicker({
     storageKey: 'itacm_cols_contracts',
-    onChange: () => { const s = $('#pc-c-table', el); if (s) { s.innerHTML = contractsTableHtml(); wireContractRows(); } },
+    onChange: () => { const s = $('#pc-c-table', el); if (s) { s.innerHTML = contractsTableHtml(); wireContractRows(); $('#pc-c-q',el)?.dispatchEvent(new Event('input')); } },
     columns: [
       { key: 'contract',
         label: t('providers.colContract') || 'Contract',
         mandatory: true,
-        render: (c) => `<div class="cell-title">${esc(c.title)}</div><div class="cell-sub">${esc(c.category)}${c.contractNumber ? ` · <span class="mono">${esc(c.contractNumber)}</span>` : ''}${c.autoRenew ? ` · ${esc(t('providers.autoRenew') || 'Auto-renew')}` : ''}${canReadDocs && (c.documentCount || 0) > 0 ? ` · ${c.documentCount} doc` : ''}</div>`,
+        render: (c) => `<button class="ops-link" data-view-contract="${esc(c.id)}">${esc(c.title)}</button><div class="cell-sub">${esc(c.category)}${c.contractNumber ? ` · <span class="mono">${esc(c.contractNumber)}</span>` : ''}${c.autoRenew ? ` · ${esc(t('providers.autoRenew') || 'Auto-renew')}` : ''}${canReadDocs && (c.documentCount || 0) > 0 ? ` · ${c.documentCount} doc` : ''}</div>`,
         csv: (c) => `${c.title || ''} ${c.contractNumber || ''}`.trim() },
       { key: 'provider',
         label: t('providers.colProvider') || 'Provider',
@@ -464,15 +539,15 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
           let endExtra = '';
           if (days != null && (c.status === 'Active' || c.status === 'Draft')) {
             if (days < 0) endExtra = `<span class="pill pill-rose">${esc(t('providers.overdue') || 'Overdue')}</span>`;
-            else if (days <= 30) endExtra = `<span class="pill pill-rose">${days}d</span>`;
-            else if (days <= 60) endExtra = `<span class="pill pill-amber">${days}d</span>`;
+            else if (days <= 30) endExtra = `<span class="pill pill-rose">${days} ${esc(t("ops.days"))}</span>`;
+            else if (days <= 60) endExtra = `<span class="pill pill-amber">${days} ${esc(t("ops.days"))}</span>`;
           }
-          return `<div class="cell-sub">${fmtDate(c.startDate) || '—'} → ${fmtDate(c.endDate) || '—'}</div>${c.renewalDate ? `<div class="cell-sub">Renew ${fmtDate(c.renewalDate)}</div>` : ''}${endExtra ? `<div style="margin-top:4px">${endExtra}</div>` : ''}`;
+          return `<div class="cell-sub">${fmtDate(c.startDate) || '—'} → ${fmtDate(c.endDate) || '—'}</div>${c.renewalDate ? `<div class="cell-sub">${esc(t('ctr.f.renewalDate'))} ${fmtDate(c.renewalDate)}</div>` : ''}${endExtra ? `<div style="margin-top:4px">${endExtra}</div>` : ''}`;
         },
         csv: (c) => `${fmtDate(c.startDate) || ''} - ${fmtDate(c.endDate) || ''}` },
       ...(canViewCosts ? [{ key: 'cost',
         label: t('providers.colCost') || 'Cost',
-        render: (c) => `<div>${c.costAmount != null ? fmtMoney(c.costAmount, c.costCurrency) : '—'}</div><div class="cell-sub">${esc(c.billingCycle || '')}</div>`,
+        render: (c) => `<div>${c.costAmount != null ? fmtMoney(c.costAmount, c.costCurrency) : '—'}</div><div class="cell-sub">${esc(BILLING.includes(c.billingCycle)?t('ops.'+c.billingCycle):c.billingCycle||'')}</div>`,
         csv: (c) => (c.costAmount != null ? c.costAmount : '') }] : []),
       { key: 'owner',
         label: t('providers.colOwner') || 'Owner',
@@ -481,8 +556,8 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
       { key: 'status',
         label: t('providers.colStatus') || 'Status',
         mandatory: true,
-        render: (c) => `${statusPill(c.status)}${c.visibility === 'Confidential' ? `<div style="margin-top:4px"><span class="pill pill-indigo">${esc(t('providers.visibilityConfidential') || 'Confidential')}</span></div>` : ''}`,
-        csv: (c) => c.status || '' },
+        render: (c) => `${statusPill(pcState(c))}${c.visibility === 'Confidential' ? `<div style="margin-top:4px"><span class="pill pill-indigo">${esc(t('providers.visibilityConfidential') || 'Confidential')}</span></div>` : ''}`,
+        csv: (c) => pcLabel(pcState(c)) },
     ],
   });
 
@@ -499,6 +574,10 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
   }
 
   function wireContractRows() {
+    el.querySelectorAll('[data-view-contract]').forEach(b=>b.onclick=()=>{
+      const c=contracts.find(row=>row.id===b.dataset.viewContract);
+      if(c) pcContractDetail(c,providers,refresh,canEditContract);
+    });
     el.querySelectorAll('[data-edit-contract]').forEach((b) => {
       b.addEventListener('click', () => {
         const c = contracts.find((x) => x.id === b.dataset.editContract);
@@ -547,14 +626,13 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
           <select id="pc-c-status">
             <option value="">${esc(t('providers.filterAllStatuses') || 'All statuses')}</option>
             ${statuses.map((s) =>
-              `<option value="${esc(s)}" ${s === statusFilter ? 'selected' : ''}>${esc(s)}</option>`
+              `<option value="${esc(s)}" ${s === statusFilter ? 'selected' : ''}>${esc(pcLabel(s))}</option>`
             ).join('')}
           </select>
         </div>
-        ${filtersActive ? `
-        <button type="button" class="btn btn-outline btn-sm" id="pc-clear-provider-filter" style="margin-bottom:2px">
+        <button type="button" class="btn btn-outline btn-sm ${filtersActive?'':'hidden'}" id="pc-clear-provider-filter"  style="margin-bottom:2px">
           <span class="ms">filter_alt_off</span> ${esc(t('providers.filterClear') || 'Clear filters')}
-        </button>` : ''}
+        </button>
         <div style="margin-left:auto;margin-bottom:2px">${contractCols.gearHtml()}</div>
       </div>
       <div class="cell-sub" style="margin-top:10px">
@@ -577,7 +655,7 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
             : (t('providers.emptyContractsHint') || 'Record support SLAs, circuit agreements, SaaS renewals and MSP retainers.'))}
         </p>
       </div>`;
-    wireContractFilters(el, { setContractFilters, clearFilter, searchQ });
+    wireContractFilters(el, { setContractFilters, clearFilter, searchQ, allCount });
     return;
   }
 
@@ -589,11 +667,11 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
     </div></div>`;
 
   contractCols.mountGear(el);
-  wireContractFilters(el, { setContractFilters, clearFilter, searchQ });
+  wireContractFilters(el, { setContractFilters, clearFilter, searchQ, allCount });
   wireContractRows();
 }
 
-function wireContractFilters(el, { setContractFilters, clearFilter, searchQ }) {
+function wireContractFilters(el, { setContractFilters, clearFilter, searchQ, allCount }) {
   if (!setContractFilters) return;
   const providerSel = $('#pc-c-provider', el);
   const statusSel = $('#pc-c-status', el);
@@ -622,9 +700,10 @@ function wireContractFilters(el, { setContractFilters, clearFilter, searchQ }) {
       if (match) shown += 1;
     });
     if (noMatchEl) noMatchEl.classList.toggle('hidden', shown !== 0 || all.length === 0);
+    $('#pc-clear-provider-filter',el)?.classList.toggle('hidden',!term&&!providerSel?.value&&!statusSel?.value);
     if (countEl) {
       countEl.textContent = (t('providers.filterResult') || '{n} of {total}')
-        .replace('{n}', String(shown)).replace('{total}', String(all.length));
+        .replace('{n}', String(shown)).replace('{total}', String(allCount));
     }
     try {
       const sp = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -634,13 +713,11 @@ function wireContractFilters(el, { setContractFilters, clearFilter, searchQ }) {
       history.replaceState(null, '', '#/providers' + (qs ? '?' + qs : ''));
     } catch { /* ignore */ }
   };
-  let timer = null;
   qInput?.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => applySearch(qInput.value), 200);
+    applySearch(qInput.value);
   });
   qInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); applySearch(qInput.value); }
+    if (e.key === 'Enter') { e.preventDefault(); applySearch(qInput.value); }
   });
   // Apply any search coming from the URL (shared link / back button) on mount.
   if (qInput && (searchQ || qInput.value)) applySearch(qInput.value || searchQ);
@@ -835,6 +912,9 @@ async function openContractForm(contract, providers, done) {
     toast(t('providers.needProviderFirst') || 'Add a provider first, then attach a contract.', 'error');
     return;
   }
+  if (isEdit && contract.providerId && !providers.some(p=>p.id===contract.providerId)) {
+    providers=[...providers,{id:contract.providerId,name:contract.providerName||'—',category:contract.providerCategory||'—'}];
+  }
   const cats = catalogContractCategories();
   const { defs: cfDefs, values: cfValues } = await fetchCustomFields('contract', contract?.id);
   await Companies.load().catch(() => {});
@@ -856,8 +936,10 @@ async function openContractForm(contract, providers, done) {
       // Which group entity is the counterparty on this contract.
       ...(Companies.isMulti() ? [{
         name: 'companyId', label: t('co.field'), type: 'select',
-        value: contract?.companyId || Companies.defaultId() || '',
+        value: isEdit ? (contract.companyId || '') : (Companies.defaultId() || ''),
         options: [{ value: '', label: t('co.noCompany') },
+          ...(contract?.companyId && !Companies.active().some(c=>c.id===contract.companyId) ?
+            [{value:contract.companyId,label:contract.companyName || '—'}] : []),
           ...Companies.active().map((c) => ({ value: c.id, label: c.name }))],
       }] : []),
       {
@@ -870,7 +952,7 @@ async function openContractForm(contract, providers, done) {
       {
         name: 'status', label: t('common.status'), type: 'select',
         value: contract?.status || 'Active',
-        options: CONTRACT_STATUSES.map((s) => ({ value: s, label: s })),
+        options: CONTRACT_STATUSES.map((s) => ({ value: s, label: pcLabel(s) })),
       },
       ...(Auth.can('canViewConfidentialContracts')
         ? [{
@@ -888,7 +970,7 @@ async function openContractForm(contract, providers, done) {
       {
         name: 'billingCycle', label: t('ctr.f.billingCycle'), type: 'select',
         value: contract?.billingCycle || 'Annual',
-        options: BILLING.map((b) => ({ value: b, label: b })),
+        options: BILLING.map((b) => ({ value: b, label: t('ops.'+b) })),
       },
       {
         name: 'startDate', label: t('ctr.f.startDate'), type: 'date',
@@ -941,6 +1023,8 @@ async function openContractForm(contract, providers, done) {
     async onSubmit(d) {
       const { body, values } = peelCustomFieldPayload(d, cfDefs);
       if (!body.providerId) throw new Error('Select a provider');
+      if ((body.startDate && body.endDate && body.endDate < body.startDate) ||
+          (body.noticeDays && (!Number.isInteger(Number(body.noticeDays)) || Number(body.noticeDays)<0))) throw new Error(t('ops.invalid'));
       body.autoRenew = body.autoRenew === 'true' || body.autoRenew === true;
       let id = contract?.id;
       if (isEdit) {

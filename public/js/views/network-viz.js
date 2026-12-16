@@ -244,6 +244,35 @@ const NetViz = (() => {
     return `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
   }
 
+  // Fit actual glyph widths after fonts load. The accessible name and tooltip keep full values.
+  function fitLabels(container) {
+    const nodes = container.querySelectorAll('.net-topo-node, .net-rack-device');
+    const measure = () => {
+      for (const node of nodes) {
+        if (!node.isConnected) continue;
+        const width = node.querySelector('rect').width.baseVal.value;
+        for (const line of node.querySelectorAll('text')) {
+          const available = width - (node.classList.contains('net-topo-node') ? 28 : 14);
+          const full = line.dataset.full ?? line.textContent;
+          line.dataset.full = full;
+          line.textContent = full;
+          if (line.getComputedTextLength() <= available) continue;
+          const chars = Array.from(full);
+          let lo = 0, hi = chars.length;
+          while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            line.textContent = chars.slice(0, mid).join('') + '…';
+            if (line.getComputedTextLength() <= available) lo = mid;
+            else hi = mid - 1;
+          }
+          line.textContent = chars.slice(0, lo).join('') + '…';
+        }
+      }
+    };
+    measure();
+    if (document.fonts?.status === 'loading') document.fonts.ready.then(measure);
+  }
+
   function renderTopoSvg(devices, { allById, markerId, location } = {}) {
     const layout = buildTopoLayout(devices, { allById });
     const { positions, edges, byId, remoteParents } = layout;
@@ -268,18 +297,23 @@ const NetViz = (() => {
       const remoteNote = remote
         ? `↑ ${remote.assetTag} @ ${(remote.location || '?')}`
         : '';
+      const model = [d.brand,d.model].filter(Boolean).join(' ');
+      const meta = remoteNote || sub || d.category || '';
+      const description = esc([d.assetTag, model, meta].filter(Boolean).join(' · '));
       const clipId = `ntc-${mid}-${ni}`;
       clipDefs.push(`<clipPath id="${clipId}"><rect width="${p.w}" height="${p.h}" rx="10" ry="10"/></clipPath>`);
-      return `<g class="net-topo-node" data-id="${esc(id)}" transform="translate(${p.x},${p.y})" role="button" tabindex="0">
+      return `<g class="net-topo-node" data-id="${esc(id)}" transform="translate(${p.x},${p.y})" role="button" tabindex="0" aria-label="${description}">
+        <title>${description}</title>
         <g clip-path="url(#${clipId})">
           <rect class="net-topo-node-bg" width="${p.w}" height="${p.h}" fill="#fff"/>
           <rect class="net-topo-node-accent" width="6" height="${p.h}" fill="${color}"/>
         </g>
         <rect class="net-topo-node-stroke" width="${p.w}" height="${p.h}" rx="10" ry="10"
           fill="none" stroke="${color}" stroke-width="2"/>
+        <g clip-path="url(#${clipId})" direction="ltr">
         <text x="16" y="22" class="net-topo-title">${esc(d.assetTag)}</text>
-        <text x="16" y="38" class="net-topo-sub">${esc((d.brand + ' ' + d.model).slice(0, 22))}</text>
-        <text x="16" y="52" class="net-topo-meta">${esc((remoteNote || sub).slice(0, 28) || d.category)}</text>
+        <text x="16" y="38" class="net-topo-sub">${esc(model)}</text>
+        <text x="16" y="52" class="net-topo-meta">${esc(meta)}</text></g>
       </g>`;
     }).join('');
 
@@ -334,8 +368,8 @@ const NetViz = (() => {
       if (!drag.moved && (dx * dx + dy * dy) < TOPO_DRAG_THRESHOLD * TOPO_DRAG_THRESHOLD) return;
       drag.moved = true;
       drag.g.classList.add('is-dragging');
-      const nx = drag.originX + dx;
-      const ny = drag.originY + dy;
+      const nx = Math.max(8, drag.originX + dx);
+      const ny = Math.max(8, drag.originY + dy);
       drag.g.setAttribute('transform', `translate(${nx},${ny})`);
       refreshTopoEdges(svg);
       expandTopoSvg(svg, nx, ny, drag.w, drag.h);
@@ -446,6 +480,7 @@ const NetViz = (() => {
           `<span class="net-role-chip"><i style="background:${c}"></i>${esc(role)}</span>`).join('')}
       </div>`;
 
+    fitLabels(container);
     container.querySelectorAll('.net-topo-svg').forEach((svg) => {
       bindTopoDrag(svg, { onSelect });
     });
@@ -580,12 +615,13 @@ const NetViz = (() => {
       const xOff = clash ? Math.min(lane, 3) * 10 : 0;
       const wShrink = clash ? Math.min(lane, 3) * 10 + 4 : 0;
       const s = d.specs || {};
-      const label = (s.hostname || d.assetTag || '').slice(0, 18);
-      const model = `${d.brand} ${d.model}`.slice(0, 22);
+      const label = s.hostname || d.assetTag || '';
+      const model = [d.brand,d.model].filter(Boolean).join(' ');
       const uTxt = `U${start}${size > 1 ? '-' + (start + size - 1) : ''}`;
       const x0 = labelW + railW + 3 + xOff;
       const w0 = Math.max(40, bayW - 6 - wShrink);
-      return `<g class="net-rack-device${clash ? ' clash' : ''}" data-id="${esc(d.id)}" role="button" tabindex="0">
+      return `<g class="net-rack-device${clash ? ' clash' : ''}" data-id="${esc(d.id)}" role="button" tabindex="0" aria-label="${esc([label,model,uTxt].filter(Boolean).join(' · '))}">
+        <title>${esc([label,model,uTxt].join(' · '))}</title>
         <rect x="${x0}" y="${y + 1}" width="${w0}" height="${h}"
           rx="4" fill="${clash ? '#fef3f2' : color}" fill-opacity="${clash ? 1 : 0.92}"
           stroke="${clash ? '#f04438' : '#0f172a'}" stroke-opacity=".2" stroke-width="${clash ? 2 : 1}"/>
@@ -594,9 +630,7 @@ const NetViz = (() => {
         ${h >= 28
           ? `<text x="${x0 + 7}" y="${y + 28}" class="net-rack-dev-sub"
               fill="${clash ? '#b42318' : '#e0e7ff'}">${esc(model)} · ${esc(uTxt)}</text>`
-          : (clash
-            ? `<title>${esc(label)} · ${esc(uTxt)}</title>`
-            : '')}
+          : ''}
       </g>`;
     }).join('');
 
@@ -673,6 +707,7 @@ const NetViz = (() => {
           </div>
         </div>` : ''}`;
 
+    fitLabels(container);
     const bind = (sel) => {
       container.querySelectorAll(sel).forEach((el) => {
         const open = (e) => {

@@ -1,19 +1,18 @@
-Views.dashboard = async function (el) {
+Views.dashboard = async function (el, params = {}) {
+  const generation = el.dataset.navGen;
   const d = await api('/dashboard/stats');
+  const updated = new Date();
   const hrOn = d.alerts.hrOnboardPending || 0;
   const hrOff = d.alerts.hrOffboardPending || 0;
   // Mirrors the server gate on POST /hr/requests/:id/acknowledge.
   const canAckHr = typeof Auth.canIamOp === 'function' && Auth.canIamOp('hr_request', 'update');
-  let hrPending = [];
-  if ((hrOn || hrOff) && canAckHr) {
-    hrPending = await api('/hr/requests?status=pending').catch(() => []);
-    if (!Array.isArray(hrPending)) hrPending = [];
-  }
+  const showQueue = canAckHr && (hrOn || hrOff);
   const a = d.assets;
   const lowest = d.alerts.lowStockConsumables[0];
   const eolOverdue = d.alerts.eolOverdueCount || 0;
   const eolSoon = d.alerts.eolSoonCount || 0;
   const onboardSched = d.alerts.onboardingScheduled || [];
+  const scheduledCount = d.alerts.onboardingScheduledCount ?? onboardSched.length;
   const onboardDueCount = d.alerts.onboardingDueCount || 0;
   const todayStr = (() => {
     const t = new Date();
@@ -21,64 +20,96 @@ Views.dashboard = async function (el) {
   })();
   const attnItems = (d.alerts.expiredLicenseCount ? 1 : 0) + (d.alerts.expiringLicenseCount ? 1 : 0)
     + (lowest ? 1 : 0) + (eolOverdue ? 1 : 0) + (onboardDueCount ? 1 : 0)
-    + (hrOn ? 1 : 0) + (hrOff ? 1 : 0);
+    + (hrOn || hrOff ? 1 : 0);
 
-  const donut = (() => {
-    const dist = (d.locationDistribution || []).slice(0, 4);
-    const total = (d.locationDistribution || []).reduce((s, x) => s + x.count, 0) || 1;
-    const colors = ['#3525cd', '#2f80ed', '#00b8a9', '#94a3b8'];
-    const rings = dist.map((x, i) => {
-      const r = 84 - i * 17;
-      const c = 2 * Math.PI * r;
-      const frac = Math.max(0.02, x.count / total);
-      return `<circle cx="100" cy="100" r="${r}" fill="none" stroke="#eceaf5" stroke-width="11"/>
-        <circle cx="100" cy="100" r="${r}" fill="none" stroke="${colors[i]}" stroke-width="11"
-          stroke-linecap="round" stroke-dasharray="${(frac * c).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(-90 100 100)"/>`;
-    }).join('');
-    return `<svg width="196" height="196" viewBox="0 0 200 200" role="img" aria-label="Assets by location">
-      ${rings}<text x="100" y="107" text-anchor="middle" font-size="16" font-weight="700" fill="#464555">${total}</text></svg>`;
-  })();
-  const locColors = ['#3525cd', '#2f80ed', '#00b8a9', '#94a3b8'];
-
+  if (el.dataset.navGen !== generation) return;
+  const locations = d.locationDistribution || [];
+  const active = locations.reduce((sum, item) => sum + item.count, 0);
+  const top = locations.slice(0, 4);
+  if (locations.length > 4) {
+    top.push({ location: t('dash.otherLocations'), count: locations.slice(4).reduce((sum, item) => sum + item.count, 0) });
+  }
+  const colors = ['#5855dc', '#169c90', '#5497ed', '#e49b3c', '#9da9c3'];
+  let offset = 0;
+  const segments = active ? top.map((item, i) => {
+    const share = item.count * 100 / active;
+    const segment = { item, share, offset, color: colors[i] };
+    offset += share;
+    return segment;
+  }) : [];
+  const canExpand = active > 0 && iamCanList('asset');
+  const time = updated.toLocaleTimeString(i18nLang(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   el.innerHTML = `
     ${pageHead(t('dash.title'), t('dash.sub'), `
-      <span class="cell-sub" style="display:flex;align-items:center;gap:6px"><span class="ms ms-sm">sync</span> ${esc(t('dash.lastUpdated'))}</span>
+      ${Auth.profile?.role==='Owner'?`<button class="btn btn-outline" id="ws-purchases"><span class="ms">shopping_cart</span>${esc(t('po.title'))}</button><button class="btn btn-outline" id="ws-ops"><span class="ms">monitoring</span>${esc(t('ops.title'))}</button>`:''}
+      <button type="button" id="ws-layout"  class="btn btn-outline" title="${esc(t('ws.layout'))}" aria-label="${esc(t('ws.layout'))}"><span class="ms">dashboard_customize</span></button>
+      <button type="button" class="btn btn-outline dash-refresh"  data-refresh title="${esc(t('common.refresh'))}" aria-label="${esc(t('common.refresh'))}">
+        <span class="ms" aria-hidden="true">refresh</span>
+        <time datetime="${updated.toISOString()}">${esc(t('dash.lastUpdated').replace('{time}', time))}</time>
+      </button>
       ${Auth.canIam('report', 'read') || Auth.canIam('report', 'export')
-        ? `<button class="btn btn-outline" data-go="#/reports"><span class="ms">download</span> ${esc(t('dash.exportReport'))}</button>`
+        ? `<button class="btn btn-outline" data-go="#/reports"><span class="ms">assessment</span> ${esc(t('nav.reports'))}</button>`
         : ''}`)}
 
-    <div class="dash-grid">
-      <div>
-        <!-- 2x2 metric cards -->
-        <div class="grid-metrics" style="margin-bottom:20px">
+    <div class="grid-metrics overview-metrics">
           <div class="card metric2 tint-indigo">
             <div class="metric2-head">${iconChip('monitor', 'indigo')}
-              <span class="trend-chip up"><span class="ms">trending_up</span> ${esc((t('dash.inStock') || '{n} in stock').replace('{n}', a.inStock))}</span></div>
+              <span class="trend-chip up"><span class="ms">check</span> ${esc((t('dash.inStock') || '{n} in stock').replace('{n}', a.inStock))}</span></div>
             <div class="metric2-label">${esc(t('dash.totalAssets'))}</div>
-            <div class="metric2-value">${a.total.toLocaleString()}</div>
+            <div class="metric2-value">${a.total.toLocaleString(i18nLang())}</div>
           </div>
           <div class="card metric2 tint-blue">
             <div class="metric2-head">${iconChip('handshake', 'blue')}
-              <span class="trend-chip up"><span class="ms">trending_up</span> ${esc(t('dash.assigned'))}</span></div>
+              <span class="trend-chip up"><span class="ms">check</span> ${esc(t('dash.assigned'))}</span></div>
             <div class="metric2-label">${esc(t('dash.activeHandovers'))}</div>
-            <div class="metric2-value">${a.assigned.toLocaleString()}</div>
+            <div class="metric2-value">${a.assigned.toLocaleString(i18nLang())}</div>
           </div>
           <div class="card metric2 tint-amber">
             <div class="metric2-head">${iconChip('build', 'amber')}
               <span class="trend-chip flat"><span class="ms">remove</span> ${a.inRepair ? esc(t('dash.inService')) : esc(t('dash.noneOpen'))}</span></div>
             <div class="metric2-label">${esc(t('dash.itemsInRepair'))}</div>
-            <div class="metric2-value">${a.inRepair.toLocaleString()}</div>
+            <div class="metric2-value">${a.inRepair.toLocaleString(i18nLang())}</div>
           </div>
           <div class="card metric2 tint-rose">
             <div class="metric2-head">${iconChip('inventory_2', 'rose')}
               <span class="trend-chip ${d.alerts.lowStockCount ? 'down' : 'flat'}">
-                <span class="ms">${d.alerts.lowStockCount ? 'trending_down' : 'remove'}</span>
+                <span class="ms">${d.alerts.lowStockCount ? 'priority_high' : 'check'}</span>
                 ${d.alerts.lowStockCount ? esc(t('dash.needsAttention')) : esc(t('dash.allHealthy'))}</span></div>
             <div class="metric2-label">${esc(t('dash.lowStockItems'))}</div>
             <div class="metric2-value">${d.alerts.lowStockCount}</div>
           </div>
         </div>
+
+    <div class="dash-grid">
+      <div>
+        <!-- Asset distribution by location (click for detail popup) -->
+        <section class="card dash-dist" id="dist-card">
+          <div class="dash-dist-head">
+            <div><h3>${esc(t('dash.assetDist'))}</h3>
+              <div class="cell-sub">${esc(t('dash.assetDistSub'))}</div></div>
+          ${canExpand ? `<button type="button" class="btn btn-outline btn-sm" data-dist>
+            ${esc(t('dash.viewAll'))} (${locations.length}) <span aria-hidden="true" class="ms">open_in_full</span>
+          </button>` : ''}
+          </div>
+          ${active ? `<div class="location-summary">
+            <div class="location-ring">
+              <svg viewBox="0 0 120 120" aria-hidden="true">
+                ${segments.map(({ share, offset, color }) => `<circle cx="60" cy="60" r="51"
+                  fill="none" stroke="${color}" stroke-width="14" pathLength="100"
+                  stroke-dasharray="${share - Math.min(0.65, share / 10)} 100"
+                  stroke-dashoffset="${-offset}" transform="rotate(-90 60 60)" />`).join('')}
+              </svg>
+              <strong>${active.toLocaleString(i18nLang())}</strong>
+            </div>
+            <div class="location-list">
+              ${segments.map(({item, share, color}) => `<div class="dash-loc" style="--series:${color}">
+                <span>${esc(item.location === 'Unassigned' ? t('dash.unassigned') : item.location)}</span>
+                <span class="cell-sub">${(share / 100).toLocaleString(i18nLang(), { style: 'percent', maximumFractionDigits: 1 })}</span>
+                <strong>${item.count.toLocaleString(i18nLang())}</strong>
+              </div>`).join('')}
+            </div>
+          </div>` : `<div class="table-empty">${esc(t('common.noResults'))}</div>`}
+        </section>
 
         ${onboardSched.length ? `
         <div class="card" style="margin-bottom:20px" id="dash-onboard-card">
@@ -86,8 +117,8 @@ Views.dashboard = async function (el) {
             <div>
               <h3 style="font-size:16px;text-transform:none;letter-spacing:0;color:var(--on-surface)">${esc(t('dash.schedOnboard'))}</h3>
               <div class="cell-sub" style="margin-top:2px">${onboardDueCount
-                ? esc((t('dash.dueForZimmet') || '{n} due · {total}').replace('{n}', onboardDueCount).replace('{total}', onboardSched.length))
-                : esc((t('dash.upcomingReminder') || '{n} upcoming').replace('{n}', onboardSched.length))}</div>
+                ? esc((t('dash.dueForZimmet') || '{n} due · {total}').replace('{n}', onboardDueCount).replace('{total}', scheduledCount))
+                : esc((t('dash.upcomingReminder') || '{n} upcoming').replace('{n}', scheduledCount))}</div>
             </div>
             ${onboardDueCount
               ? `<button class="btn btn-primary btn-sm" data-open-onboard-due>${esc(t('dash.openDue'))}</button>`
@@ -117,7 +148,7 @@ Views.dashboard = async function (el) {
         </div>` : ''}
 
 
-        ${(hrOn || hrOff) ? `
+        ${showQueue ? `
         <div class="card" style="margin-bottom:20px" id="dash-hr-card">
           <div class="card-head" style="align-items:flex-start">
             <div>
@@ -125,23 +156,7 @@ Views.dashboard = async function (el) {
               <div class="cell-sub" style="margin-top:2px">${esc((t('dash.hrPendingSub') || '{on} onboard · {off} offboard pending').replace('{on}', hrOn).replace('{off}', hrOff))}</div>
             </div>
           </div>
-          <div class="table-wrap"><table class="data">
-            <thead><tr><th>${esc(t('dash.colType'))}</th><th>${esc(t('hr.employee'))}</th><th>${esc(t('dash.colDate'))}</th><th>${esc(t('dash.colItems'))}</th><th></th></tr></thead>
-            <tbody>
-              ${hrPending.length === 0 ? `<tr><td colspan="5" class="table-empty">${esc(t('dash.hrLoadFail'))}</td></tr>` :
-                hrPending.slice(0, 8).map((r) => `
-                <tr class="row-click" data-hr-detail="${esc(r.id)}" style="cursor:pointer">
-                  <td><span class="pill ${r.type === 'offboard' ? 'pill-rose' : 'pill-indigo'}">${esc(r.type)}</span></td>
-                  <td><div class="cell-title">${esc(r.fullName || '')}</div>
-                    <div class="cell-sub">${esc(r.email || '')}</div></td>
-                  <td>${esc(String(r.eventDate || '').slice(0, 10))}</td>
-                  <td class="cell-sub">${esc((r.items || []).map((i) => i.category + '×' + i.qty).join(', ') || '—')}</td>
-                  <td style="text-align:right">
-                    <button class="btn btn-outline btn-sm" data-hr-detail="${esc(r.id)}">${esc(t('hr.review'))}</button>
-                  </td>
-                </tr>`).join('')}
-            </tbody>
-          </table></div>
+          <div id="hr-queue" aria-live="polite"></div>
         </div>` : ''}
 
         <!-- Recent handover activity -->
@@ -188,7 +203,7 @@ Views.dashboard = async function (el) {
               ${(d.alerts.eolOverdue || []).length === 0 ? `<tr><td colspan="5" class="table-empty">${esc(t('dash.noEol'))}</td></tr>` :
                 d.alerts.eolOverdue.map((x) => `
                 <tr class="asset-row" data-open-asset="${esc(x.id)}" style="cursor:pointer">
-                  <td><div class="cell-title">${esc(x.brand)} ${esc(x.model)}</div><div class="cell-sub mono">${esc(x.assetTag)}</div></td>
+                  <td><button type="button" class="cell-title attn-link" data-open-asset="${esc(x.id)}">${esc(x.brand)} ${esc(x.model)}</button><div class="cell-sub mono">${esc(x.assetTag)}</div></td>
                   <td class="cell-sub">${esc(x.location || '—')}</td>
                   <td>${x.currentEmployee ? esc(x.currentEmployee.fullName) : `<span class="cell-sub">${esc(t('dash.inStockText'))}</span>`}</td>
                   <td>${fmtDate(x.purchaseDate)}</td>
@@ -201,7 +216,7 @@ Views.dashboard = async function (el) {
 
       <div>
         <!-- Attention Required -->
-        <div class="card attn-card" style="margin-bottom:20px">
+        <div class="card attn-card${attnItems ? ' has-alerts' : ''}" style="margin-bottom:20px">
           <div class="attn-head">
             <div><h3>${esc(t('dash.attention'))}</h3>
               <div class="cell-sub">${esc((t('dash.needReview') || '{n} item(s) need your review.').replace('{n}', attnItems))}</div></div>
@@ -213,7 +228,7 @@ Views.dashboard = async function (el) {
             ${iconChip('group_add', 'indigo')}
             <div style="flex:1"><strong>${esc(t('dash.hrPendingTitle'))}</strong>
               <span class="cell-sub">${esc((t('dash.hrPendingDesc') || '{on} onboard · {off} offboard awaiting IT.').replace('{on}', hrOn).replace('{off}', hrOff))}</span>
-              <div style="text-align:right"><button class="attn-link" data-scroll-to="dash-hr-card">${esc(t('dash.review'))} <span class="ms ms-sm">arrow_forward</span></button></div>
+              ${showQueue ? `<div style="text-align:right"><button class="attn-link" data-scroll-to="dash-hr-card">${esc(t('dash.review'))} <span class="ms ms-sm">arrow_forward</span></button></div>` : ''}
             </div>
           </div>` : ''}
           ${onboardDueCount ? `
@@ -243,7 +258,7 @@ Views.dashboard = async function (el) {
           ${lowest ? `
           <div class="attn-item rose">
             ${iconChip('inventory_2', 'rose')}
-            <div style="flex:1"><strong>${esc(t('dash.lowHwStock'))}</strong>
+            <div style="flex:1"><strong>${esc(t('dash.lowStockItems'))}</strong>
               <span class="cell-sub">${esc((t('dash.lowHwStockDesc') || '{name} stock is critically low ({n} remaining).').replace('{name}', lowest.itemName).replace('{n}', lowest.totalStock))}</span>
               <div style="text-align:right"><button class="attn-link" data-go="#/consumables">${esc(t('dash.reorder'))} <span class="ms ms-sm">arrow_forward</span></button></div>
             </div>
@@ -256,24 +271,6 @@ Views.dashboard = async function (el) {
               <div style="text-align:right"><button class="attn-link" data-go="#/assets?lifecycle=overdue">${esc(t('dash.review'))} <span class="ms ms-sm">arrow_forward</span></button></div>
             </div>
           </div>` : ''}
-        </div>
-
-        <!-- Asset distribution by location (click for detail popup) -->
-        <div class="card" id="dist-card" style="margin-bottom:20px;cursor:pointer" title="${esc(t('dash.clickDetail'))}">
-          <div class="card-head" style="border-bottom:none;padding-bottom:0;align-items:flex-start">
-            <div><h3 style="font-size:16px;text-transform:none;letter-spacing:0;color:var(--on-surface)">${esc(t('dash.assetDist'))}</h3>
-              <div class="cell-sub" style="margin-top:2px">${esc(t('dash.assetDistSub'))}</div></div>
-            <span class="ms" style="color:var(--outline)">open_in_full</span>
-          </div>
-          <div class="donut-wrap">${donut}</div>
-          <div style="padding-bottom:12px">
-            ${(d.locationDistribution || []).slice(0, 4).map((x, i) => `
-            <div class="loc-legend">
-              <span class="dot" style="background:${locColors[i]}"></span>
-              ${esc(x.location)}
-              <strong>${x.count}</strong>
-            </div>`).join('')}
-          </div>
         </div>
 
         <!-- Expiring / expired licenses -->
@@ -304,10 +301,39 @@ Views.dashboard = async function (el) {
       </div>
     </div>`;
 
+  // Keep destinations on the cards when their owner reorders them.
+  const routes = ['#/assets', '#/assets?status=Assigned', '#/assets?status=In%20Repair', '#/consumables'];
+  el.querySelectorAll('.overview-metrics .metric2').forEach((card, index) => {
+    const route = routes[index];
+    if (!document.querySelector(`#nav a[data-route="${route.split('?')[0]}"]`)) return;
+    const link = document.createElement('a');
+    link.className = 'metric-open';
+    link.href = route;
+    link.setAttribute('aria-label', card.querySelector('.metric2-label').textContent);
+    link.innerHTML = '<span class="ms" aria-hidden="true">arrow_outward</span>';
+    card.append(link);
+  });
+  Workspace.dashboard(el);
+  const ops = el.querySelector('#ws-ops');
+  if (ops) {
+    el.querySelector('#ws-purchases').onclick = () => Workspace.purchases();
+    ops.onclick = () => Workspace.operations();
+    if (new URLSearchParams(location.hash.split('?')[1]).get('operations')==='1') ops.click();
+  }
+  const queue = el.querySelector('#hr-queue');
+  if (queue) renderHrQueue(queue, hrOn + hrOff);
+
   bindView(el, (e) => {
     const row = e.target.closest('tr[data-open-asset]');
     if (row) { showAssetDetail(row.dataset.openAsset); return; }
-    if (e.target.closest('#dist-card')) { showLocationBreakdown(); return; }
+    if (e.target.closest('[data-refresh]')) { navigate(); return; }
+    const expand = e.target.closest('[data-dist]');
+    if (expand) {
+      expand.disabled = true;
+      showLocationBreakdown(expand).catch((err) => toast(err.message, 'error'))
+        .finally(() => { expand.disabled = false; });
+      return;
+    }
     if (e.target.closest('[data-open-onboard-due]')) {
       if (typeof openOnboardingDueModal === 'function') {
         openOnboardingDueModal({ force: true, onDone: () => Views.dashboard(el) }).catch((err) => toast(err.message, 'error'));
@@ -317,6 +343,11 @@ Views.dashboard = async function (el) {
     const ob = e.target.closest('[data-open-onboard]');
     if (ob && typeof openOnboardingDueModal === 'function') {
       openOnboardingDueModal({ force: true, focusId: ob.dataset.openOnboard, onDone: () => Views.dashboard(el) }).catch((err) => toast(err.message, 'error'));
+      return;
+    }
+    const page = e.target.closest('[data-hr-offset]');
+    if (page && queue) {
+      renderHrQueue(queue, hrOn + hrOff, Number(page.dataset.hrOffset), true);
       return;
     }
     const hrRow = e.target.closest('[data-hr-detail]');
@@ -333,7 +364,51 @@ Views.dashboard = async function (el) {
     const b = e.target.closest('[data-go]');
     if (b) location.hash = b.dataset.go;
   });
+  if (params.hrRequest && generation===el.dataset.navGen && Auth.canIamOp('hr_request','read')) {
+    openHrRequestModal(params.hrRequest,el).catch(err=>toast(err.message,'error'));
+  }
 };
+
+// The ninth row indicates that another page exists even if the count changed.
+async function renderHrQueue(host, total, offset = 0, moveFocus = false) {
+  const size = 8;
+  host.setAttribute('aria-busy', 'true');
+  host.innerHTML = `<div class="table-empty">${esc(t('common.loading'))}</div>`;
+  try {
+    const rows = await api(`/hr/requests?status=pending&sort=eventDate&limit=${size + 1}&offset=${offset}`);
+    if (!host.isConnected) return;
+    if (!rows.length && offset) return await renderHrQueue(host, total, 0, moveFocus);
+    const shown = rows.slice(0, size);
+    const end = offset + shown.length;
+    const count = rows.length > size ? Math.max(total, end + 1) : end;
+    host.innerHTML = shown.length ? `
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>${esc(t('dash.colType'))}</th><th>${esc(t('hr.employee'))}</th><th>${esc(t('dash.colDate'))}</th><th>${esc(t('dash.colItems'))}</th><th></th></tr></thead>
+        <tbody>${shown.map((r) => `
+          <tr class="row-click" data-hr-detail="${esc(r.id)}" style="cursor:pointer">
+            <td><span class="pill ${r.type === 'offboard' ? 'pill-rose' : 'pill-indigo'}">${esc(t(r.type === 'offboard' ? 'hr.typeOffboard' : 'hr.typeOnboard'))}</span></td>
+            <td><div class="cell-title">${esc(r.fullName || '')}</div>
+              <div class="cell-sub">${esc(r.email || '')}</div></td>
+            <td>${esc(String(r.eventDate || '').slice(0, 10))}</td>
+            <td class="cell-sub">${esc((r.items || []).map((i) => i.category + '×' + i.qty).join(', ') || '—')}</td>
+            <td style="text-align:right">
+              <button class="btn btn-outline btn-sm" data-hr-detail="${esc(r.id)}">${esc(t('hr.review'))}</button>
+            </td>
+          </tr>`).join('')}</tbody>
+      </table></div>
+      ${count > size ? `<div class="hr-pager">
+        <span class="cell-sub">${shown.length === 1 ? end : (offset + 1) + '–' + end} / ${count}</span>
+        <button class="btn btn-outline btn-sm" data-hr-offset="${offset - size}" ${offset ? '' : 'disabled'}>${esc(t('common.prev'))}</button>
+        <button class="btn btn-outline btn-sm" data-hr-offset="${end}" ${rows.length > size ? '' : 'disabled'}>${esc(t('common.next'))}</button>
+      </div>` : ''}` : `<div class="table-empty">${esc(t('common.noResults'))}</div>`;
+  } catch {
+    host.innerHTML = `<div class="table-empty">${esc(t('dash.hrLoadFail'))}
+      <button class="btn btn-outline btn-sm" data-hr-offset="${offset}">${esc(t('error.retry'))}</button></div>`;
+  } finally {
+    host.removeAttribute('aria-busy');
+    if (moveFocus && host.isConnected) host.querySelector('button:not(:disabled)')?.focus();
+  }
+}
 
 /**
  * HR request review dialog — the approval surface for IT.
@@ -344,7 +419,9 @@ Views.dashboard = async function (el) {
  * scheduled onboarding, Reject withdraws the ticket with a reason.
  */
 async function openHrRequestModal(requestId, el) {
+  const generation=el.dataset.navGen;
   const r = await api('/hr/requests/' + encodeURIComponent(requestId));
+  if(generation!==el.dataset.navGen)return;
   const canAct = typeof Auth.canIamOp === 'function' && Auth.canIamOp('hr_request', 'update');
   const isOffboard = r.type === 'offboard';
   const row = (label, value) => (value
@@ -458,8 +535,10 @@ async function openHrRequestModal(requestId, el) {
 
 /* Detailed asset-distribution popup: per-location totals, status split,
    category mix and value share, with click-through to filtered inventory. */
-async function showLocationBreakdown() {
-  const { items } = await api('/assets?limit=2000');
+async function showLocationBreakdown(trigger) {
+  const items = (await fetchInventoryPages('/assets')).filter((x) => !['Scrap', 'Sold'].includes(x.status));
+  if (!trigger.isConnected) return;
+  if (!items.length) return toast(t('common.noResults'));
   const locs = new Map();
   for (const x of items) {
     const key = x.location || 'Unassigned';
@@ -470,8 +549,8 @@ async function showLocationBreakdown() {
     L.categories[x.category] = (L.categories[x.category] || 0) + 1;
   }
   const rows = [...locs.entries()].sort((a, b) => b[1].total - a[1].total);
-  const grand = items.length || 1;
-  const SC = { 'Assigned': '#3525cd', 'In Stock': '#c3c0ff', 'In Repair': '#f59e0b', 'Scrap': '#ffb4ab' };
+  const grand = items.length;
+  const SC = { 'Assigned': '#3525cd', 'In Stock': '#c3c0ff', 'In Repair': '#f59e0b', 'Reserved': '#0d9488' };
 
   openModal({
     title: (t('dash.distByLoc') || 'Asset Distribution by Location ({n} assets)').replace('{n}', items.length),
@@ -481,13 +560,14 @@ async function showLocationBreakdown() {
         .map(([c, n]) => `${c} ${n}`).join(' • ');
       return `
       <div style="border:1px solid var(--outline-variant);border-radius:var(--radius-lg);padding:14px 16px;margin-bottom:12px">
-        <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;overflow-wrap:anywhere;margin-bottom:8px">
           <span class="ms" style="color:var(--on-surface-variant)">location_on</span>
           <strong style="font-size:14.5px">${name === 'Unassigned' ? esc(t('dash.unassigned')) : esc(name)}</strong>
           <span class="cell-sub">${esc((t('dash.pctOfFleet') || '{n}% of fleet').replace('{n}', Math.round((L.total / grand) * 100)))}</span>
           <span style="margin-left:auto;display:flex;align-items:center;gap:8px">
             <span class="badge-count">${L.total}</span>
-            <button class="btn btn-outline btn-sm" data-loc-view="${esc(name === 'Unassigned' ? '' : name)}">${esc(t('dash.viewAssets'))}</button>
+            ${name !== 'Unassigned' && (AppConfig.locations || []).includes(name)
+              ? `<button class="btn btn-outline btn-sm" data-loc-view="${esc(name)}">${esc(t('dash.viewAssets'))}</button>` : ''}
           </span>
         </div>
         <div style="display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--surface-container);margin-bottom:8px">
@@ -497,16 +577,17 @@ async function showLocationBreakdown() {
         <div style="display:flex;gap:14px;flex-wrap:wrap" class="cell-sub">
           ${Object.entries(SC).map(([st, color]) =>
             L.statuses[st] ? `<span style="display:flex;align-items:center;gap:5px">
-              <span style="width:8px;height:8px;border-radius:50%;background:${color}"></span>${st}: <strong>${L.statuses[st]}</strong></span>` : '').join('')}
+              <span style="width:8px;height:8px;border-radius:50%;background:${color}"></span>${esc(statusLabel(st))}: <strong>${L.statuses[st]}</strong></span>` : '').join('')}
           <span style="margin-left:auto">${esc(topCats)}</span>
         </div>
       </div>`;
     }).join(''),
-    foot: '<button class="btn btn-outline" data-close>Close</button>',
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
     onMount(overlay) {
       overlay.querySelectorAll('[data-loc-view]').forEach((b) => b.addEventListener('click', () => {
         closeModal();
-        location.hash = '#/assets' + (b.dataset.locView ? '?location=' + encodeURIComponent(b.dataset.locView) : '');
+        const filters = new URLSearchParams({ location: b.dataset.locView, status: Object.keys(SC).join(',') });
+        location.hash = '#/assets?' + filters;
       }));
     },
   });

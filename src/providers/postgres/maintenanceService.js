@@ -22,10 +22,10 @@ async function sendToRepair({ assetId, serviceCompany, issueDescription, cost = 
 
     const logRes = await t.query(
       `INSERT INTO maintenance_logs
-         (asset_id, asset_tag, service_company, issue_description, cost, previous_status, previous_employee)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING id`,
+         (asset_id, asset_tag, service_company, issue_description, cost, previous_status, previous_employee, company_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING id`,
       [assetId, asset.asset_tag, serviceCompany, issueDescription, Number(cost) || 0,
-       asset.status, previousEmployee ? JSON.stringify(previousEmployee) : null]
+       asset.status, previousEmployee ? JSON.stringify(previousEmployee) : null, asset.company_id]
     );
 
     await t.query(
@@ -136,7 +136,7 @@ async function addRepairNote(logId, { note }, itUser) {
   });
 }
 
-async function listMaintenanceLogs({ open, assetId, limit = 100 } = {}) {
+async function listMaintenanceLogs({ open, assetId, companyId, limit = 100, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (assetId) {
@@ -145,11 +145,22 @@ async function listMaintenanceLogs({ open, assetId, limit = 100 } = {}) {
     where.push(`asset_id = $${params.length}`);
   }
   if (open === 'true' || open === true) where.push('return_date IS NULL');
-  params.push(Math.min(Number(limit) || 100, 2000));
+  // Attribute repairs to the asset's current company, like inventory reports.
+  if (companyId) {
+    if (companyId === 'none') {
+      where.push('asset_id IN (SELECT id FROM assets WHERE company_id IS NULL)');
+    } else {
+      if (!isUuid(companyId)) return [];
+      params.push(companyId);
+      where.push(`asset_id IN (SELECT id FROM assets WHERE company_id = $${params.length})`);
+    }
+  }
+  const start = Number(offset);
+  params.push(Math.min(Number(limit) || 100, 2000), Number.isSafeInteger(start) && start > 0 ? start : 0);
 
   const { rows } = await query(
     `SELECT * FROM maintenance_logs ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-     ORDER BY sent_date DESC LIMIT $${params.length}`,
+     ORDER BY sent_date DESC, id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
   return mapRows(rows);

@@ -234,14 +234,14 @@ async function analyse(rows) {
   };
 }
 
-async function importInventory(rows, { dryRun = false } = {}, itUser) {
+async function importInventory(rows, { dryRun = false, transaction = withTransaction } = {}, itUser) {
   const { valid, errors, plan, preview, existingByEmail } = await analyse(rows);
   if (dryRun) return { dryRun: true, ...plan, errors, preview };
   if (!valid.length) throw HttpError.badRequest('No valid rows to import — fix the errors and retry');
 
   const by = [itUser.uid, itUser.username || itUser.email];
 
-  const result = await withTransaction(async (t) => {
+  const result = await transaction(async (t) => {
     // 1) employees (dedupe by email)
     const empId = { ...existingByEmail };
     for (const v of valid) {
@@ -369,4 +369,53 @@ async function importInventory(rows, { dryRun = false } = {}, itUser) {
   return { dryRun: false, ...plan, ...result, errors };
 }
 
-module.exports = { importInventory };
+async function enqueue(rows,user) {
+  if(!Array.isArray(rows)||!rows.length||rows.length>MAX_ROWS) throw HttpError.badRequest('Invalid import size');
+  const {rows:[job]}=await query(`INSERT INTO inventory_import_jobs(owner_id,payload)
+    VALUES($1,$2) RETURNING id,state`,[user.uid,JSON.stringify(rows)]);
+  return job;
+}
+
+async function jobStatus(id,user) {
+  const {rows:[job]}=await query(`SELECT id,state,result,created_at AS "createdAt" FROM inventory_import_jobs
+    WHERE owner_id=$1 AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at DESC LIMIT 1`,[user.uid,id]);
+  return job || null;
+}
+
+// The worker owns the job and its inventory writes in one transaction. A process
+// exit rolls back both, so another scheduler can safely resume it.
+async function processNext() {
+  return withTransaction(async c=>{
+    const lock=await c.query("SELECT pg_try_advisory_xact_lock(hashtext('inventory-import')) AS acquired");
+    if(!lock.rows[0].acquired)return false;
+    const {rows:[job]}=await c.query(`SELECT j.id,j.payload,u.id AS uid,u.username,u.email,u.role,u.status,
+      u.permission_group_id AS "permissionGroupId",u.custom_constraints AS "customConstraints"
+      FROM inventory_import_jobs j JOIN users u ON u.id=j.owner_id
+      WHERE j.state='queued' ORDER BY j.created_at LIMIT 1 FOR UPDATE OF j`);
+    if(!job)return false;
+    const {uid,username,email,role,permissionGroupId,customConstraints}=job;
+    const user={uid,username,email,role,permissionGroupId,customConstraints};
+    await c.query('SAVEPOINT import_start');
+    let state='done',result;
+    try {
+      const permissions=require('./permissionService');
+      if(job.status!=='Active'||!await permissions.checkPermission(user,'asset','import'))throw HttpError.forbidden('Import permission required');
+      result=await importInventory(job.payload,{transaction:fn=>fn(c)},user);
+    }catch(err){
+      await c.query('ROLLBACK TO SAVEPOINT import_start');
+      state='failed';
+      result={error:err instanceof HttpError ? err.message : 'Import failed. Please review your file.'};
+      console.warn('[inventory] job failed',job.id,err.code||err.name);
+    }
+    await c.query(`UPDATE inventory_import_jobs SET state=$2,result=$3,payload=NULL,finished_at=now() WHERE id=$1`,
+      [job.id,state,JSON.stringify(result)]);
+    return true;
+  });
+}
+
+async function drainQueue() {
+  await query("DELETE FROM inventory_import_jobs WHERE finished_at < now()-interval '7 days'");
+  for(let i=0;i<10;i++)if(!await processNext())break;
+}
+
+module.exports = { importInventory,enqueue,jobStatus,processNext,drainQueue };
