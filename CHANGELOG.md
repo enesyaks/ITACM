@@ -6,6 +6,25 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-16
+
+### Service desk and approvals
+
+- Assign an active ticket to yourself directly from the detail view. The action follows existing update and assignment permissions.
+- Staff and requesters can see the current approval step and outstanding names. Parallel approvals distinguish a single required response from unanimous approval.
+- Improve workflow transitions, SLA tracking, subtasks, employee replies, notifications and onboarding and offboarding mail routing.
+
+### Inventory and operations
+
+- Paginate long handovers across A4 sheets with a shared reference, continuous numbering and signatures on each sheet. The optional return form appears on the last sheet.
+- Refresh the dashboard, device inventory, network topology, catalog, providers, contracts, reporting and barcode previews for desktop and mobile.
+- Add operations and procurement tracking, import queues and license responsibility records. Improve department and manager assignment.
+
+### Dependencies and upgrade
+
+- Replace ExcelJS 4.4.0 with the pinned @andreeewill/exceljs 6.0.2 fork for workbook import, export and streaming. This removes the original glob and unzipper packages from the installed dependency tree.
+- Use Node.js 22.13 or later for native installs. The Docker image uses Node.js 26. Back up the database and document storage before applying migrations 098 through 103.
+
 ## [1.11.0] — 2026-11-15
 
 ### Added

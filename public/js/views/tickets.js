@@ -30,6 +30,20 @@ const lvlLabel = (lv) => {
   return t('rt.' + s) || s;
 };
 
+// A parallel step has no single approver. Show only outstanding decisions.
+function ticketApprovalSummary(ticket) {
+  if (!['pending', 'waiting'].includes(ticket.approvalStatus)) return '';
+  const names = (ticket.pendingApprovers || []).filter(Boolean);
+  if (!names.length && ticket.approvalApprover) names.push(ticket.approvalApprover);
+  const step = ticket.approvalSteps > 1 ? `${ticket.approvalStep} / ${ticket.approvalSteps} · ` : '';
+  const rule = names.length > 1 ? t(ticket.approvalMode === 'any' ? 'tk.anyApproval' : 'tk.allApproval') : '';
+  return `<span class="desk-pending">
+    <span class="ms" aria-hidden="true">how_to_reg</span>
+    <span>${esc(step)}${esc(t(names.length ? 'mtk.apWaiting' : 'mtk.apMissing'))}
+      <strong>${names.map(esc).join(' · ')}</strong>${rule ? `<small>${esc(rule)}</small>` : ''}
+    </span></span>`;
+}
+
 /* Approval decision trail. `history` = [{ at, decision, deciderName, approverName, note }].
    Shared by the staff and portal ticket detail; returns '' when there's nothing to show. */
 function renderApprovalTimeline(history) {
@@ -59,7 +73,7 @@ function renderApprovalTimeline(history) {
 /* --- SLA badges (staff views only — portal payloads carry no `sla`) --- */
 const TK_SLA_PILL = { due: 'pill-blue', breached: 'pill-rose', met: 'pill-emerald', paused: 'pill-slate', na: 'pill-slate', none: 'pill-slate' };
 function tkFmtRemaining(ms) {
-  const m = Math.max(0, Math.round((ms || 0) / 60000));
+  const m = Math.max(0, Math.ceil((ms || 0) / 60000));
   if (m < 60) return (t('tk.sla.inMin') || '{n}m').replace('{n}', m);
   const h = Math.floor(m / 60);
   if (h < 48) return (t('tk.sla.inHour') || '{n}h').replace('{n}', h);
@@ -69,22 +83,61 @@ function tkSlaLabel(leg) {
   if (!leg || leg.state === 'none' || leg.state === 'na') return t('tk.sla.na');
   if (leg.state === 'met') return t('tk.sla.met');
   if (leg.state === 'breached') return t('tk.sla.breached');
-  if (leg.state === 'paused') return t('tk.sla.paused');
+  if (leg.state === 'paused') return t('tk.sla.paused') + ' · ' + tkFmtRemaining(leg.remainingMs);
   return tkFmtRemaining(leg.remainingMs);
 }
 function tkSlaBadge(leg) {
   const cls = TK_SLA_PILL[(leg && leg.state) || 'none'] || 'pill-slate';
-  return `<span class="pill ${cls}">${esc(tkSlaLabel(leg))}</span>`;
+  const clock = leg?.state === 'due' ? ` data-sla-end="${Date.now()+Number(leg.remainingMs)}"` : '';
+  return `<span class="pill ${cls}"${clock}>${esc(tkSlaLabel(leg))}</span>`;
 }
+setInterval(() => {
+  if (document.hidden) return;
+  document.querySelectorAll('[data-sla-end]').forEach(b => {
+    const left = Number(b.dataset.slaEnd)-Date.now();
+    if (left > 0) { b.textContent=tkFmtRemaining(left); return; }
+    b.textContent=t('tk.sla.breached');
+    b.classList.replace('pill-blue','pill-rose');
+    delete b.dataset.slaEnd;
+  });
+}, 15000);
+
 function slaDue(leg) {
-  if (!leg || !leg.dueAt) return '';
-  return ` <span class="cell-sub">· ${esc(t('tk.sla.target'))} ${esc(String(leg.dueAt).replace('T', ' ').slice(0, 16))}</span>`;
+  if (!leg || !leg.dueAt || leg.state === 'paused') return '';
+  return ` <span class="cell-sub">· ${esc(t('tk.sla.target'))} ${esc(new Date(leg.dueAt).toLocaleString(i18nLang(), {dateStyle:'short',timeStyle:'short'}))}</span>`;
+}
+
+function deskTime(value,withTime=true){
+  if(!value)return '—';
+  return new Date(value).toLocaleString(i18nLang(),{dateStyle:'short',...(withTime?{timeStyle:'short'}:{})});
+}
+
+function deskLabelFields(root) {
+  root.querySelectorAll('.form-field').forEach(field=>{
+    const label=field.querySelector('label');
+    const control=field.querySelector('input:not([type=hidden]),select,textarea');
+    if(!label||!control)return;
+    if(!control.id)control.id=control.parentElement.closest('[id]').id+'-input';
+    label.htmlFor=control.id;
+  });
+}
+
+function deskValidate(root,prefix){
+  const subject=$(`#${prefix}-c-subject`,root);
+  const amount=$(`#${prefix}-c-amount`,root);
+  const invalid=!subject.value.trim()?subject:amount?.getClientRects().length && !amount.validity.valid?amount:null;
+  if(!invalid)return true;
+  invalid.focus();
+  invalid.setAttribute('aria-invalid','true');
+  invalid.addEventListener('input',()=>invalid.removeAttribute('aria-invalid'),{once:true});
+  toast(t(invalid===subject?'mtk.subjectReq':'desk.amount'),'error');
+  return false;
 }
 
 Views.tickets = async function (el, params = {}) {
   const canCreate = Auth.canIam('ticket', 'create') || Auth.canIam('ticket', 'manage');
   const canUpdate = Auth.canIam('ticket', 'update') || Auth.canIam('ticket', 'manage');
-  const canAssign = Auth.canIam('ticket', 'assign') || Auth.canIam('ticket', 'manage');
+  const canAssign = canUpdate && (Auth.canIam('ticket', 'assign') || Auth.canIam('ticket', 'manage'));
   const canManage = Auth.canIam('ticket', 'manage');
   // Fine-grained (manage still implies both): report = the Report screen;
   // configure = request templates + SLA targets + approval settings.
@@ -96,18 +149,21 @@ Views.tickets = async function (el, params = {}) {
   const canLinkProblem = Auth.canIam('problem', 'update') || Auth.canIam('problem', 'manage');
   let mode = localStorage.getItem('tk_mode') === 'board' ? 'board' : 'list';
 
-  const [tickets, staff, empRes, assetRes, stats0, catsRes, cannedRes, problemsRes, tplRes] = await Promise.all([
-    api('/tickets?open=1').catch(() => []),
+  const generation=el.dataset.navGen;
+  const [staff, stats0, catsRes, cannedRes, problemsRes, tplRes, workflow] = await Promise.all([
     api('/auth/users').catch(() => []),
-    api('/employees?status=Active&limit=1000').catch(() => ({ items: [] })),
-    api('/assets?limit=1000').catch(() => ({ items: [] })),
     api('/tickets/stats').catch(() => null),
     api('/tickets/categories').catch(() => []),
     api('/tickets/canned').catch(() => []),
     canLinkProblem ? api('/problems?limit=500').catch(() => []) : Promise.resolve([]),
     api('/request-templates').catch(() => []),
+    api('/tickets/workflow').catch(() => null),
   ]);
-  const templates = (Array.isArray(tplRes) ? tplRes : []).filter((tp) => tp.enabled !== false);
+  if(el.dataset.navGen!==generation)return;
+  let transitions = workflow?.transitions;
+  const mayMove = (from,to,approval) => (from===to || (!transitions || transitions[from]?.includes(to))
+    && ((!approval || approval === 'approved') || !['resolved','closed'].includes(to)));
+  let templates = (Array.isArray(tplRes) ? tplRes : []).filter((tp) => tp.enabled !== false);
   const problemsList = Array.isArray(problemsRes) ? problemsRes : [];
   const probLabel = (p) => `${p.number} · ${p.title}`;
   const catList = Array.isArray(catsRes) ? catsRes : [];
@@ -122,6 +178,9 @@ Views.tickets = async function (el, params = {}) {
   let sortOrder = 'desc';
   let searchTerm = '';
   let searchTimer = null;
+  let page = 0, revision = 0;
+  const pageSize = 100;
+  let visibleTickets = [];
   const selected = new Set(); // bulk-select ids for the current painted list
 
   // KPI strip: open · unassigned · SLA-breached · resolved today.
@@ -144,30 +203,32 @@ Views.tickets = async function (el, params = {}) {
       ${card(t('tk.kpiResolvedToday'), s.resolvedToday, 'task_alt', 'blue')}
     </div>${extra}`;
   };
-  const staffList = Array.isArray(staff) ? staff : [];
-  const staffName = (uid) => (staffList.find((u) => u.uid === uid) || {}).username || '';
+  const staffList = Array.isArray(staff) ? staff.filter(u=>u.status==='Active' && ['Admin','Owner','Helpdesk'].includes(u.role)) : [];
 
   // Searchable pickers (datalist): build unique label→id maps for requester + asset.
-  const emps = Array.isArray(empRes) ? empRes : (empRes.items || []);
-  const assets = Array.isArray(assetRes) ? assetRes : (assetRes.items || []);
+  // Keep the queue fast. Resolve directories only when opening an editor.
+  let peoplePromise,assetPromise;
+  const getPeople=()=>peoplePromise ||= fetchInventoryPages('/employees?status=Active',1000).catch(()=>{peoplePromise=null;return [];});
+  const getAssets=()=>assetPromise ||= fetchInventoryPages('/assets',1000).catch(()=>{assetPromise=null;return [];});
   const empLabel = (e) => [e.fullName, e.department || e.title].filter(Boolean).join(' · ') || e.fullName || '—';
   const assetLabel = (x) => [x.assetTag, [x.brand, x.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ');
-  const assetById = new Map(assets.map((x) => [x.id, x]));
 
-  const canBulk = canUpdate || canAssign;
+
+  const canBulk = canUpdate;
   const pill = (cls, label) => `<span class="pill ${cls}">${esc(label)}</span>`;
   const avatar = (name) => `<span class="tk-assignee"><span class="tk-avatar">${esc(initials(name))}</span><span>${esc(name)}</span></span>`;
+  const waitBadge = tk => tk.approvalStatus === 'waiting' ? pill('pill-amber', t('mtk.apMissing')) : '';
   const rowHtml = (tk) => `<tr data-open="${esc(tk.id)}" class="tk-row prio-${esc(tk.priority)}" style="cursor:pointer">
-      ${canBulk ? `<td class="tk-selcell"><input type="checkbox" class="tk-sel" data-id="${esc(tk.id)}"></td>` : ''}
-      <td class="mono tk-num">${esc(tk.number)}</td>
+      ${canBulk ? `<td class="tk-selcell"><input type="checkbox" class="tk-sel" aria-label="${esc(tk.number)}" data-id="${esc(tk.id)}"></td>` : ''}
+      <td class="mono tk-num"><button type="button" class="btn-link">${esc(tk.number)}</button></td>
       <td><span class="tk-type"><span class="ms ms-sm">${tk.type === 'request' ? 'assignment' : 'bolt'}</span>${esc(tkTypeLabel(tk.type))}</span></td>
       <td><div class="cell-title">${esc(tk.subject)}</div>${tk.assetTag ? `<div class="cell-sub"><span class="ms ms-sm" style="vertical-align:-3px">devices</span> ${esc(tk.assetTag)}</div>` : ''}</td>
-      <td>${pill(TK_STATUS_PILL[tk.status], tkStatusLabel(tk.status))}</td>
+      <td>${pill(TK_STATUS_PILL[tk.status], tkStatusLabel(tk.status))} ${waitBadge(tk)}</td>
       <td>${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}</td>
       <td>${tkSlaBadge(tk.sla && tk.sla.resolve)}</td>
       <td class="cell-sub">${esc(tk.requesterName || '—')}${tk.requesterVip ? ` <span class="pill pill-amber">${esc(t('emp.vip'))}</span>` : ''}</td>
       <td>${tk.assigneeName ? avatar(tk.assigneeName) : `<span class="tk-unassigned">${esc(t('tk.unassigned'))}</span>`}</td>
-      <td class="cell-sub tk-date">${esc(String(tk.createdAt || '').slice(0, 10))}</td>
+      <td class="cell-sub tk-date">${esc(deskTime(tk.createdAt,false))}</td>
     </tr>`;
 
   const sortTh = (key, label) => {
@@ -193,7 +254,7 @@ Views.tickets = async function (el, params = {}) {
       <div class="m-rec-top">
         <span class="m-rec-num mono">${esc(tk.number)}</span>
         ${tk.requesterVip ? `<span class="pill pill-amber">${esc(t('emp.vip'))}</span>` : ''}
-        <span class="m-rec-state">${pill(TK_STATUS_PILL[tk.status], tkStatusLabel(tk.status))}</span>
+        <span class="m-rec-state">${pill(TK_STATUS_PILL[tk.status], tkStatusLabel(tk.status))} ${waitBadge(tk)}</span>
       </div>
       <div class="m-rec-title">${esc(tk.subject)}</div>
       ${tk.assetTag ? `<div class="m-rec-sub"><span class="ms ms-sm">devices</span>${esc(tk.assetTag)}</div>` : ''}
@@ -210,7 +271,7 @@ Views.tickets = async function (el, params = {}) {
 
   const tableHtml = (list) => `<div class="card">${mListHtml(list)}<div class="table-wrap"><table class="data tk-list">
       <thead><tr>
-        ${canBulk ? '<th class="tk-selcell"><input type="checkbox" id="tk-sel-all"></th>' : ''}
+        ${canBulk ? `<th class="tk-selcell"><input type="checkbox" id="tk-sel-all" aria-label="${esc(t('hw.selectPage'))}"></th>` : ''}
         ${sortTh('number', '#')}<th>${esc(t('tk.type'))}</th>${sortTh('subject', t('tk.subject'))}
         ${sortTh('status', t('tk.statusCol'))}${sortTh('priority', t('tk.priorityCol'))}${sortTh('sla', t('tk.slaCol'))}
         <th>${esc(t('tk.requester'))}</th><th>${esc(t('tk.assignee'))}</th>${sortTh('created', t('tk.createdCol'))}
@@ -219,9 +280,9 @@ Views.tickets = async function (el, params = {}) {
         : `<tr><td colspan="${canBulk ? 10 : 9}" class="table-empty">${esc(t('tk.none'))}</td></tr>`}</tbody>
     </table></div></div>`;
 
-  const cardHtml = (tk) => `<div class="tk-card" data-id="${esc(tk.id)}" data-status="${esc(tk.status)}"${canUpdate ? ' draggable="true"' : ''}>
+  const cardHtml = (tk) => `<div class="tk-card" tabindex="0" role="button" data-approval="${esc(tk.approvalStatus||'')}" data-id="${esc(tk.id)}" data-status="${esc(tk.status)}"${canUpdate ? ' draggable="true"' : ''}>
       <div class="tk-card-top"><span class="mono cell-sub">${esc(tk.number)}</span>${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}</div>
-      <div class="tk-card-title">${esc(tk.subject)}</div>
+      <div class="tk-card-title">${esc(tk.subject)} ${waitBadge(tk)}</div>
       <div class="tk-card-foot">${tkSlaBadge(tk.sla && tk.sla.resolve)}<span class="cell-sub">${esc(tk.assigneeName || t('tk.unassigned'))}</span></div>
     </div>`;
 
@@ -237,6 +298,7 @@ Views.tickets = async function (el, params = {}) {
 
   const paintList = (list) => {
     const box = $('#tk-content', el); if (!box) return;
+    visibleTickets = list;
     selected.clear(); // a fresh paint (sort/filter/refresh) starts with no selection
     box.innerHTML = tableHtml(list);
     box.querySelectorAll('[data-open]').forEach((node) => {
@@ -258,7 +320,11 @@ Views.tickets = async function (el, params = {}) {
       cb.addEventListener('click', (e) => e.stopPropagation());
       cb.addEventListener('change', () => {
         if (cb.checked) selected.add(cb.dataset.id); else selected.delete(cb.dataset.id);
-        const all = $('#tk-sel-all', box); if (all) all.checked = selected.size === list.length && list.length > 0;
+        const all = $('#tk-sel-all', box);
+        if (all) {
+          all.checked = selected.size === list.length && list.length > 0;
+          all.indeterminate = selected.size > 0 && selected.size < list.length;
+        }
         renderBulk();
       });
     });
@@ -273,14 +339,20 @@ Views.tickets = async function (el, params = {}) {
 
   const paintBoard = (list) => {
     const box = $('#tk-content', el); if (!box) return;
+    selected.clear();
+    visibleTickets=list;
     box.innerHTML = boardHtml(list);
     box.querySelectorAll('.tk-card').forEach((card) => {
       card.addEventListener('click', () => { if (!card.dataset.dragging) openTicket(card.dataset.id); });
+      card.addEventListener('keydown',e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();openTicket(card.dataset.id);}});
       card.addEventListener('dragstart', (e) => { card.dataset.dragging = '1'; card.classList.add('dragging'); e.dataTransfer.setData('text/plain', card.dataset.id); e.dataTransfer.effectAllowed = 'move'; });
       card.addEventListener('dragend', () => { delete card.dataset.dragging; card.classList.remove('dragging'); });
     });
     box.querySelectorAll('.tk-col-body').forEach((col) => {
-      col.addEventListener('dragover', (e) => { e.preventDefault(); col.classList.add('drop-target'); });
+      col.addEventListener('dragover', (e) => { const drag=box.querySelector('.tk-card.dragging');
+        if(drag && mayMove(drag.dataset.status,col.dataset.col,drag.dataset.approval)){
+          e.preventDefault(); col.classList.add('drop-target');
+        } });
       col.addEventListener('dragleave', () => col.classList.remove('drop-target'));
       col.addEventListener('drop', (e) => { e.preventDefault(); col.classList.remove('drop-target'); onDrop(col, e.dataTransfer.getData('text/plain')); });
     });
@@ -294,20 +366,26 @@ Views.tickets = async function (el, params = {}) {
   async function onDrop(col, id) {
     const to = col.dataset.col;
     const card = id && el.querySelector(`.tk-card[data-id="${id}"]`);
-    if (!card || card.dataset.status === to) return;
+    if (!canUpdate || !card || card.dataset.status === to || !mayMove(card.dataset.status,to,card.dataset.approval)) return;
+    if(card.dataset.saving)return;
+    card.dataset.saving='1';
     const prevBody = card.parentNode;
     col.appendChild(card); card.dataset.status = to; updateCounts(); // optimistic
     try {
       await api('/tickets/' + encodeURIComponent(id), { method: 'PATCH', body: { status: to } });
-      refreshStats();
+      await refresh();
     } catch (err) {
       toast(err.message, 'error');
       if (prevBody) { prevBody.appendChild(card); card.dataset.status = prevBody.dataset.col; updateCounts(); }
-    }
+    } finally {delete card.dataset.saving;}
   }
 
-  const refreshStats = () => api('/tickets/stats')
-    .then((s) => { const b = $('#tk-stats', el); if (b && s) b.innerHTML = statsHtml(s); }).catch(() => {});
+  function refreshStats(){
+    const target=$('#tk-stats',el), current=revision;
+    api('/tickets/stats').then(s=>{
+      if(target?.isConnected&&current===revision&&s)target.innerHTML=statsHtml(s);
+    }).catch(()=>{});
+  }
 
   function renderBulk() {
     const box = $('#tk-bulk', el); if (!box) return;
@@ -329,27 +407,49 @@ Views.tickets = async function (el, params = {}) {
         ${TK_STATUS.map((s) => `<option value="${s}">${esc(tkStatusLabel(s))}</option>`).join('')}
       </select>` : ''}
       <button class="btn btn-outline btn-sm" id="tk-bulk-clear" style="margin-left:auto">${esc(t('tk.clearSel'))}</button>`;
-    $('#tk-bulk-assign', box)?.addEventListener('change', (e) => { if (e.target.value) bulkApply({ assigneeUserId: e.target.value === '__none__' ? null : e.target.value }); });
-    $('#tk-bulk-priority', box)?.addEventListener('change', (e) => { if (e.target.value) bulkApply({ priority: e.target.value }); });
-    $('#tk-bulk-status', box)?.addEventListener('change', (e) => { if (e.target.value) bulkApply({ status: e.target.value }); });
-    $('#tk-bulk-clear', box)?.addEventListener('click', () => { selected.clear(); el.querySelectorAll('.tk-sel, #tk-sel-all').forEach((cb) => { cb.checked = false; }); renderBulk(); });
+    const actions = { assign: 'assigneeUserId', priority: 'priority', status: 'status' };
+    for (const [action, field] of Object.entries(actions)) {
+      $('#tk-bulk-' + action, box)?.addEventListener('change', ({target}) => {
+        if (!target.value) return;
+        const patch = { [field]: target.value === '__none__' ? null : target.value };
+        const label = target.selectedOptions[0].textContent;
+        target.selectedIndex = 0;
+        bulkApply(patch, label, box);
+      });
+    }
+    $('#tk-bulk-clear', box)?.addEventListener('click', () => { selected.clear(); el.querySelectorAll('.tk-sel, #tk-sel-all').forEach((cb) => { cb.checked = cb.indeterminate = false; }); renderBulk(); });
   }
 
-  async function bulkApply(patch) {
-    const ids = [...selected];
-    if (!ids.length) return;
-    let ok = 0; let fail = 0;
-    for (const id of ids) {
-      try { await api('/tickets/' + encodeURIComponent(id), { method: 'PATCH', body: patch }); ok += 1; }
-      catch { fail += 1; }
+  function bulkApply(patch, label, slot) {
+    const targets = visibleTickets.filter(tk => selected.has(tk.id));
+    if(patch.status && targets.some(tk=>!mayMove(tk.status,patch.status,tk.approvalStatus))){
+      toast(t('desk.bulkConflict'),'error');return;
     }
-    toast(t('tk.bulkDone').replace('{ok}', ok).replace('{fail}', fail), fail ? 'error' : 'success');
-    refresh(); // repaint clears selection + checkboxes + hides the bar
+    if (!targets.length) return;
+    const title = t('tk.bulkReview').replace('{n}', targets.length);
+    const before = tk => patch.status ? tkStatusLabel(tk.status)
+      : patch.priority ? tkPriorityLabel(tk.priority) : tk.assigneeName || t('tk.unassigned');
+    openModal({
+      title,
+      body: `<ul class="bulk-preview">${targets.map(tk => `<li>
+        <strong>${esc(tk.number)}</strong><span>${esc(tk.subject)}</span>
+        <span>${esc(before(tk))} → <strong>${esc(label)}</strong></span>
+      </li>`).join('')}</ul>`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+        <button class="btn btn-primary" id="tk-bulk-confirm">${esc(t('common.confirm'))}</button>`,
+      onMount(overlay) {
+        $('#tk-bulk-confirm',overlay).onclick = () => runBatch({
+          title: label, targets, slot, refresh:()=>refresh(page), identify: tk => tk.number,
+          run: tk => api('/tickets/' + encodeURIComponent(tk.id), { method: 'PATCH', body: patch }),
+        });
+      },
+    });
   }
 
   /* ------------------------- saved views (per browser) ------------------------- */
-  const loadViews = () => { try { return JSON.parse(localStorage.getItem('tk_saved_views') || '[]'); } catch { return []; } };
-  const storeViews = (v) => localStorage.setItem('tk_saved_views', JSON.stringify(v.slice(0, 50)));
+  const savedViewsKey = 'tk_saved_views:' + (Auth.profile?.uid || Auth.profile?.id || 'guest');
+  const loadViews = () => { try { return JSON.parse(localStorage.getItem(savedViewsKey) || '[]'); } catch { return []; } };
+  const storeViews = (v) => localStorage.setItem(savedViewsKey, JSON.stringify(v.slice(0, 50)));
 
   const currentFilters = () => ({
     search: searchTerm,
@@ -357,6 +457,7 @@ Views.tickets = async function (el, params = {}) {
     type: $('#tk-f-type', el) ? $('#tk-f-type', el).value : '',
     priority: $('#tk-f-priority', el) ? $('#tk-f-priority', el).value : '',
     category: $('#tk-f-category', el) ? $('#tk-f-category', el).value : '',
+    queue: $('#tk-f-queue', el)?.value || '',
     mine: !!($('#tk-f-mine', el) && $('#tk-f-mine', el).checked),
     sortKey, sortOrder,
   });
@@ -368,6 +469,7 @@ Views.tickets = async function (el, params = {}) {
     if ($('#tk-f-type', el)) $('#tk-f-type', el).value = f.type || '';
     if ($('#tk-f-priority', el)) $('#tk-f-priority', el).value = f.priority || '';
     if ($('#tk-f-category', el)) $('#tk-f-category', el).value = f.category || '';
+    $('#tk-f-queue', el).value = f.queue || '';
     if ($('#tk-f-mine', el)) $('#tk-f-mine', el).checked = !!f.mine;
     sortKey = f.sortKey || 'created';
     sortOrder = f.sortOrder || 'desc';
@@ -429,28 +531,45 @@ Views.tickets = async function (el, params = {}) {
     });
   }
 
-  const setMode = (m) => { mode = m; localStorage.setItem('tk_mode', m); render(); refresh(); };
+  const setMode = (m) => {
+    const filters = currentFilters();
+    mode = m;
+    localStorage.setItem('tk_mode', m);
+    render();
+    applyView(filters);
+  };
 
   const render = () => {
     el.innerHTML = `
       ${pageHead(t('tk.title'), t('tk.subtitle'),
         `${canReport ? `<button class="btn btn-outline" id="tk-report"><span class="ms">insights</span> ${esc(t('tk.report'))}</button>` : ''}`
-        + `${canConfigure ? `<button class="btn btn-outline" id="tk-templates"><span class="ms">assignment</span> ${esc(t('rt.title'))}</button>` : ''}`
+        + `${canConfigure ? `<details class="desk-config"><summary class="btn btn-outline"><span class="ms">tune</span>${esc(t('common.settings'))}<span class="ms">expand_more</span></summary><div><button class="btn btn-outline" id="tk-templates" ><span class="ms">assignment</span> ${esc(t('rt.title'))}</button>` : ''}`
         + `${canConfigure ? `<button class="btn btn-outline" id="tk-sla"><span class="ms">schedule</span> ${esc(t('tk.slaSettings'))}</button>` : ''}`
         + `${canConfigure ? `<button class="btn btn-outline" id="tk-workflow"><span class="ms">account_tree</span> ${esc(t('wf.title'))}</button>` : ''}`
-        + `${canConfigure ? `<button class="btn btn-outline" id="tk-rules"><span class="ms">bolt</span> ${esc(t('atr.title'))}</button>` : ''}`
-        + `${canCreate ? `<button class="btn btn-primary" id="tk-new"><span class="ms">add</span> ${esc(t('tk.new'))}</button>` : ''}`)}
+        + `${canConfigure ? `<button class="btn btn-outline" id="tk-rules"><span class="ms">bolt</span> ${esc(t('atr.title'))}</button></div></details>` : ''}`
+        + `<button class="btn btn-outline" id="tk-calendar"><span class="ms">calendar_month</span>${esc(t('tk.calendar'))}</button>`
+        + `${canCreate ? `<button class="btn btn-primary" id="tk-new" ><span class="ms">add</span> ${esc(t('tk.new'))}</button>` : ''}`)}
       <div id="tk-stats">${statsHtml(stats0)}</div>
-      <div class="card card-pad" style="margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <div class="card desk-tools"><div class="desk-line">
         <div class="seg" role="tablist">
           <button class="seg-btn ${mode === 'list' ? 'active' : ''}" id="tk-mode-list"><span class="ms ms-sm">list</span> ${esc(t('tk.viewList'))}</button>
           <button class="seg-btn ${mode === 'board' ? 'active' : ''}" id="tk-mode-board"><span class="ms ms-sm">view_kanban</span> ${esc(t('tk.viewBoard'))}</button>
         </div>
         <input type="search" id="tk-f-search" class="ops-select" placeholder="${esc(t('tk.searchTickets'))}" style="min-width:200px" value="${esc(searchTerm)}">
-        <select id="tk-f-status" class="ops-select" ${mode === 'board' ? 'style="display:none"' : ''}>
+        <button type="button" id="desk-more" class="btn btn-outline" aria-expanded="false" aria-controls="desk-filters">
+          <span class="ms">tune</span>${esc(t('common.filter'))} <span id="desk-count"></span></button>
+        <span id="tk-views-wrap"></span>
+        <button class="btn btn-outline btn-sm" id="tk-csv"><span class="ms ms-sm">download</span> ${esc(t('tk.exportCsv'))}</button>
+        </div><div id="desk-filters" class="desk-filters">
+        <select id="tk-f-queue"  class="ops-select" aria-label="${esc(t('tk.queues'))}">
+          <option value="">${esc(t('tk.queues'))}</option>
+          <option value="general">${esc(t('tk.general'))}</option>
+          <option value="waiting">${esc(t('mtk.apMissing'))}</option>
+        </select>
+        <select id="tk-f-status"  class="ops-select" ${mode === 'board' ? 'style="display:none"' : ''}>
           <option value="open">${esc(t('tk.filterOpen'))}</option>
           <option value="">${esc(t('tk.filterAll'))}</option>
-          ${TK_STATUS.map((s) => `<option value="${s}">${esc(tkStatusLabel(s))}</option>`).join('')}
+          ${TK_STATUS.map((s) => `<option value="${s === 'open' ? 'exact-open' : s}">${esc(tkStatusLabel(s))}</option>`).join('')}
         </select>
         <select id="tk-f-type" class="ops-select">
           <option value="">${esc(t('tk.allTypes'))}</option>
@@ -467,12 +586,26 @@ Views.tickets = async function (el, params = {}) {
         </select>` : ''}
         <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px">
           <input type="checkbox" id="tk-f-mine"> ${esc(t('tk.mineOnly'))}</label>
-        <span id="tk-views-wrap"></span>
-        <button class="btn btn-outline btn-sm" id="tk-csv" style="margin-left:auto"><span class="ms ms-sm">download</span> ${esc(t('tk.exportCsv'))}</button>
+        <button class="btn btn-ghost btn-sm" id="desk-clear" aria-label="${esc(t('desk.reset'))}" title="${esc(t('desk.reset'))}"><span class="ms">filter_alt_off</span></button></div>
       </div>
       <div id="tk-bulk" class="tk-bulk" style="display:none"></div>
-      <div id="tk-content"></div>`;
+      <div id="tk-content"></div><div class="desk-pages" id="desk-pages"></div>`;
+    const more=$('#desk-more',el);
+    more.onclick=()=>{
+      const expanded=more.closest('.desk-tools').classList.toggle('expanded');
+      more.setAttribute('aria-expanded',String(expanded));
+    };
+    $('#desk-clear',el).onclick=()=>applyView({});
+    const settings=el.querySelector('.desk-config');
+    if(settings){
+      settings.addEventListener('click',e=>{if(e.target.closest('button'))settings.open=false;});
+      settings.onkeydown=e=>{if(e.key==='Escape'){settings.open=false;settings.querySelector('summary').focus();}};
+      settings.onfocusout=()=>setTimeout(()=>{if(!settings.contains(document.activeElement))settings.open=false;},100);
+    }
+    for (const select of el.querySelectorAll('.desk-filters select')) select.setAttribute('aria-label',select.options[0].text);
+    $('#tk-f-search',el).setAttribute('aria-label',t('tk.searchTickets'));
 
+    $('#tk-calendar',el)?.addEventListener('click',showCalendar);
     const nb = $('#tk-new', el);
     if (nb) nb.addEventListener('click', openCreate);
     const sb = $('#tk-sla', el);
@@ -487,12 +620,24 @@ Views.tickets = async function (el, params = {}) {
     $('#tk-mode-list', el)?.addEventListener('click', () => { if (mode !== 'list') setMode('list'); });
     $('#tk-mode-board', el)?.addEventListener('click', () => { if (mode !== 'board') setMode('board'); });
     const reload = () => refresh();
-    $('#tk-f-status', el)?.addEventListener('change', reload);
+    $('#tk-f-status', el)?.addEventListener('change', e=>{
+      if (['resolved','closed','cancelled'].includes(e.target.value)) $('#tk-f-queue',el).value='';
+      reload();
+    });
     $('#tk-f-type', el)?.addEventListener('change', reload);
     $('#tk-f-priority', el)?.addEventListener('change', reload);
     $('#tk-f-category', el)?.addEventListener('change', reload);
-    $('#tk-f-mine', el)?.addEventListener('change', reload);
+    $('#tk-f-mine', el)?.addEventListener('change', () => {
+      if ($('#tk-f-queue', el).value === 'general') $('#tk-f-queue', el).value = '';
+      reload();
+    });
+    $('#tk-f-queue', el).addEventListener('change', e => {
+      if (e.target.value === 'general') $('#tk-f-mine', el).checked = false;
+      if (e.target.value) $('#tk-f-status', el).value = 'open';
+      reload();
+    });
     $('#tk-f-search', el)?.addEventListener('input', (e) => {
+      revision++;
       searchTerm = e.target.value;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(refresh, 300);
@@ -512,12 +657,14 @@ Views.tickets = async function (el, params = {}) {
     if (type) qs.set('type', type);
     if (priority) qs.set('priority', priority);
     if (category) qs.set('category', category);
+    const queue = $('#tk-f-queue', el)?.value;
+    if (queue) qs.set('queue', queue);
     if (mine && Auth.profile) qs.set('assignee', Auth.profile.uid);
     if (mode === 'board') {
-      qs.set('limit', '500');
+      qs.set('board', '1');
     } else {
       const status = $('#tk-f-status', el)?.value;
-      if (status === 'open') qs.set('open', '1'); else if (status) qs.set('status', status);
+      if (status === 'open') qs.set('open', '1'); else if (status) qs.set('status', status === 'exact-open' ? 'open' : status);
       qs.set('sort', sortKey); qs.set('order', sortOrder);
     }
     return qs;
@@ -525,17 +672,16 @@ Views.tickets = async function (el, params = {}) {
 
   async function exportCsv() {
     const qs = filterQs();
-    qs.set('limit', '5000');
-    qs.delete('open'); // export everything matching, not just open
-    const list = await api('/tickets?' + qs.toString()).catch(() => []);
-    const arr = Array.isArray(list) ? list : [];
-    const cell = (v) => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-    const headers = ['Number', 'Type', 'Subject', 'Status', 'Priority', 'Category', 'Requester', 'Assignee', 'Created', 'Resolve due', 'SLA'];
+    let arr;
+    try { arr = await fetchInventoryPages('/tickets?' + qs, 1000); }
+    catch(err){ toast(err.message,'error'); return; }
+    const cell = v => '"' + csvCell(v).replace(/"/g,'""') + '"';
+    const headers = ['#', ...['type','subject','statusCol','priorityCol','category','requester','assignee','createdCol','sla.resolution','slaCol'].map(k=>cell(t('tk.'+k)))];
     const rows = arr.map((tk) => [
       tk.number, tkTypeLabel(tk.type), tk.subject, tkStatusLabel(tk.status), tkPriorityLabel(tk.priority),
       tk.category || '', tk.requesterName || '', tk.assigneeName || '',
-      String(tk.createdAt || '').slice(0, 16).replace('T', ' '),
-      tk.sla && tk.sla.resolve && tk.sla.resolve.dueAt ? String(tk.sla.resolve.dueAt).slice(0, 16).replace('T', ' ') : '',
+      deskTime(tk.createdAt),
+      tk.sla && tk.sla.resolve && tk.sla.resolve.dueAt ? deskTime(tk.sla.resolve.dueAt) : '',
       tk.sla && tk.sla.resolve ? tkSlaLabel(tk.sla.resolve) : '',
     ].map(cell).join(','));
     const csv = '﻿' + [headers.join(','), ...rows].join('\r\n'); // BOM for Excel/Turkish chars
@@ -543,37 +689,71 @@ Views.tickets = async function (el, params = {}) {
     toast(t('tk.exported').replace('{n}', arr.length), 'success');
   }
 
-  async function refresh() {
-    const list = await api('/tickets?' + filterQs().toString()).catch(() => []);
-    refreshStats();
-    const arr = Array.isArray(list) ? list : [];
-    if (mode === 'board') paintBoard(arr); else paintList(arr);
+  async function refresh(nextPage = 0) {
+    clearTimeout(searchTimer);
+    const box = $('#tk-content',el);
+    if (!box || !box.isConnected || generation!==el.dataset.navGen) return;
+    const request = ++revision;
+    const pager = $('#desk-pages',el);
+    const qs = filterQs();
+    const filters=currentFilters();
+    const active=[mode==='list'&&filters.status!=='open',filters.mine,filters.priority,filters.type,filters.category,filters.queue].filter(Boolean).length;
+    $('#desk-count',el).textContent=active?'('+active+')':'';
+    box.setAttribute('aria-busy','true');
+    if(mode === 'list'){
+      qs.set('limit',pageSize+1);
+      qs.set('offset',pageSize*nextPage);
+    }
+    try {
+      const rows = mode === 'board' ? await fetchInventoryPages('/tickets?' + qs,500) : await api('/tickets?' + qs);
+      if(request!==revision || !box.isConnected) return;
+      if(!rows.length && nextPage>0) return refresh(nextPage-1);
+      refreshStats();
+      page = nextPage;
+      pager.replaceChildren();
+      if(mode==='board') paintBoard(rows);
+      else {
+        paintList(rows.slice(0,pageSize));
+        if(page || rows.length>pageSize){
+          pager.innerHTML=`<button class="btn btn-outline" ${page?'':'disabled'}>${esc(t('desk.prev'))}</button>
+            <span>${page*pageSize+1}–${page*pageSize+visibleTickets.length}</span>
+            <button class="btn btn-outline" ${rows.length>pageSize?'':'disabled'}>${esc(t('desk.next'))}</button>`;
+          pager.firstElementChild.onclick=()=>refresh(page-1);
+          pager.lastElementChild.onclick=()=>refresh(page+1);
+        }
+      }
+    } catch(err){
+      if(request!==revision || !box.isConnected)return;
+      selected.clear(); renderBulk(); pager.replaceChildren();
+      box.innerHTML=`<div class="card table-empty" role="alert">${esc(t('desk.unavailable'))} <button class="btn btn-outline">${esc(t('error.retry'))}</button></div>`;
+      box.querySelector('button').onclick=()=>refresh(nextPage);
+    } finally { if(request===revision) box.removeAttribute('aria-busy'); }
   }
 
   async function openRequestTemplates() {
-    const [tpls, cfg] = await Promise.all([
-      api('/request-templates').catch(() => []),
-      api('/approvals/config').catch(() => ({ enabled: false })),
-    ]);
+    let tpls,cfg;
+    try { [tpls,cfg]=await Promise.all([api('/request-templates'),api('/approvals/config')]); }
+    catch(err){toast(err.message,'error');return;}
     const loaded = Array.isArray(tpls) ? tpls : [];
-    // Flatten a stored chain (which may carry legacy parallel groups) into an
-    // ordered list of single-approver step tokens for the drag-reorder builder.
-    const parseChain = (levels) => {
-      const out = [];
-      (levels || []).forEach((el) => {
-        if (el && typeof el === 'object' && Array.isArray(el.levels)) el.levels.forEach((x) => out.push(String(x)));
-        else if (el != null) out.push(String(el));
-      });
-      return out;
-    };
+    // Parallel steps move as one group, even when adjacent steps are reordered.
     const STEP_ICON = { manager: 'person', manager2: 'supervisor_account', department: 'apartment' };
     const stepMeta = (tok) => {
       if (tok === 'role:it') return { icon: 'groups', label: t('rt.itTeam') };
       if (tok.startsWith('emp:')) return { icon: 'account_balance', label: t('rt.specificPerson') };
-      return { icon: STEP_ICON[tok] || 'person', label: t('rt.' + tok) || tok };
+      return { icon: STEP_ICON[tok] || 'person', label: lvlLabel(tok) };
     };
     // One draggable step row. emp: steps carry an inline person picker + threshold.
     const stepRowHtml = (tok, threshold) => {
+      if(typeof tok==='object'){
+        return `<div class="rt-step" draggable="true" data-group="${esc(JSON.stringify(tok.levels))}">
+          <span class="rt-drag ms">drag_indicator</span><span class="rt-step-no"></span>
+          <span class="rt-step-label">${esc(tok.levels.map(lvlLabel).join(' · '))}</span>
+          <select class="rt-group-mode ops-select" aria-label="${esc(t('rt.chainLabel'))}">
+            ${['all','any'].map(m=>`<option value="${m}" ${m===tok.mode?'selected':''}>${esc(t(m==='all'?'rt.parAll':'rt.parAny'))}</option>`).join('')}
+          </select>
+          <button type="button" class="rt-step-del" aria-label="${esc(t('common.remove'))}"><span class="ms">close</span></button>
+        </div>`;
+      }
       const m = stepMeta(tok); const isEmp = tok.startsWith('emp:');
       return `<div class="rt-step" draggable="true" data-token="${esc(tok)}">
         <span class="rt-drag ms" title="${esc(t('rt.dragHint'))}">drag_indicator</span>
@@ -581,18 +761,18 @@ Views.tickets = async function (el, params = {}) {
         <span class="rt-step-ic" style="background:${isEmp ? 'var(--primary)' : 'var(--surface)'};color:${isEmp ? '#fff' : 'var(--primary)'}"><span class="ms ms-sm">${m.icon}</span></span>
         ${isEmp
           ? `<div class="rt-emp-host" data-empid="${esc(tok.slice(4))}"></div>
-             <input class="rt-emp-amt" type="number" min="0" step="0.01" value="${esc(threshold != null ? threshold : '')}" placeholder="${esc(t('rt.thresholdPh'))}" title="${esc(t('rt.amountThresholdHint'))}">`
+             <input class="rt-emp-amt" type="number" min="0" step="0.01" value="${esc(threshold != null ? threshold : '')}" placeholder="${esc(t('rt.thresholdPh').replace('₺', appCurrency()))}" title="${esc(t('rt.amountThresholdHint'))}">`
           : `<span class="rt-step-label">${esc(m.label)}</span>`}
         <button class="rt-step-del" type="button" title="${esc(t('common.remove') || 'Remove')}"><span class="ms ms-sm">close</span></button>
       </div>`;
     };
     const rowHtml = (tp) => {
-      const chain = parseChain((tp && tp.approvalLevels) || []);
+      const chain = tp?.approvalLevels || [];
       const threshold = (tp && tp.amountThreshold != null) ? tp.amountThreshold : '';
       return `<div class="rt-card" data-id="${esc((tp && tp.id) || '')}">
         <div class="rt-card-head">
           <div class="rt-field rt-grow"><label class="rt-lbl">${esc(t('rt.name'))}</label>
-            <input class="rt-name" placeholder="${esc(t('rt.namePh'))}" value="${esc((tp && tp.name) || '')}"></div>
+            <input class="rt-name" maxlength="160" placeholder="${esc(t('rt.namePh'))}" value="${esc((tp && tp.name) || '')}"></div>
           <div class="rt-field rt-cat-field"><label class="rt-lbl">${esc(t('tk.category'))}</label>
             <input class="rt-cat" placeholder="${esc(t('rt.catPh'))}" value="${esc((tp && tp.category) || '')}"></div>
           <label class="rt-toggle"><input type="checkbox" class="rt-en" ${(tp && tp.enabled !== false) ? 'checked' : ''}> ${esc(t('rt.enabled'))}</label>
@@ -627,6 +807,9 @@ Views.tickets = async function (el, params = {}) {
         </div>
         <p class="rt-off-warn" id="rt-off-warn"${cfg.enabled ? ' hidden' : ''}><span class="ms ms-sm">warning</span> ${esc(t('rt.approvalsOffWarn'))}</p>
         <p class="cell-sub rt-hint">${esc(t('rt.enableApprovalsSub'))} ${esc(t('rt.hint'))}</p>
+        <div class="ws-task">
+          ${['purchase','software','access'].map(k=>`<button type="button" class="btn btn-outline btn-sm" data-preset="${k}"><span class="ms">add</span>${esc(t('ws.'+k))}</button>`).join('')}
+        </div>
         <div id="rt-list">${(loaded.length ? loaded : [null]).map(rowHtml).join('')}</div>
         <button class="btn btn-outline btn-sm rt-add-btn" id="rt-add" type="button"><span class="ms ms-sm">add</span> ${esc(t('rt.add'))}</button>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
@@ -652,8 +835,9 @@ Views.tickets = async function (el, params = {}) {
           if (host._picker) return;
           host._picker = mountEmployeeSearchField(host, { name: 'rt-emp', placeholder: t('rt.finalApproverPh') });
           const empId = host.dataset.empid || '';
+
           if (empId) api('/employees/' + encodeURIComponent(empId))
-            .then((e) => { if (e) host._picker.setSelected({ id: e.id, fullName: e.fullName, department: e.department, email: e.email }); })
+            .then((e) => { if (e && !host._picker.getId() && !host.querySelector('input:focus')) host._picker.setSelected({ id: e.id, fullName: e.fullName, department: e.department, email: e.email }); })
             .catch(() => {});
         });
         // Drag-reorder: which step should the dragged one go before, given cursor Y.
@@ -702,20 +886,44 @@ Views.tickets = async function (el, params = {}) {
         [...listEl.querySelectorAll('.rt-card')].forEach(wireCard);
         wireDel(); mountPickers(); renumber();
 
+        ov.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>{
+          const kind=button.dataset.preset;
+          const name=t('ws.'+kind);
+          if([...listEl.querySelectorAll('.rt-name')].some(n=>n.value===name))return;
+          const levels={purchase:['manager'],software:['manager','role:it'],access:['department','role:it']};
+          listEl.insertAdjacentHTML('beforeend',rowHtml({name,category:name,approvalLevels:levels[kind],enabled:true}));
+          const card=listEl.lastElementChild;
+          wireCard(card);wireDel();mountPickers();renumber(card);
+          card.querySelector('.rt-name').focus();
+        });
         $('#rt-add', ov).addEventListener('click', () => {
           listEl.insertAdjacentHTML('beforeend', rowHtml(null));
           const card = listEl.lastElementChild; wireCard(card); wireDel(); mountPickers(); renumber(card);
         });
-        $('#rt-save', ov).addEventListener('click', async () => {
+        listEl.oninput=e=>{
+          if(!e.target.matches('.rt-emp-amt'))return;
+          e.target.closest('.rt-card').querySelectorAll('.rt-emp-amt').forEach(n=>{if(n!==e.target)n.value=e.target.value;});
+        };
+        $('#rt-save', ov).addEventListener('click', async event => {
+          const save=event.currentTarget;
+          const panel=$('.modal-body',ov);
+          const invalid=panel.querySelector('input:invalid');
+          if(invalid){ invalid.reportValidity();return; }
+          save.disabled=true;
+          panel.inert=true;
           try {
-            await api('/approvals/config', { method: 'PUT', body: { enabled: $('#rt-approvals-on', ov).checked, reminderDays: Number($('#rt-reminder-days', ov).value) || 0, escalateDays: Number($('#rt-escalate-days', ov).value) || 0 } });
             const rows = [...listEl.querySelectorAll('.rt-card')].map((r) => {
               // Steps in their on-screen (dragged) order → an ordered token chain.
               const steps = []; let amountThreshold = null;
               [...r.querySelectorAll('.rt-chain .rt-step')].forEach((s) => {
+                if(s.dataset.group){
+                  steps.push({levels:JSON.parse(s.dataset.group),mode:s.querySelector('select').value});
+                  return;
+                }
                 const tok = s.dataset.token;
                 if (tok && tok.startsWith('emp')) {
                   const host = s.querySelector('.rt-emp-host'); const empId = host && host._picker ? host._picker.getId() : null;
+                  if (!empId)throw new Error(t('desk.templateError'));
                   if (empId) {
                     steps.push('emp:' + empId);
                     const amtRaw = (s.querySelector('.rt-emp-amt').value || '').trim();
@@ -723,24 +931,39 @@ Views.tickets = async function (el, params = {}) {
                   }
                 } else if (tok) steps.push(tok);
               });
-              return { id: r.dataset.id || null, name: r.querySelector('.rt-name').value.trim(), description: r.querySelector('.rt-desc').value.trim(), category: r.querySelector('.rt-cat').value.trim(), approvalLevels: steps, amountThreshold, enabled: r.querySelector('.rt-en').checked };
+              const approvalLevels=steps;
+              if(steps.length>6)throw new Error(t('desk.templateError'));
+              return { id: r.dataset.id || null, name: r.querySelector('.rt-name').value.trim(), description: r.querySelector('.rt-desc').value.trim(), category: r.querySelector('.rt-cat').value.trim(), approvalLevels, amountThreshold, enabled: r.querySelector('.rt-en').checked };
             });
-            for (const orig of loaded) if (orig.id && !rows.find((x) => x.id === orig.id)) await api('/request-templates/' + orig.id, { method: 'DELETE' });
-            for (const row of rows) {
-              if (!row.name) continue;
-              if (row.id) await api('/request-templates/' + row.id, { method: 'PATCH', body: row });
-              else await api('/request-templates', { method: 'POST', body: row });
-            }
-            closeModal(); toast(t('tk.saved'), 'success');
-          } catch (err) { toast(err.message, 'error'); }
+            if(rows.some(r=>!r.name && (r.id||r.description||r.category||r.approvalLevels.length||r.enabled)))throw new Error(t('desk.templateError'));
+            const saved=await api('/request-templates',{
+              method:'PUT',
+              body:{
+                items:rows.filter(r=>r.name),
+                removed:loaded.filter(orig=>!rows.some(r=>r.id===orig.id)).map(orig=>orig.id),
+                approvals:{
+                  enabled:$('#rt-approvals-on',ov).checked,
+                  reminderDays:Number($('#rt-reminder-days',ov).value),
+                  escalateDays:Number($('#rt-escalate-days',ov).value),
+                }
+              }
+            });
+            templates=saved.filter(r=>r.enabled);
+            if(ov.isConnected)closeModal();toast(t('common.saved'),'success');
+          }catch(err){toast(err.message,'error');}
+          finally{save.disabled=false;panel.inert=false;}
         });
       },
     });
   }
 
   function openReport() {
-    const fmtH = (h) => (h == null ? '—' : (h >= 24 ? (h / 24).toFixed(1) + ' ' + t('tk.daysShort') : h + ' ' + t('tk.hoursShort')));
-    const pctTxt = (p) => (p == null ? '—' : '%' + p);
+    const number = new Intl.NumberFormat(i18nLang(), {maximumFractionDigits: 2});
+    const percent = new Intl.NumberFormat(i18nLang(), {style:'percent'});
+    const fmtH = h => h == null ? '—' : (h >= 24
+      ? number.format(Math.round(h / 2.4) / 10) + ' ' + t('tk.daysShort')
+      : number.format(h) + ' ' + t('tk.hoursShort'));
+    const pctTxt = p => p == null ? '—' : percent.format(p / 100);
     const metric = (label, val, sub) => `<div class="card card-pad metric">
       <div class="metric-top"><h3 class="card-title">${esc(label)}</h3></div>
       <div class="metric-value">${esc(String(val))}</div>${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ''}</div>`;
@@ -812,7 +1035,7 @@ Views.tickets = async function (el, params = {}) {
           ${metric(t('tk.reportOpened'), rep.volume.opened, `${rep.volume.openedIncidents} ${tkTypeLabel('incident')} · ${rep.volume.openedRequests} ${tkTypeLabel('request')}`)}
           ${metric(t('tk.reportResolved'), rep.volume.resolved)}
           ${metric(t('tk.reportClosed'), rep.volume.closed)}
-          ${metric(t('tk.csat'), rep.csat.avg != null ? rep.csat.avg + ' / 5' : '—', `${rep.csat.count} ${t('tk.votes')}`)}
+          ${metric(t('tk.csat'), rep.csat.avg != null ? number.format(rep.csat.avg) + ' / 5' : '—', `${rep.csat.count} ${t('tk.votes')}`)}
         </div>
         <h3 class="tkr-h">${esc(t('tk.reportTrend'))}</h3>
         ${trendChart(rep.trend)}
@@ -838,8 +1061,9 @@ Views.tickets = async function (el, params = {}) {
         <div class="table-wrap"><table class="data">
           <thead><tr><th>${esc(t('tk.assignee'))}</th><th>${esc(t('tk.reportResolved'))}</th><th>${esc(t('tk.reportClosed'))}</th><th>${esc(t('tk.reportAvgRes'))}</th><th>${esc(t('tk.slaCompliance'))}</th><th>${esc(t('tk.csat'))}</th></tr></thead>
           <tbody>${rep.agents.length ? rep.agents.map((a) => `<tr data-agent="${esc(a.userId || '')}" style="cursor:pointer">
-            <td class="cell-title">${esc(a.agent)} <span class="ms ms-sm" style="vertical-align:-3px;color:var(--on-surface-variant)">chevron_right</span></td><td>${a.resolved}</td><td>${a.closed}</td>
-            <td>${fmtH(a.avgResolutionHours)}</td><td>${pctTxt(a.slaCompliance)}</td><td>${a.csatAvg != null ? a.csatAvg + ' / 5' : '—'}</td></tr>`).join('')
+            <td><button class="attn-link" style="margin:0;color:var(--primary)">${esc(a.agent)}<span class="ms ms-sm" aria-hidden="true">chevron_right</span></button></td><td>${a.resolved}</td><td>${a.closed}</td>
+            <td>${fmtH(a.avgResolutionHours)}</td><td>${pctTxt(a.slaCompliance)}<div class="cell-sub">${a.slaMeasured ?? '—'} / ${a.resolved}</div></td>
+            <td>${a.csatAvg != null ? number.format(a.csatAvg) + ' / 5' : '—'}<div class="cell-sub">${a.votes ?? 0} ${esc(t('tk.votes'))}</div></td></tr>`).join('')
             : `<tr><td colspan="6" class="table-empty">${esc(t('tk.none'))}</td></tr>`}</tbody>
         </table></div>`;
     };
@@ -891,8 +1115,8 @@ Views.tickets = async function (el, params = {}) {
     };
 
     const exportAgents = (rep) => {
-      const rows = [['Agent', 'Resolved', 'Closed', 'AvgResolutionHours', 'SLACompliance%', 'CSATAvg']];
-      rep.agents.forEach((a) => rows.push([a.agent, a.resolved, a.closed, a.avgResolutionHours ?? '', a.slaCompliance ?? '', a.csatAvg ?? '']));
+      const rows = [['Agent', 'Resolved', 'Closed', 'AvgResolutionHours', 'SLACompliance%', 'CSATAvg', 'SLAMeasured', 'CSATVotes']];
+      rep.agents.forEach((a) => rows.push([a.agent, a.resolved, a.closed, a.avgResolutionHours ?? '', a.slaCompliance ?? '', a.csatAvg ?? '', a.slaMeasured, a.votes]));
       const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n');
       downloadTextFile(`ticket-report-${rep.from}_${rep.to}.csv`, csv);
     };
@@ -919,13 +1143,19 @@ Views.tickets = async function (el, params = {}) {
           <div class="table-wrap"><table class="data">
             <thead><tr><th>#</th><th>${esc(t('tk.subject'))}</th><th>${esc(t('tk.priorityCol'))}</th><th>${esc(t('tk.reportAvgRes'))}</th><th>SLA</th><th>${esc(t('tk.csat'))}</th><th>${esc(t('tk.reportResolved'))}</th></tr></thead>
             <tbody>${resolvedRows || `<tr><td colspan="7" class="table-empty">${esc(t('tk.none'))}</td></tr>`}</tbody></table></div>
+          ${data.closed?.length ? `<details class="report-closed">
+            <summary>${esc(t('tk.reportClosed'))} · ${data.closed.length}</summary>
+            ${data.closed.map(r => `<button class="btn btn-outline" data-open="${esc(r.id)}">
+              <span class="mono">${esc(r.number)}</span> ${esc(r.subject)} <small>${esc(fmtDateTime(r.closedAt))}</small>
+            </button>`).join('')}
+          </details>` : ''}
           <h3 class="tkr-h">${esc(t('tk.reportAgentOpen'))} <span class="pill pill-amber">${data.open.length}</span></h3>
           <div class="table-wrap"><table class="data">
             <thead><tr><th>#</th><th>${esc(t('tk.subject'))}</th><th>${esc(t('tk.priorityCol'))}</th><th>${esc(t('tk.statusCol'))}</th><th>${esc(t('tk.createdCol'))}</th></tr></thead>
             <tbody>${openRows || `<tr><td colspan="5" class="table-empty">${esc(t('tk.none'))}</td></tr>`}</tbody></table></div>`,
         foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
         onMount(ov) {
-          ov.querySelectorAll('tr[data-open]').forEach((tr) => tr.addEventListener('click', () => {
+          ov.querySelectorAll('tr[data-open], .report-closed [data-open]').forEach((tr) => tr.addEventListener('click', () => {
             // Stacked with a way back: the manager is going through a list,
             // not leaving the report.
             if (tr.dataset.open) openTicket(tr.dataset.open, { back: true });
@@ -1009,7 +1239,7 @@ Views.tickets = async function (el, params = {}) {
         ${d.csat.byAgent.length ? `<div class="table-wrap"><table class="data">
           <thead><tr><th>${esc(t('tk.assignee'))}</th><th>${esc(t('tk.repVotes'))}</th><th>${esc(t('tk.repAvg'))}</th><th>${esc(t('tk.repLow'))}</th></tr></thead>
           <tbody>${d.csat.byAgent.map((r) => `<tr><td class="cell-title">${esc(r.key)}</td><td>${r.votes}</td>
-            <td>${r.avg == null ? '—' : r.avg + ' / 5'}</td><td>${r.low || '—'}</td></tr>`).join('')}</tbody></table></div>`
+            <td>${r.avg == null ? '—' : number.format(r.avg) + ' / 5'}</td><td>${r.low || '—'}</td></tr>`).join('')}</tbody></table></div>`
           : `<p class="cell-sub">${esc(t('tk.none'))}</p>`}` : ''}
 
         ${has('inventory') ? `
@@ -1021,13 +1251,16 @@ Views.tickets = async function (el, params = {}) {
         </div>` : ''}`;
     };
 
+    let summaryVersion=0, advancedVersion=0;
     const loadAdvanced = async (ov, key) => {
+      const request=++advancedVersion;
       const box = $('#tkr-adv', ov);
       const [from, to] = key.split('_');
       box.innerHTML = `<p class="cell-sub">${esc(t('common.loading') || '…')}</p>`;
       const d = await api(`/tickets/report/advanced?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
         .catch(() => null);
-      if (!d) { box.innerHTML = `<p class="cell-sub">—</p>`; return; }
+      if(request!==advancedVersion||!box.isConnected)return;
+      if (!d) { box.textContent=t('common.error');return; }
       box.innerHTML = renderAdvanced(d);
       $('#tkr-xlsx', box)?.addEventListener('click', async (e) => {
         const b = e.currentTarget;
@@ -1038,12 +1271,14 @@ Views.tickets = async function (el, params = {}) {
       });
     };
 
-    const load = async (ov) => {
-      const from = $('#tkr-from', ov).value; const to = $('#tkr-to', ov).value;
+    const load = async (ov, range) => {
+      const request=++summaryVersion;
+      const [from,to]=range.split('_');
       const box = $('#tkr-body', ov);
       box.innerHTML = `<p class="cell-sub">${esc(t('common.loading') || '…')}</p>`;
       const rep = await api(`/tickets/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).catch(() => null);
-      if (!rep) { box.innerHTML = `<p class="cell-sub">—</p>`; return; }
+      if(request!==summaryVersion||!box.isConnected)return;
+      if (!rep) { box.textContent=t('common.error');return; }
       box.innerHTML = renderReport(rep);
       $('#tkr-csv', ov)?.addEventListener('click', () => exportAgents(rep));
       $('#tkr-sla-csv', ov)?.addEventListener('click', async (e) => {
@@ -1071,8 +1306,11 @@ Views.tickets = async function (el, params = {}) {
         <div id="tkr-adv" class="hidden"></div>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
-        $('#tkr-from', ov).value = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
-        $('#tkr-to', ov).value = new Date().toISOString().slice(0, 10);
+        $('#tkr-from', ov).value = new Date(Date.parse(localDay())-29*86400000).toISOString().slice(0,10);
+        $('#tkr-to', ov).value = localDay();
+        const from=$('#tkr-from',ov),to=$('#tkr-to',ov);
+        from.required=to.required=true;
+        let applied=from.value+'_'+to.value;
         let tab = 'summary';
         let advLoadedFor = null;   // the range the advanced tab currently shows
         const paint = () => {
@@ -1083,7 +1321,7 @@ Views.tickets = async function (el, params = {}) {
         // The advanced tab is several extra queries, so it is fetched when it is
         // first opened and re-fetched only when the range actually moves.
         const wantAdv = () => {
-          const key = $('#tkr-from', ov).value + '_' + $('#tkr-to', ov).value;
+          const key = applied;
           if (advLoadedFor === key) return;
           advLoadedFor = key;
           loadAdvanced(ov, key);
@@ -1093,12 +1331,16 @@ Views.tickets = async function (el, params = {}) {
           if (tab === 'advanced') wantAdv();
         }));
         $('#tkr-apply', ov).addEventListener('click', () => {
-          load(ov);
+          if(!from.reportValidity()||!to.reportValidity())return;
+          if(from.value>to.value){toast(t('crb.dateOrder'),'error');return;}
+          applied=from.value+'_'+to.value;
+          advancedVersion++;
+          load(ov,applied);
           advLoadedFor = null;
           if (tab === 'advanced') wantAdv();
         });
         paint();
-        load(ov);
+        load(ov,applied);
       },
     });
   }
@@ -1106,32 +1348,59 @@ Views.tickets = async function (el, params = {}) {
   async function openSlaEditor() {
     const cfg = await api('/tickets/sla').catch(() => null);
     if (!cfg) { toast(t('common.error') || 'Error', 'error'); return; }
-    const row = (p) => `<tr>
-      <td>${pill(TK_PRIORITY_PILL[p], tkPriorityLabel(p))}</td>
-      <td><input type="number" min="1" max="100000" id="sla-${p}-resp" value="${esc(cfg[p].responseMins)}" style="width:110px"></td>
-      <td><input type="number" min="1" max="100000" id="sla-${p}-res" value="${esc(cfg[p].resolveMins)}" style="width:110px"></td>
-    </tr>`;
+    const field = (p, key, label, value) => `<label>
+      <span>${esc(t(label))} (${esc(t('tk.mins'))})</span>
+      <input type="number" required min="1" step="1" max="100000" id="sla-${p}-${key}" value="${esc(value)}">
+      <output for="sla-${p}-${key}"></output></label>`;
     openModal({
-      title: t('tk.slaSettings'),
-      body: `<p class="cell-sub" style="margin:0 0 12px">${esc(t('tk.slaHint'))}</p>
-        <table class="data"><thead><tr>
-          <th>${esc(t('tk.priorityCol'))}</th>
-          <th>${esc(t('tk.sla.response'))} <span class="cell-sub">(${esc(t('tk.mins'))})</span></th>
-          <th>${esc(t('tk.sla.resolution'))} <span class="cell-sub">(${esc(t('tk.mins'))})</span></th>
-        </tr></thead><tbody>${TK_PRIORITY.map(row).join('')}</tbody></table>`,
-      foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
-             <button class="btn btn-primary" id="sla-save">${esc(t('common.save'))}</button>`,
-      onMount(ov) {
-        $('#sla-save', ov).addEventListener('click', async () => {
-          const body = {};
-          TK_PRIORITY.forEach((p) => { body[p] = {
-            responseMins: Number($(`#sla-${p}-resp`, ov).value),
-            resolveMins: Number($(`#sla-${p}-res`, ov).value),
-          }; });
-          try { await api('/tickets/sla', { method: 'PUT', body }); closeModal(); toast(t('tk.saved'), 'success'); refresh(); }
-          catch (err) { toast(err.message, 'error'); }
-        });
-      },
+      title:t('tk.slaSettings'), icon:'schedule', wide:true,
+      body:`<div class="desk-sla">
+        <div class="desk-info"><span class="ms">timer</span><div><strong>${esc(t('desk.clock'))}</strong>
+          <p>${esc(t('tk.slaHint'))}</p></div></div>
+        ${[...TK_PRIORITY].reverse().map(p=>`<section>
+          <div>${pill(TK_PRIORITY_PILL[p],tkPriorityLabel(p))}</div>
+          ${field(p,'resp','tk.sla.response',cfg[p].responseMins)}
+          ${field(p,'res','tk.sla.resolution',cfg[p].resolveMins)}
+        </section>`).join('')}
+        <div role="alert" class="form-error"></div></div>`,
+      foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+        <button class="btn btn-primary" id="sla-save">${esc(t('common.save'))}</button>`,
+      onMount(ov){
+        const save=$('#sla-save',ov);
+        const duration = mins => [ [Math.floor(mins/1440),'day'], [Math.floor(mins/60)%24,'hour'], [mins%60,'minute'] ]
+          .filter(([n])=>n>0).map(([n,unit])=>new Intl.NumberFormat(i18nLang(),{style:'unit',unit,unitDisplay:'short'}).format(n)).join(' ');
+        function validate(){
+          const body={};
+          let valid=true;
+          for(const p of TK_PRIORITY){
+            const first=$(`#sla-${p}-resp`,ov), last=$(`#sla-${p}-res`,ov);
+            const responseMins=first.valueAsNumber,resolveMins=last.valueAsNumber;
+            body[p]={responseMins,resolveMins};
+            for(const field of [first,last]){
+              const ok=field.validity.valid && !(responseMins>resolveMins);
+              field.setAttribute('aria-invalid',String(!ok));
+              field.nextElementSibling.textContent=ok ? duration(field.valueAsNumber) : '—';
+              if(!ok)valid=false;
+            }
+          }
+          $('.desk-sla .form-error',ov).textContent=valid?'':t('desk.badMinutes');
+          save.disabled=!valid;
+          return valid?body:null;
+        }
+        const panel=$('.desk-sla',ov);
+        panel.oninput=validate;
+        validate();
+        save.onclick=async()=>{
+          const body=validate();
+          if(!body)return;
+          save.disabled=true;panel.inert=true;
+          try{
+            await api('/tickets/sla',{method:'PUT',body});
+            if(ov.isConnected)closeModal();
+            toast(t('common.saved'),'success');
+          }catch(err){toast(err.message,'error');save.disabled=false;panel.inert=false;}
+        };
+      }
     });
   }
 
@@ -1189,7 +1458,7 @@ Views.tickets = async function (el, params = {}) {
     const cell = (from, to) => {
       if (from === to) return '<td class="wf-cell wf-self">·</td>';
       const on = state[from].has(to);
-      return `<td class="wf-cell"><label class="wf-chk"><input type="checkbox" data-from="${from}" data-to="${to}" ${on ? 'checked' : ''}><span></span></label></td>`;
+      return `<td class="wf-cell"><label class="wf-chk"><input type="checkbox" aria-label="${esc(tkStatusLabel(from))} → ${esc(tkStatusLabel(to))}" data-from="${from}" data-to="${to}" ${on ? 'checked' : ''}><span></span></label></td>`;
     };
     const matrix = `<table class="wf-matrix"><thead><tr>
         <th class="wf-corner">${esc(t('wf.fromTo'))}</th>
@@ -1202,18 +1471,23 @@ Views.tickets = async function (el, params = {}) {
       </tbody></table>`;
 
     openModal({
-      title: t('wf.title'),
-      wide: true,
+      title: t('wf.title'), icon:'account_tree',
+      xwide: true,
       body: `<p class="cell-sub" style="margin:0 0 12px">${esc(t('wf.hint'))}</p>
-        <div class="wf-graph-scroll"><div id="wf-graph">${wfGraph(statuses, wf.transitions)}</div></div>
-        <p class="cell-sub" style="margin:14px 0 6px">${esc(t('wf.matrixHint'))}</p>
-        <div style="overflow-x:auto">${matrix}</div>
+        <div id="wf-review" role="status"></div>
+        <details class="desk-graph"><summary>${esc(t('desk.transitions'))}</summary><div class="wf-graph-scroll"><div id="wf-graph"></div></div></details>
+        <p class="cell-sub wf-desktop" style="margin:14px 0 6px">${esc(t('wf.matrixHint'))}</p>
+        <div class="wf-desktop" style="overflow-x:auto">${matrix}</div>
+        <div class="wf-compact">
+          <label for="wf-from">${esc(t('wf.fromTo'))}</label><select id="wf-from"  aria-label="${esc(t('wf.fromTo'))}">${statuses.map(key=>`<option value="${key}">${esc(tkStatusLabel(key))}</option>`).join('')}</select>
+          <div id="wf-to"></div>
+        </div>
         <p class="cell-sub" style="margin:10px 0 0"><span class="wf-req">*</span> ${esc(t('wf.needsExit'))}</p>
         <div class="wf-auto">
           <div class="wf-auto-head"><span class="ms">bolt</span> ${esc(t('wf.autoTitle'))}</div>
           <label class="wf-auto-row">
             <span>${esc(t('wf.autoClosePre'))}</span>
-            <input type="number" id="wf-autoclose" min="0" max="365" step="1" value="${esc(wf.autoCloseResolvedDays || 0)}">
+            <input type="number" id="wf-autoclose" required min="0" max="365" step="1" value="${esc(wf.autoCloseResolvedDays || 0)}">
             <span>${esc(t('wf.autoClosePost'))}</span>
           </label>
           <p class="cell-sub" style="margin:6px 0 0">${esc(t('wf.autoCloseHint'))}</p>
@@ -1223,21 +1497,61 @@ Views.tickets = async function (el, params = {}) {
              <button class="btn btn-primary" id="wf-save">${esc(t('common.save'))}</button>`,
       onMount(ov) {
         const toObj = () => { const o = {}; statuses.forEach((s) => { o[s] = [...state[s]]; }); return o; };
-        const redraw = () => { $('#wf-graph', ov).innerHTML = wfGraph(statuses, toObj()); };
+        const days=$('#wf-autoclose',ov);
+        const save=$('#wf-save',ov);
+        const fromSelect=$('#wf-from',ov);
+        function compact(){
+          const from=fromSelect.value;
+          $('#wf-to',ov).innerHTML=statuses.filter(k=>k!==from).map(to=>`<label><input type="checkbox" data-destination="${to}" ${state[from].has(to)?'checked':''}> ${esc(tkStatusLabel(to))}</label>`).join('');
+        }
+        fromSelect.onchange=compact;
+        $('#wf-to',ov).onchange=e=>{
+          const dest=e.target.dataset.destination;
+          const box=ov.querySelector(`.wf-matrix [data-from="${fromSelect.value}"][data-to="${dest}"]`);
+          box.checked=e.target.checked;
+          box.dispatchEvent(new Event('change'));
+          ov.querySelector(`[data-destination="${dest}"]`)?.focus({preventScroll:true});
+        };
+        const redraw=()=>{
+          compact();
+          $('#wf-graph',ov).innerHTML=wfGraph(statuses,toObj());
+          const reachable=new Set(WF_TERMINAL);
+          for(let previous=-1;previous!==reachable.size;){
+            previous=reachable.size;
+            for(const from of statuses) if([...state[from]].some(to=>reachable.has(to)))reachable.add(from);
+          }
+          const blocked=statuses.filter(s=>!reachable.has(s));
+          const problem=blocked.length ? t('desk.blocked').replace('{states}',blocked.map(tkStatusLabel).join(', '))
+            : !days.validity.valid ? t('desk.days')
+            : days.valueAsNumber && !state.resolved.has('closed') ? t('desk.autoConflict') : '';
+          const review=$('#wf-review',ov);
+          review.textContent=problem||t('desk.flowOk');
+          review.classList.toggle('invalid',!!problem);
+          save.disabled=!!problem;
+          ov.querySelectorAll('.wf-matrix tbody tr').forEach((tr,i)=>tr.classList.toggle('invalid',blocked.includes(statuses[i])));
+        };
+        days.oninput=redraw;
+        redraw();
         ov.querySelectorAll('.wf-matrix input[type=checkbox]').forEach((c) => c.addEventListener('change', (e) => {
           const { from, to } = e.target.dataset;
           if (e.target.checked) state[from].add(to); else state[from].delete(to);
           redraw();
         }));
         $('#wf-save', ov).addEventListener('click', async () => {
-          const autoCloseResolvedDays = Math.max(0, Math.min(365, Number($('#wf-autoclose', ov).value) || 0));
+          const autoCloseResolvedDays=days.valueAsNumber;
+          save.disabled=true;
+          const form=$('.modal-body',ov);
+          form.inert=true;
+          $('#wf-reset',ov).disabled=true;
           try { await api('/tickets/workflow', { method: 'PUT', body: { transitions: toObj(), autoCloseResolvedDays } });
-            closeModal(); toast(t('tk.saved'), 'success'); }
-          catch (err) { toast(err.message, 'error'); }
+            transitions=toObj();
+            if(ov.isConnected)closeModal(); toast(t('common.saved'), 'success'); }
+          catch(err){form.inert=false;save.disabled=false;$('#wf-reset',ov).disabled=false;toast(err.message,'error');}
         });
         // Reset repopulates the matrix to the built-in defaults locally; nothing is
         // persisted until Save, so Cancel still discards it.
         $('#wf-reset', ov).addEventListener('click', () => {
+          days.value=0;
           const def = wf.defaults || {};
           statuses.forEach((s) => { state[s] = new Set(def[s] || []); });
           ov.querySelectorAll('.wf-matrix input[type=checkbox]').forEach((c) => {
@@ -1263,11 +1577,14 @@ Views.tickets = async function (el, params = {}) {
   const TR_LEVELS = ['low', 'medium', 'high'];
 
   async function openRulesEditor() {
+    const tree = Auth.canIamOp('employee','read') ? await api('/org/tree').catch(()=>null) : null;
+    const balances = [{v:'balance:helpdesk',l:t('ws.balance')+' · Helpdesk'},
+      ...(tree?.departments || []).flatMap(d=>d.teams.map(tm=>({v:'balance:'+tm.id,l:t('ws.balance')+' · '+d.name+' / '+tm.name})))];
     const saved = await api('/tickets/rules').catch(() => null);
     if (!saved) { toast(t('common.error') || 'Error', 'error'); return; }
     let rules = Array.isArray(saved) ? saved : [];
 
-    const sel = (opts, cur, blank) => (blank ? `<option value="">${esc(blank)}</option>` : '')
+    const sel = (opts, cur, blank) => (cur && !opts.some(o=>o.v===cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : '') + (blank ? `<option value="">${esc(blank)}</option>` : '')
       + opts.map((o) => `<option value="${esc(o.v)}"${o.v === cur ? ' selected' : ''}>${esc(o.l)}</option>`).join('');
     const fieldOpts = () => TR_FIELDS.map((f) => ({ v: f, l: t('atr.field.' + f) }));
     const opOpts = () => TR_OPS.map((o) => ({ v: o, l: t('atr.op.' + o) }));
@@ -1306,6 +1623,7 @@ Views.tickets = async function (el, params = {}) {
           <div class="tr-sec-head"><span class="ms ms-sm">filter_alt</span> ${esc(t('atr.when'))}
             <select class="tr-match ops-select tr-match-sel">${sel([{ v: 'all', l: t('atr.matchAll') }, { v: 'any', l: t('atr.matchAny') }], r && r.matchAll === false ? 'any' : 'all')}</select>
           </div>
+          <label class="rt-toggle"><input type="checkbox" class="tr-every" ${r && !r.conditions?.length ? 'checked':''}> ${esc(t('desk.allRules'))}</label>
           <div class="tr-conds">${conds.map(condRow).join('')}</div>
           <button type="button" class="btn btn-outline btn-sm tr-c-add"><span class="ms ms-sm">add</span> ${esc(t('atr.addCondition'))}</button>
         </div>
@@ -1322,7 +1640,7 @@ Views.tickets = async function (el, params = {}) {
             <div class="rt-field"><label class="rt-lbl">${esc(t('tk.urgency'))}</label>
               <select class="tr-a-urg ops-select">${sel(levelOpts(), a.setUrgency || '', t('atr.noChange'))}</select></div>
             <div class="rt-field rt-grow"><label class="rt-lbl">${esc(t('tk.assignee'))}</label>
-              <select class="tr-a-asg ops-select">${sel(agentOpts(), a.setAssigneeUserId || '', t('atr.noChange'))}</select></div>
+              <select class="tr-a-asg ops-select">${sel([...balances,...agentOpts()], a.balanceTeam?'balance:'+a.balanceTeam:a.setAssigneeUserId || '', t('atr.noChange'))}</select></div>
           </div>
           <div class="rt-field tr-note-field"><label class="rt-lbl">${esc(t('atr.addNote'))}</label>
             <textarea class="tr-a-note" rows="2" maxlength="2000" placeholder="${esc(t('atr.addNotePh'))}">${esc(a.addNote || '')}</textarea></div>
@@ -1344,7 +1662,8 @@ Views.tickets = async function (el, params = {}) {
       if (val('.tr-a-prio')) actions.setPriority = val('.tr-a-prio');
       if (val('.tr-a-imp')) actions.setImpact = val('.tr-a-imp');
       if (val('.tr-a-urg')) actions.setUrgency = val('.tr-a-urg');
-      if (val('.tr-a-asg')) actions.setAssigneeUserId = val('.tr-a-asg');
+      if (val('.tr-a-asg').startsWith('balance:')) actions.balanceTeam = val('.tr-a-asg').slice(8);
+      else if (val('.tr-a-asg')) actions.setAssigneeUserId = val('.tr-a-asg');
       if (val('.tr-a-note')) actions.addNote = val('.tr-a-note');
       return {
         id: el2.dataset.id || null,
@@ -1352,11 +1671,11 @@ Views.tickets = async function (el, params = {}) {
         enabled: el2.querySelector('.tr-enabled').checked,
         matchAll: val('.tr-match') !== 'any',
         stopOnMatch: el2.querySelector('.tr-stop').checked,
-        conditions: [...el2.querySelectorAll('.tr-cond')].map((c) => ({
+        conditions: el2.querySelector('.tr-every').checked ? [] : [...el2.querySelectorAll('.tr-cond')].map((c) => ({
           field: c.querySelector('.tr-c-field').value,
           op: c.querySelector('.tr-c-op').value,
           value: c.querySelector('.tr-c-val').value.trim(),
-        })).filter((c) => TR_VALUELESS.has(c.op) || c.value),
+        })),
         actions,
       };
     });
@@ -1380,13 +1699,34 @@ Views.tickets = async function (el, params = {}) {
             <input id="tr-t-email" placeholder="${esc(t('atr.testEmailPh'))}" maxlength="200">
           </div>
           <textarea id="tr-t-body" rows="2" placeholder="${esc(t('atr.testBodyPh'))}" maxlength="2000" style="width:100%;margin-top:8px"></textarea>
-          <button class="btn btn-outline btn-sm" id="tr-test" type="button" style="margin-top:8px"><span class="ms ms-sm">play_arrow</span> ${esc(t('atr.runTest'))}</button>
+          <div class="tr-test-grid">
+            <select data-sample="type" aria-label="${esc(t('tk.type'))}"><option value="incident">${esc(tkTypeLabel('incident'))}</option><option value="request">${esc(tkTypeLabel('request'))}</option></select>
+            ${['category','requesterName','requesterDepartment','templateName'].map(k=>`<input data-sample="${k}" aria-label="${esc(t('atr.field.'+k))}" placeholder="${esc(t('atr.field.'+k))}">`).join('')}
+          </div>
+          <button class="btn btn-outline btn-sm" id="tr-test"  type="button" style="margin-top:8px"><span class="ms ms-sm">play_arrow</span> ${esc(t('atr.runTest'))}</button>
           <div id="tr-test-out" class="tr-test-out"></div>
         </div>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
              <button class="btn btn-primary" id="tr-save">${esc(t('common.save'))}</button>`,
       onMount(ov) {
         const list = $('#tr-list', ov);
+        let testVersion=0;
+        function invalidateTest(){
+          testVersion++;
+          $('#tr-test-out',ov).replaceChildren();
+          for(const el of list.querySelectorAll('.tr-card')){
+            const every=el.querySelector('.tr-every').checked;
+            el.querySelectorAll('.tr-conds,.tr-c-add,.tr-match').forEach(n=>n.hidden=every);
+          }
+        }
+        invalidateTest();
+        ov.addEventListener('input',invalidateTest);
+        ov.addEventListener('click',e=>{if(e.target.closest('.tr-del,.tr-c-add,.tr-c-del,#tr-add'))invalidateTest();});
+        const draftRules=()=>{
+          const items=collect(ov).filter(r=>r.id||r.name||Object.keys(r.actions).length||r.conditions.some(c=>c.value||TR_VALUELESS.has(c.op)));
+          if(items.some(r=>r.conditions.some(c=>!TR_VALUELESS.has(c.op)&&!c.value)))throw new Error(t('desk.ruleError'));
+          return items;
+        };
         // One delegated listener for the whole editor: rows and cards come and go,
         // so per-node wiring would have to be redone on every add.
         list.addEventListener('click', (e) => {
@@ -1421,30 +1761,35 @@ Views.tickets = async function (el, params = {}) {
 
         $('#tr-test', ov).addEventListener('click', async () => {
           const out = $('#tr-test-out', ov);
+          const current=++testVersion;
           const sample = {
             subject: $('#tr-t-subject', ov).value,
             description: $('#tr-t-body', ov).value,
             source: $('#tr-t-source', ov).value,
             requesterEmail: $('#tr-t-email', ov).value,
+            ...Object.fromEntries([...ov.querySelectorAll('[data-sample]')].map(n=>[n.dataset.sample,n.value])),
           };
           try {
             // Test the UNSAVED draft, so a rule can be tried before committing it.
-            const res = await api('/tickets/rules/test', { method: 'POST', body: { sample, items: collect(ov) } });
+            const res = await api('/tickets/rules/test', { method: 'POST', body: { sample, items: draftRules() } });
+            if(current!==testVersion)return;
             const acts = Object.entries(res.actions || {});
             out.innerHTML = res.matched.length
               ? `<div class="tr-test-hit"><strong>${esc(t('atr.testMatched'))}:</strong> ${res.matched.map((m) => `<span class="pill pill-emerald">${esc(m.name)}</span>`).join(' ')}</div>`
                 + (acts.length ? `<ul class="tr-test-acts">${acts.map(([k, v]) => `<li>${esc(t('atr.act.' + k) || k)}: <strong>${esc(String(v))}</strong></li>`).join('')}</ul>` : '')
               : `<div class="cell-sub">${esc(t('atr.testNoMatch'))}</div>`;
-          } catch (err) { out.innerHTML = `<div class="cell-sub" style="color:var(--rose-600)">${esc(err.message)}</div>`; }
+          } catch (err) { if(current!==testVersion)return; out.innerHTML = `<div class="cell-sub" style="color:var(--rose-600)">${esc(err.message)}</div>`; }
         });
 
         $('#tr-save', ov).addEventListener('click', async () => {
-          const items = collect(ov).filter((r) => r.name || Object.keys(r.actions).length);
           try {
+            const items=draftRules();
+            $('#tr-save',ov).disabled=true;
+            $('.modal-body',ov).inert=true;
             rules = await api('/tickets/rules', { method: 'PUT', body: { items } });
-            closeModal();
-            toast(t('tk.saved'), 'success');
-          } catch (err) { toast(err.message, 'error'); }
+            if(ov.isConnected)closeModal();
+            toast(t('common.saved'), 'success');
+          } catch (err) { $('#tr-save',ov).disabled=false; $('.modal-body',ov).inert=false;toast(err.message, 'error'); }
         });
       },
     });
@@ -1481,19 +1826,31 @@ Views.tickets = async function (el, params = {}) {
           try {
             const saved = await api('/tickets/canned', { method: 'PUT', body: { items } });
             canned = Array.isArray(saved) ? saved : items;
-            closeModal(); toast(t('tk.saved'), 'success');
+            closeModal(); toast(t('common.saved'), 'success');
           } catch (err) { toast(err.message, 'error'); }
         });
       },
     });
   }
 
-  function openCreate() {
+  async function openCreate() {
+    const trigger=$('#tk-new',el);
+    trigger.disabled=true;
+    const [emps,assets,config]=await Promise.all([getPeople(),getAssets(),
+      api('/approvals/config').catch(()=>null)]);
+    if(!config){trigger.disabled=false;toast(t('common.error'),'error');return;}
+    const choices=templates.map(tp=>{
+      const approvalLevels=config.enabled?tp.approvalLevels||[]:[];
+      const fixed=approvalLevels.some(step=>typeof step==='string'&&step.startsWith('emp:'));
+      return {...tp,approvalLevels,amountThreshold:fixed?tp.amountThreshold:null};
+    });
+    trigger.disabled=false;
+    if(!trigger.isConnected)return;
     openModal({
-      title: t('tk.new'),
-      wide: true,
+      title: t('tk.new'), icon:'add_task',
+      xwide: true,
       body: `<div class="tkc">
-        <div class="tkc-grp">
+        <div class="tkc-grp"><h4 class="full"><span class="ms">person</span>${esc(t('desk.context'))}</h4>
           <div class="form-field full"><label>${esc(t('tk.requester'))}</label>
             <div id="tk-c-requester-host"></div>
             <div class="cell-sub" id="tk-c-requester-hint">${esc(t('tk.requesterHint'))}</div></div>
@@ -1502,17 +1859,17 @@ Views.tickets = async function (el, params = {}) {
             <div class="cell-sub" id="tk-c-asset-scope"></div></div>
         </div>
 
-        <div class="tkc-grp">
+        <div class="tkc-grp tkc-details"><h4 class="full"><span class="ms">description</span>${esc(t('desk.detail'))}</h4>
           <div class="form-field full tkc-subject"><label>${esc(t('tk.subject'))} *</label>
-            <input id="tk-c-subject" maxlength="300" placeholder="${esc(t('mtk.subjectPh'))}"></div>
+            <input id="tk-c-subject" required maxlength="300" placeholder="${esc(t('mtk.subjectPh'))}"></div>
           <div class="form-field full"><label>${esc(t('tk.description'))}</label>
-            <textarea id="tk-c-desc" rows="4" placeholder="${esc(t('mtk.descPh'))}"></textarea></div>
+            <textarea id="tk-c-desc" maxlength="8000" rows="6" placeholder="${esc(t('mtk.descPh'))}"></textarea></div>
         </div>
 
-        <div class="tkc-grp tkc-class">
+        <div class="tkc-grp tkc-class"><h4 class="full"><span class="ms">tune</span>${esc(t('desk.routing'))}</h4>
           ${templates.length ? `<div class="form-field span2"><label>${esc(t('tk.template'))}</label>
             <div id="tk-c-tpl-host"></div></div>` : ''}
-          <div class="form-field" id="tk-c-type-wrap"><label>${esc(t('tk.type'))}</label>
+          <div class="form-field full" id="tk-c-type-wrap"><label>${esc(t('tk.type'))}</label>
             <select id="tk-c-type"><option value="incident">${esc(tkTypeLabel('incident'))}</option><option value="request">${esc(tkTypeLabel('request'))}</option></select></div>
           ${templates.length ? `<div class="cell-sub full" id="tk-c-tpl-hint"></div>` : ''}
           <div class="form-field"><label>${esc(t('tk.impact'))}</label>
@@ -1520,9 +1877,10 @@ Views.tickets = async function (el, params = {}) {
           <div class="form-field"><label>${esc(t('tk.urgency'))}</label>
             <select id="tk-c-urgency">${['low', 'medium', 'high'].map((l) => `<option value="${l}"${l === 'medium' ? ' selected' : ''}>${esc(tkPriorityLabel(l))}</option>`).join('')}</select>
             <div class="cell-sub" id="tk-c-vip-note"></div></div>
-          <div class="form-field" id="tk-c-cat-wrap"><label>${esc(t('tk.category'))}</label>
+          <div class="full desk-priority"><span>${esc(t('desk.preview'))}</span><output id="tk-priority-preview"></output></div>
+          <div class="form-field full" id="tk-c-cat-wrap"><label>${esc(t('tk.category'))}</label>
             <select id="tk-c-cat"><option value="">${esc(t('tk.categoryNone'))}</option>${catOptions()}</select></div>
-          <div class="form-field" id="tk-c-amount-wrap" style="display:none"><label>${esc(t('mtk.amount'))}</label>
+          <div class="form-field" id="tk-c-amount-wrap" style="display:none"><label>${esc(t('mtk.amount').replace('₺', appCurrency()))}</label>
             <input id="tk-c-amount" type="number" min="0" step="0.01" placeholder="0">
             <div class="cell-sub" id="tk-c-amount-hint"></div></div>
         </div>
@@ -1544,13 +1902,20 @@ Views.tickets = async function (el, params = {}) {
         // an urgency themselves, in which case their choice stands.
         const urgencySel = $('#tk-c-urgency', ov);
         const vipNote = $('#tk-c-vip-note', ov);
+        const preview=()=>{
+          const priority=tkDerivePriority($('#tk-c-impact',ov).value,urgencySel.value);
+          $('#tk-priority-preview',ov).innerHTML=pill(TK_PRIORITY_PILL[priority],tkPriorityLabel(priority));
+        };
         let vipRaisedFrom = null;
+        urgencySel.onchange=()=>{vipRaisedFrom=null;vipNote.textContent='';preview();};
+        $('#tk-c-impact',ov).onchange=preview;
+        preview();
         const applyVipUrgency = (emp) => {
           if (!urgencySel) return;
           const RAISE = { low: 'medium', medium: 'high', high: 'high' };
           if (emp && emp.vip) {
             if (vipRaisedFrom === null) vipRaisedFrom = urgencySel.value;
-            urgencySel.value = RAISE[urgencySel.value] || urgencySel.value;
+            urgencySel.value = RAISE[vipRaisedFrom] || urgencySel.value;
             if (vipNote) vipNote.textContent = t('tk.vipUrgency');
           } else {
             // Only roll back the exact value we set; if the operator changed it in
@@ -1578,6 +1943,7 @@ Views.tickets = async function (el, params = {}) {
             value: stillThere,
             emptyText: list.length ? null : t('tk.assetNoneForPerson'),
           });
+          deskLabelFields(assetHost.closest('.form-field').parentNode);
         };
 
         const scopeAssets = (emp) => {
@@ -1587,11 +1953,11 @@ Views.tickets = async function (el, params = {}) {
             return;
           }
           const own = heldBy(emp.id);
-          mountAssets(own.length ? own : assets);
+          mountAssets(own);
           scopeEl.innerHTML = own.length
             ? `${esc(t('tk.assetScoped').replace('{name}', emp.fullName || ''))}
                · <button type="button" class="btn-link" id="tk-c-asset-all">${esc(t('tk.assetShowAll'))}</button>`
-            : esc(t('tk.assetNoneForPerson'));
+            : `${esc(t('tk.assetNoneForPerson'))} · <button type="button" class="btn-link" id="tk-c-asset-all">${esc(t('tk.assetShowAll'))}</button>`;
         };
 
         // Delegated, bound once: the scope line is rewritten on every requester
@@ -1624,6 +1990,7 @@ Views.tickets = async function (el, params = {}) {
             // back before saving. (The server applies the same raise only on the
             // paths where nobody picks an urgency: portal, email, API.)
             applyVipUrgency(emp);
+            preview();
             scopeAssets(emp);
           },
         });
@@ -1635,17 +2002,26 @@ Views.tickets = async function (el, params = {}) {
           if (el && typeof el === 'object') return '(' + (el.levels || []).map(lvlLabel).join(el.mode === 'all' ? ' & ' : ' / ') + ')';
           return lvlLabel(el);
         }).join(' → ');
+        function effectiveSteps(tp) {
+          const amount=$('#tk-c-amount',ov);
+          const skip=tp.amountThreshold!=null&&amount.validity.valid&&amount.valueAsNumber>0&&amount.valueAsNumber<tp.amountThreshold;
+          return tp.approvalLevels.filter(step=>!(skip&&typeof step==='string'&&step.startsWith('emp:')));
+        }
         const onTpl = (tp) => {
+          $('#tk-c-amount',ov).value='';
           const typeWrap = $('#tk-c-type-wrap', ov); const catWrap = $('#tk-c-cat-wrap', ov);
           const amtWrap = $('#tk-c-amount-wrap', ov); const hint = $('#tk-c-tpl-hint', ov);
           if (tp) {
             typeWrap.style.display = 'none'; catWrap.style.display = 'none';
-            const chain = Array.isArray(tp.approvalLevels) && tp.approvalLevels.length ? chainStr(tp.approvalLevels) : '';
-            // The hint row only exists when this install has templates at all.
+            const updateChain=()=>{
+              const chain=chainStr(effectiveSteps(tp));
             if (hint) hint.innerHTML = `${tp.category ? `<span class="pill pill-slate">${esc(tp.category)}</span> ` : ''}${chain ? `<span class="ms ms-sm" style="vertical-align:-3px">how_to_reg</span> ${esc(t('mtk.approvalChain'))}: ${esc(chain)}` : ''}`;
+            };
+            updateChain();
+            $('#tk-c-amount',ov).oninput=updateChain;
             if (tp.amountThreshold != null) {
               amtWrap.style.display = '';
-              $('#tk-c-amount-hint', ov).textContent = t('mtk.amountHint').replace('{n}', '₺' + Number(tp.amountThreshold).toLocaleString('tr-TR'));
+              $('#tk-c-amount-hint', ov).textContent = t('mtk.amountHint').replace('{n}', fmtMoney(tp.amountThreshold));
             } else amtWrap.style.display = 'none';
           } else {
             typeWrap.style.display = ''; catWrap.style.display = ''; amtWrap.style.display = 'none';
@@ -1664,7 +2040,7 @@ Views.tickets = async function (el, params = {}) {
         const tplHost = $('#tk-c-tpl-host', ov);
         if (tplHost) {
           tplPicker = mountCombobox(tplHost, {
-            items: templates,
+            items: choices,
             labelOf: (tp) => tp.name || '—',
             subOf: (tp) => {
               const chain = Array.isArray(tp.approvalLevels) && tp.approvalLevels.length
@@ -1677,7 +2053,10 @@ Views.tickets = async function (el, params = {}) {
           });
         }
         onTpl(null);
-        $('#tk-c-save', ov).addEventListener('click', async () => {
+        deskLabelFields(ov);
+        const save=$('#tk-c-save',ov);
+        save.addEventListener('click', async () => {
+          if (!deskValidate(ov,'tk')) return;
           const tplId = tplPicker ? tplPicker.getId() : null;
           const body = {
             subject: $('#tk-c-subject', ov).value.trim(),
@@ -1688,19 +2067,26 @@ Views.tickets = async function (el, params = {}) {
             assetId: assetCPicker.getId(),
           };
           if (tplId) {
+            if(!body.requesterEmployeeId && effectiveSteps(tplPicker.getSelected()).length){
+              $('#tk-c-requester-host input',ov).focus();
+              toast(t('tk.requester')+' *','error');
+              return;
+            }
             body.templateId = tplId;
-            const amt = Number($('#tk-c-amount', ov).value);
+            const amt = $('#tk-c-amount', ov).valueAsNumber;
             if (Number.isFinite(amt) && amt >= 0 && $('#tk-c-amount-wrap', ov).style.display !== 'none') body.amount = amt;
           } else {
             body.type = $('#tk-c-type', ov).value;
             body.category = $('#tk-c-cat', ov).value.trim();
           }
+          save.disabled=true;
+          $('.tkc',ov).inert=true;
           try {
             await api('/tickets', { method: 'POST', body });
-            closeModal();
+            if(ov.isConnected)closeModal();
             toast(t('tk.created'), 'success');
             refresh();
-          } catch (err) { toast(err.message, 'error'); }
+          } catch (err) { save.disabled=false; $('.tkc',ov).inert=false; toast(err.message, 'error'); }
         });
       },
     });
@@ -1709,9 +2095,86 @@ Views.tickets = async function (el, params = {}) {
   /** opts.back: opened from a list that sits in a modal (the report's agent
    *  drill-down). The detail then stacks on top of it and gets a Back button
    *  instead of wiping the report away. */
+  const localDay = () => new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+  function showCalendar(){
+    openModal({
+      title:t('tk.calendar'),icon:'calendar_month',wide:true,
+      body:`<div class="desk-month">
+        <div class="desk-line"><button data-move="-1" class="btn btn-outline" aria-label="${esc(t('desk.prev'))}"><span class="ms">chevron_left</span></button>
+        <strong id="month-label" aria-live="polite"></strong>
+        <button data-move="1" class="btn btn-outline" aria-label="${esc(t('desk.next'))}"><span class="ms">chevron_right</span></button>
+        <button data-move="0" class="btn btn-outline">${esc(t('desk.today'))}</button></div>
+        <div class="days-grid"></div>
+        <div class="desk-line"><button class="btn btn-outline btn-sm" id="month-all">${esc(t('desk.allMonth'))}</button><strong id="month-summary"></strong></div>
+        <div class="ws-schedule" aria-live="polite"></div>
+      </div>`,
+      onMount(ov){
+        const grid=$('.days-grid',ov), slot=$('.ws-schedule',ov);
+        const today=localDay();
+        let month=today.slice(0,7), selectedDay='',tasks=[],version=0;
+        const fmt=(date,options)=>date.toLocaleDateString(i18nLang(),options);
+        const start=()=>new Date(month+'-01T12:00:00');
+        function draw(){
+          const date=start();
+          const cells=[];
+          for(let i=0;i<7;i++)cells.push(`<small>${esc(fmt(new Date(2024,0,1+i),{weekday:'short'}))}</small>`);
+          const offset=(date.getDay()+6)%7;
+          const last=new Date(date.getFullYear(),date.getMonth()+1,0).getDate();
+          for(let i=1;i<=last;i++){
+            const day=month+'-'+String(i).padStart(2,'0');
+            const list=tasks.filter(x=>x.scheduled===day);
+            const done=list.filter(x=>x.completedAt).length;
+            cells.push(`<button type="button" data-day="${day}" aria-label="${day} · ${list.length} ${esc(t('tk.subtasks'))}" aria-pressed="${day===selectedDay}"
+              ${day===today?'aria-current="date"':''} ${i===1?'style="grid-column-start:'+(offset+1)+'"':''}>
+              ${i}${list.length?`<b class="${done===list.length?'complete':''}">${done}/${list.length}</b>`:''}</button>`);
+          }
+          grid.innerHTML=cells.join('');
+          const items=tasks.filter(x=>!selectedDay||x.scheduled===selectedDay);
+          $('#month-summary',ov).textContent=(selectedDay?fmtDate(selectedDay)+' · ':'')+t('tk.subtasks')+' '+items.filter(x=>x.completedAt).length+'/'+items.length;
+          slot.innerHTML=items.map(x=>`<button class="ops-line" data-ticket="${esc(x.ticketId)}">
+            <span>${esc(fmtDate(x.scheduled))} · ${esc(x.number)} · ${esc(x.assignee||t('tk.unassigned'))}</span>
+            <strong>${esc(t('tk.work.'+x.kind))} · ${esc(x.title)} ${x.completedAt?'✓':''}</strong></button>`).join('')||`<p class="cell-sub">${esc(t('desk.calendarEmpty'))}</p>`;
+        }
+        async function load(){
+          const request=++version;
+          $('#month-label',ov).textContent=fmt(start(),{month:'long',year:'numeric'});
+          grid.replaceChildren();
+          $('#month-summary',ov).textContent='';
+          $('#month-all',ov).disabled=true;
+          slot.textContent=t('common.loading');
+          try{
+            const items=await api('/tickets/calendar/month?month='+month);
+            if(request!==version || !ov.isConnected)return;
+            tasks=items;draw();
+            $('#month-all',ov).disabled=false;
+          }catch(err){if(request===version)slot.textContent=err.message;}
+        }
+        ov.querySelectorAll('[data-move]').forEach(btn=>btn.onclick=()=>{
+          const move=Number(btn.dataset.move),date=start();
+          date.setMonth(date.getMonth()+move);
+          month=move?date.getFullYear()+'-'+String(date.getMonth()+1).padStart(2,'0'):today.slice(0,7);
+          selectedDay=move?'':today;
+          load();
+        });
+        grid.onclick=e=>{
+          const day=e.target.closest('[data-day]')?.dataset.day;
+          if(!day)return;
+          selectedDay=day===selectedDay?'':day;
+          draw();grid.querySelector(`[data-day="${day}"]`)?.focus({preventScroll:true});
+        };
+        $('#month-all',ov).onclick=()=>{selectedDay='';draw();};
+        slot.onclick=e=>{const b=e.target.closest('[data-ticket]');if(b)openTicket(b.dataset.ticket,{back:true,onTask:load});};
+        load();
+      }
+    });
+  }
+
   async function openTicket(id, opts = {}) {
-    const tk = await api('/tickets/' + encodeURIComponent(id)).catch((e) => { toast(e.message, 'error'); return null; });
-    if (!tk) return;
+    const [tk,assets]=await Promise.all([
+      api('/tickets/'+encodeURIComponent(id)).catch(e=>{toast(e.message,'error');return null;}),
+      canUpdate?getAssets():Promise.resolve([])
+    ]);
+    if(!tk||el.dataset.navGen!==generation)return;
     // If this ticket is awaiting approval AND the signed-in user is the pending
     // approver, /me/approvals/pending returns a request whose resourceRef is the
     // ticket number — surface Approve / Reject right here so IT staff who are the
@@ -1721,7 +2184,16 @@ Views.tickets = async function (el, params = {}) {
       const pend = await api('/me/approvals/pending').catch(() => []);
       myAppr = (Array.isArray(pend) ? pend : []).find((a) => a.resourceRef === tk.number) || null;
     }
-    const assignOpts = `<option value="">${esc(t('tk.unassigned'))}</option>` +
+    const myId = Auth.profile?.uid || Auth.profile?.id;
+    const selfAssignable = canAssign && myId && ['Owner', 'Admin', 'Helpdesk'].includes(Auth.profile.role);
+    const showAssignMe = () => selfAssignable && tk.assigneeUserId !== myId
+      && !['resolved', 'closed', 'cancelled'].includes(tk.status);
+    if (selfAssignable && !staffList.some(u => u.uid === myId)) {
+      staffList.push({ uid: myId, username: Auth.profile.username });
+    }
+    const currentAssignee = tk.assigneeUserId && !staffList.some(u=>u.uid===tk.assigneeUserId)
+      ? `<option value="${esc(tk.assigneeUserId)}" selected disabled>${esc(tk.assigneeName||t('tk.unassigned'))}</option>`:'';
+    const assignOpts = currentAssignee + `<option value="">${esc(t('tk.unassigned'))}</option>` +
       staffList.map((u) => `<option value="${esc(u.uid)}"${u.uid === tk.assigneeUserId ? ' selected' : ''}>${esc(u.username)}</option>`).join('');
     const tkdSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((b || 0) / 1024)) + ' KB');
     const commentDocs = (docs) => (docs && docs.length) ? `<div class="tk-comment-docs">${docs.map((d) => `<a href="#" class="tk-cdoc" data-cdl="${esc(d.id)}"><span class="ms ms-sm">${(d.mime || '').startsWith('image/') ? 'image' : 'description'}</span> <span class="tk-cdoc-name">${esc(d.filename)}</span> <span class="cell-sub">${esc(tkdSize(d.byteSize))}</span></a>`).join('')}</div>` : '';
@@ -1764,6 +2236,11 @@ Views.tickets = async function (el, params = {}) {
     if (opts.back) {
       while ($('#modal-root')?.lastElementChild?._tkDetail) closeModal();
     }
+    const clocks = () => ['response','resolve'].map(key=>{
+      const leg=tk.sla?.[key];
+      return `<div><strong>${esc(t(key==='response'?'tk.sla.response':'tk.sla.resolution'))}</strong>
+        ${tkSlaBadge(leg)}${slaDue(leg)}</div>`;
+    }).join('');
     openModal({
       title: `${tk.number} · ${tk.subject}`,
       xwide: true,
@@ -1775,18 +2252,36 @@ Views.tickets = async function (el, params = {}) {
               <div class="tkd-badges">
                 ${pill(TK_STATUS_PILL[tk.status] || 'pill-slate', tkStatusLabel(tk.status))}
                 ${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}
-                ${tk.approvalStatus ? pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t('mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1))) : ''}
+                ${tk.approvalStatus ? pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t(tk.approvalStatus === 'waiting' ? 'mtk.apMissing' : 'mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1))) : ''}
               </div>
-              <div class="tkd-submeta">${esc(tkTypeLabel(tk.type))}${tk.requesterName ? ' · ' + esc(tk.requesterName) : ''} · <span class="ms ms-sm">schedule</span> ${esc(String(tk.createdAt || '').replace('T', ' ').slice(0, 16))}</div>
+              <div class="tkd-submeta">${esc(tkTypeLabel(tk.type))}${tk.requesterName ? ' · ' + esc(tk.requesterName) : ''} · <span class="ms ms-sm">schedule</span> ${esc(deskTime(tk.createdAt))}</div>
             </div>
+            ${selfAssignable ? `<button type="button" class="btn btn-primary btn-sm" id="tk-assign-me" ${showAssignMe() ? '' : 'hidden'}>
+              <span class="ms ms-sm">person_add</span> ${esc(t('tk.assignMe'))}</button>` : ''}
           </div>
+          <div id="tk-approval-summary">${ticketApprovalSummary(tk)}</div>
           ${tk.linkedToId ? `<div class="tkd-linked-banner">
             <span class="ms ms-sm">merge</span>
             <span>${esc(t('tk.linkedBanner').replace('{n}', tk.linkedToNumber || ''))}</span>
             <button type="button" class="btn-link" data-open="${esc(tk.linkedToId)}">${esc(t('tk.linkOpenMaster'))}</button>
           </div>` : ''}
+          <div class="desk-clocks">${clocks()}</div>
+          <nav class="desk-jump">
+            <button type="button" class="btn btn-outline btn-sm" data-jump=".tkd-side">${esc(t('tk.statusCol'))} · ${esc(t('tk.assignee'))}</button>
+            <button type="button" class="btn btn-outline btn-sm" data-jump="#tk-work">${esc(t('tk.subtasks'))}</button>
+            ${canUpdate?`<button type="button" class="btn btn-outline btn-sm" data-jump="#tk-d-comment">${esc(t('tk.worklog'))}</button>`:''}
+          </nav>
           <div class="tkd-grid">
             <div class="tkd-main">
+              <details class="ad-sec" id="tk-work">
+                <summary>${esc(t('tk.subtasks'))} · ${(tk.tasks||[]).filter(x=>x.completedAt).length}/${(tk.tasks||[]).length}</summary>
+                <div data-task-list></div>
+                ${canUpdate?`<form class="ws-task" ${['closed','resolved','cancelled'].includes(tk.status)?'hidden':''}>
+                  <input required name="title" aria-label="${esc(t('tk.subtasks'))}" placeholder="${esc(t('tk.subtasks'))}" maxlength="200">
+                  <select name="kind" aria-label="${esc(t('tk.type'))}"><option value="support">${esc(t('tk.work.support'))}</option><option value="maintenance">${esc(t('tk.work.maintenance'))}</option></select>
+                  <input type="date" name="scheduled" required aria-label="${esc(t('tk.calendar'))}" value="${localDay()}">
+                  <button class="btn btn-outline" type="submit">${esc(t('common.add'))}</button></form>`:''}
+              </details>
               <section class="tkd-sec">
                 <h4 class="tkd-h">${esc(t('tk.description'))}</h4>
                 <div class="tk-desc">${esc(tk.description || '—').replace(/\n/g, '<br>')}</div>
@@ -1801,7 +2296,7 @@ Views.tickets = async function (el, params = {}) {
                     ${canned.map((c, i) => `<option value="${i}">${esc(c.title)}</option>`).join('')}
                     ${canManage ? `<option value="__manage__">— ${esc(t('tk.cannedManage'))} —</option>` : ''}
                   </select>` : ''}
-                  <textarea id="tk-d-comment" rows="3" placeholder="${esc(t('tk.addComment'))}"></textarea>
+                  <textarea id="tk-d-comment" maxlength="8000" rows="3" placeholder="${esc(t('tk.addComment'))}"></textarea>
                   <div class="mtk-files" id="tk-d-reply-files"></div>
                   <div class="tkd-reply-foot">
                     <div class="tkd-reply-left">
@@ -1848,9 +2343,9 @@ Views.tickets = async function (el, params = {}) {
                 }).join('')}</div>
               </section>` : ''}
             </div>
-            <aside class="tkd-side">
+            <aside class="tkd-side"><h4 class="tkd-h"><span class="ms">tune</span> ${esc(t('desk.routing'))}</h4>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.statusCol'))}</span>
-                <select id="tk-d-status" ${canUpdate ? '' : 'disabled'}>${TK_STATUS.map((s) => `<option value="${s}"${s === tk.status ? ' selected' : ''}>${esc(tkStatusLabel(s))}</option>`).join('')}</select></div>
+                <select id="tk-d-status" ${canUpdate ? '' : 'disabled'}>${TK_STATUS.filter(s => mayMove(tk.status,s,tk.approvalStatus)).map((s) => `<option value="${s}"${s === tk.status ? ' selected' : ''}>${esc(tkStatusLabel(s))}</option>`).join('')}</select></div>
               <div class="tkd-2col">
                 <div class="tkd-prop"><span class="tkd-plabel req">${esc(t('tk.impact'))}</span>
                   <select id="tk-d-impact" ${canUpdate ? '' : 'disabled'}><option value="">—</option>${['low', 'medium', 'high'].map((l) => `<option value="${l}"${l === tk.impact ? ' selected' : ''}>${esc(tkPriorityLabel(l))}</option>`).join('')}</select></div>
@@ -1858,7 +2353,7 @@ Views.tickets = async function (el, params = {}) {
                   <select id="tk-d-urgency" ${canUpdate ? '' : 'disabled'}><option value="">—</option>${['low', 'medium', 'high'].map((l) => `<option value="${l}"${l === tk.urgency ? ' selected' : ''}>${esc(tkPriorityLabel(l))}</option>`).join('')}</select></div>
               </div>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.priorityCol'))}</span>
-                <div class="tkd-val">${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}${(tk.impact && tk.urgency && tkDerivePriority(tk.impact, tk.urgency) === tk.priority) ? ` <span class="cell-sub">${esc(t('tk.derived'))}</span>` : ''}</div></div>
+                <div class="tkd-val" id="desk-detail-priority">${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}${(tk.impact && tk.urgency && tkDerivePriority(tk.impact, tk.urgency) === tk.priority) ? ` <span class="cell-sub">${esc(t('tk.derived'))}</span>` : ''}</div></div>
               <div class="tkd-prop"><span class="tkd-plabel req">${esc(t('tk.assignee'))}</span>
                 <select id="tk-d-assignee" ${canAssign ? '' : 'disabled'}>${assignOpts}</select></div>
               <div class="tkd-prop"><span class="tkd-plabel req">${esc(t('tk.category'))}</span>
@@ -1866,7 +2361,7 @@ Views.tickets = async function (el, params = {}) {
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.requester'))}</span>
                 <div class="tkd-val">${esc(tk.requesterName || '—')}${tk.requesterVip ? ` <span class="pill pill-amber">${esc(t('emp.vip'))}</span>` : ''}</div></div>
               ${tk.approvalStatus ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('rt.approval'))}</span>
-                <div class="tkd-val">${pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t('mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1)))}${tk.approvalStatus === 'pending' && tk.approvalApprover ? ` <span class="cell-sub">· ${esc(tk.approvalApprover)}</span>` : ''}</div>
+                <div class="tkd-val">${pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t(tk.approvalStatus === 'waiting' ? 'mtk.apMissing' : 'mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1)))}${tk.approvalStatus === 'pending' && tk.approvalApprover ? ` <span class="cell-sub">· ${esc(tk.approvalApprover)}</span>` : ''}</div>
                 ${myAppr ? `<div class="tkd-appr-actions">
                   <button class="btn btn-primary btn-sm" id="tk-d-appr-approve"><span class="ms ms-sm">check</span> ${esc(t('ch.approve'))}</button>
                   <button class="btn btn-outline btn-sm" id="tk-d-appr-reject" style="color:var(--rose-700)"><span class="ms ms-sm">close</span> ${esc(t('ch.reject'))}</button>
@@ -1879,19 +2374,14 @@ Views.tickets = async function (el, params = {}) {
               ${canLinkProblem ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('pr.problemLink'))}</span>
                 <div id="tk-d-problem-host"></div></div>`
               : (tk.problemNumber ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('pr.problemLink'))}</span><div class="mono">${esc(tk.problemNumber)}</div></div>` : '')}
-              <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.slaCol'))}</span>
-                <div class="tk-sla tkd-sla">
-                  <span>${esc(t('tk.sla.response'))}: ${tkSlaBadge(tk.sla && tk.sla.response)}${slaDue(tk.sla && tk.sla.response)}</span>
-                  <span>${esc(t('tk.sla.resolution'))}: ${tkSlaBadge(tk.sla && tk.sla.resolve)}${slaDue(tk.sla && tk.sla.resolve)}</span>
-                </div></div>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.resolutionCode'))}</span>
                 <select id="tk-d-rescode" ${canUpdate ? '' : 'disabled'}><option value="">—</option>${TK_RESOLUTION_CODES.map((rc) => `<option value="${rc}"${rc === tk.resolutionCode ? ' selected' : ''}>${esc(t('tk.rescode.' + rc))}</option>`).join('')}</select></div>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.csat'))}</span>
                 <div class="tkd-val">${tk.csatRating ? `${tkStars(tk.csatRating)}${tk.csatComment ? ` <span class="cell-sub">“${esc(tk.csatComment)}”</span>` : ''}` : `<span class="cell-sub">${esc(t('tk.csatNone'))}</span>`}</div></div>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.resolutionNote'))}</span>
-                <textarea id="tk-d-resnote" rows="2" ${canUpdate ? '' : 'disabled'} placeholder="${esc(t('tk.resolutionNotePh'))}">${esc(tk.resolutionNote || '')}</textarea>
+                <textarea id="tk-d-resnote" maxlength="8000" rows="2" ${canUpdate ? '' : 'disabled'} placeholder="${esc(t('tk.resolutionNotePh'))}">${esc(tk.resolutionNote || '')}</textarea>
                 ${canUpdate ? `<button type="button" class="btn btn-primary btn-sm tkd-resnote-save" id="tk-d-resnote-save" disabled>${esc(t('tk.resolutionNoteSave'))}</button>` : ''}</div>
-              ${canUpdate && !['resolved', 'closed', 'cancelled'].includes(tk.status) ? `<button type="button" class="btn btn-outline btn-sm tkd-spam" id="tk-d-spam">
+              ${canUpdate ? `<button type="button" ${['resolved','closed','cancelled'].includes(tk.status)?'hidden':''} class="btn btn-outline btn-sm tkd-spam" id="tk-d-spam">
                 <span class="ms ms-sm">block</span> ${esc(t('tk.spamAction'))}</button>` : ''}
             </aside>
           </div>
@@ -1902,11 +2392,85 @@ Views.tickets = async function (el, params = {}) {
            <button class="btn btn-outline" id="tk-d-close-all">${esc(t('common.close'))}</button>`
         : `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
+        const work=ov.querySelector('#tk-work');
+        const taskForm=work.querySelector('form');
+        function drawTasks(items){
+          work.querySelector('summary').textContent=t('tk.subtasks')+' · '+items.filter(x=>x.completedAt).length+'/'+items.length;
+          work.querySelector('[data-task-list]').innerHTML=items.map(x=>`<label class="ws-task"><input data-task="${esc(x.id)}" type="checkbox" ${x.completedAt?'checked':''} ${taskForm&&!taskForm.hidden?'':'disabled'}>
+            <span>${esc(x.title)}</span><small>${esc(t('tk.work.'+x.kind))} · ${esc(fmtDate(x.scheduled))}</small></label>`).join('');
+        }
+        drawTasks(tk.tasks||[]);
+        async function submitTask(body){
+          if(work.dataset.busy)return;
+          work.dataset.busy='1';
+          work.querySelectorAll('input,button,select').forEach(n=>n.disabled=true);
+          try{
+            await api('/tickets/'+id+'/tasks',{method:'POST',body});
+            if(!body.taskId)taskForm.reset();
+            tk.tasks=(await api('/tickets/'+id)).tasks;
+            opts.onTask?.();
+          }catch(err){toast(err.message,'error');}
+          finally{delete work.dataset.busy;taskForm?.querySelectorAll('input,button,select').forEach(n=>n.disabled=false);drawTasks(tk.tasks||[]);}
+        }
+        if(taskForm)taskForm.onsubmit=e=>{e.preventDefault();submitTask(Object.fromEntries(new FormData(taskForm)));};
+        work.onchange=e=>{if(e.target.dataset.task)submitTask({taskId:e.target.dataset.task,done:e.target.checked});};
+
         ov._tkDetail = true;
+        for(const button of ov.querySelectorAll('[data-jump]'))button.onclick=()=>{
+          const target=ov.querySelector(button.dataset.jump);
+          if(target.matches('details'))target.open=true;
+          target.scrollIntoView({block:'start'});
+          (target.matches('textarea')?target:target.querySelector('summary,select'))?.focus({preventScroll:true});
+        };
+        for(const action of ov.querySelectorAll('#tk-d-spam,#tk-d-send-approval'))action.hidden=['resolved','closed','cancelled'].includes(tk.status);
         $('#tk-d-close-all', ov)?.addEventListener('click', () => closeModal(true));
+        const side=$('.tkd-side',ov);
+        const assignMe = $('#tk-assign-me', ov);
+        side.querySelectorAll('.tkd-prop').forEach(field=>{
+          const label=field.querySelector('.tkd-plabel');
+          const input=field.querySelector('select,textarea');
+          if(label&&input)input.setAttribute('aria-label',label.textContent);
+        });
+        const fields={status:'status',impact:'impact',urgency:'urgency',assignee:'assigneeUserId',cat:'category',rescode:'resolutionCode'};
+        function syncTicket(){
+          if (assignMe) assignMe.hidden = !showAssignMe();
+          $('#tk-approval-summary', ov).innerHTML = ticketApprovalSummary(tk);
+          const status=$('#tk-d-status',ov);
+          status.replaceChildren(...TK_STATUS.filter(s=>mayMove(tk.status,s,tk.approvalStatus)).map(s=>new Option(tkStatusLabel(s),s)));
+          for(const [suffix,key] of Object.entries(fields)){
+            const control=$('#tk-d-'+suffix,ov);
+            if(control)control.value=tk[key]||'';
+          }
+          const badges=$('.tkd-badges',ov);
+          badges.children[0].outerHTML=pill(TK_STATUS_PILL[tk.status],tkStatusLabel(tk.status));
+          badges.children[1].outerHTML=pill(TK_PRIORITY_PILL[tk.priority],tkPriorityLabel(tk.priority));
+          $('.desk-clocks',ov).innerHTML=clocks();
+          $('#desk-detail-priority',ov).innerHTML=pill(TK_PRIORITY_PILL[tk.priority],tkPriorityLabel(tk.priority))+
+            (tkDerivePriority(tk.impact,tk.urgency)===tk.priority?` <span class="cell-sub">${esc(t('tk.derived'))}</span>`:'');
+          const final=['resolved','closed','cancelled'].includes(tk.status);
+          if(taskForm)taskForm.hidden=final;
+          for(const action of ov.querySelectorAll('#tk-d-spam,#tk-d-send-approval'))action.hidden=final;
+          drawTasks(tk.tasks||[]);
+        }
         const patch = async (body) => {
-          try { await api('/tickets/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('tk.saved'), 'success'); refresh(); }
-          catch (err) { toast(err.message, 'error'); }
+          if (assignMe) assignMe.disabled = true;
+          side.inert=true;
+          side.setAttribute('aria-busy','true');
+          try {
+            const updated=await api('/tickets/' + encodeURIComponent(id), { method: 'PATCH', body });
+            Object.assign(tk,updated);
+            toast(t('tk.saved'),'success');
+            refresh(page);
+            return true;
+          } catch(err) {
+            toast(err.message,'error');
+            return false;
+          } finally {
+            if (assignMe) assignMe.disabled = false;
+            side.inert=false;
+            side.removeAttribute('aria-busy');
+            syncTicket();
+          }
         };
         // Click a similar past ticket to open it.
         ov.querySelectorAll('.tkd-sim[data-open]').forEach((row) => row.addEventListener('click', () => {
@@ -1989,7 +2553,7 @@ Views.tickets = async function (el, params = {}) {
         // Resolving/closing requires impact, category and an assignee. Pre-check
         // on the client for a friendly, translated message (backend also enforces),
         // reverting the dropdown and flagging the empty fields.
-        $('#tk-d-status', ov)?.addEventListener('change', (e) => {
+        $('#tk-d-status', ov)?.addEventListener('change', async (e) => {
           const next = e.target.value;
           if (next === 'resolved' || next === 'closed') {
             const impactEl = $('#tk-d-impact', ov);
@@ -2014,8 +2578,8 @@ Views.tickets = async function (el, params = {}) {
           // the note a moment later.
           const pending = $('#tk-d-resnote', ov);
           const dirty = pending && pending.value.trim() !== (tk.resolutionNote || '').trim();
-          patch(dirty ? { status: next, resolutionNote: pending.value.trim() } : { status: next });
-          if (dirty) { tk.resolutionNote = pending.value.trim(); const b = $('#tk-d-resnote-save', ov); if (b) b.disabled = true; }
+          const saved=await patch(dirty ? { status: next, resolutionNote: pending.value.trim() } : { status: next });
+          if (saved && dirty) { tk.resolutionNote = pending.value.trim(); const b = $('#tk-d-resnote-save', ov); if (b) b.disabled = true; }
         });
         // Clear the required-field highlight once the user fills one in.
         ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) e.target.classList.remove('tkd-need'); }));
@@ -2074,6 +2638,9 @@ Views.tickets = async function (el, params = {}) {
         $('#tk-d-appr-reject', ov)?.addEventListener('click', () => decideAppr('rejected'));
         $('#tk-d-impact', ov)?.addEventListener('change', (e) => patch({ impact: e.target.value || null }));
         $('#tk-d-urgency', ov)?.addEventListener('change', (e) => patch({ urgency: e.target.value || null }));
+        assignMe?.addEventListener('click', () => {
+          if (showAssignMe()) patch({ assigneeUserId: myId });
+        });
         $('#tk-d-assignee', ov)?.addEventListener('change', (e) => patch({ assigneeUserId: e.target.value || null }));
         $('#tk-d-cat', ov)?.addEventListener('change', (e) => patch({ category: e.target.value.trim() }));
         $('#tk-d-rescode', ov)?.addEventListener('change', (e) => patch({ resolutionCode: e.target.value || null }));
@@ -2104,20 +2671,30 @@ Views.tickets = async function (el, params = {}) {
         }
         const assetHost = $('#tk-d-asset-host', ov);
         if (assetHost) {
-          const assetVal = tk.assetId ? (assetById.get(tk.assetId) || { id: tk.assetId, assetTag: tk.assetTag || tk.assetId }) : null;
-          mountCombobox(assetHost, {
+          const assetVal = tk.assetId ? (assets.find(x=>x.id===tk.assetId) || { id: tk.assetId, assetTag: tk.assetTag || tk.assetId }) : null;
+          let committed=assetVal;
+          const picker=mountCombobox(assetHost, {
             items: assets, labelOf: assetLabel, subOf: (x) => x.serialNo || x.status || '', value: assetVal,
             disabled: !canUpdate, placeholder: t('tk.searchPh'),
-            onSelect: (it) => patch({ assetId: it ? it.id : null }),
+            onSelect: async it=>{
+              if((it?.id||null)===(committed?.id||null))return;
+              if(await patch({assetId:it?.id||null}))committed=it;
+              else picker.setSelected(committed);
+            },
           });
         }
         const probHost = $('#tk-d-problem-host', ov);
         if (probHost) {
           const probVal = tk.problemId ? { id: tk.problemId, number: tk.problemNumber, title: tk.problemTitle } : null;
-          mountCombobox(probHost, {
+          let committed=probVal;
+          const picker=mountCombobox(probHost, {
             items: problemsList, labelOf: probLabel, subOf: (p) => (p.status ? (t('pr.status.' + p.status) || p.status) : ''),
             value: probVal, placeholder: t('pr.searchPh'), emptyText: t('pr.noneToLink'),
-            onSelect: (it) => patch({ problemId: it ? it.id : null }),
+            onSelect: async it=>{
+              if((it?.id||null)===(committed?.id||null))return;
+              if(await patch({problemId:it?.id||null}))committed=it;
+              else picker.setSelected(committed);
+            },
           });
         }
         // Attachments (reuse the vetted document store).
@@ -2191,10 +2768,14 @@ Views.tickets = async function (el, params = {}) {
           e.target.value = ''; renderReplyFiles();
         });
         const readReplyB64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('read failed')); r.readAsDataURL(file); });
-        $('#tk-d-addcomment', ov)?.addEventListener('click', async () => {
+        $('#tk-d-addcomment', ov)?.addEventListener('click', async event => {
           const body = $('#tk-d-comment', ov).value.trim();
           if (!body && !replyStaged.length) return;
           const vf = visFlags('#tk-d-vis');
+          const reply=event.currentTarget.closest('.tkd-reply');
+          if(reply.inert)return;
+          reply.inert=true;
+          let failed=0;
           try {
             // The files can only be linked after the comment exists, so tell the
             // server how many are coming — otherwise the mail to the requester
@@ -2203,10 +2784,11 @@ Views.tickets = async function (el, params = {}) {
             const commentId = resp && resp.newCommentId;
             for (const f of replyStaged) {
               try { await api('/tickets/' + encodeURIComponent(id) + '/documents', { method: 'POST', body: { base64: await readReplyB64(f), filename: f.name, internal: vf.internal, staffOnly: vf.staffOnly, commentId } }); }
-              catch { /* best-effort per file */ }
+              catch { failed++; }
             }
-            closeModal(); openTicket(id, opts); refresh();
-          } catch (err) { toast(err.message, 'error'); }
+            if(failed)toast(t('mtk.someAttachFailed').replace('{n}',failed),'error');
+            if(ov.isConnected){closeModal(); openTicket(id, opts); refresh(); }
+          } catch (err) { reply.inert=false; toast(err.message, 'error'); }
         });
       },
     });
@@ -2214,7 +2796,7 @@ Views.tickets = async function (el, params = {}) {
 
   render();
   // Initial paint: reuse the open-tickets fetch for list mode; board needs all statuses.
-  if (mode === 'board') refresh(); else paintList(Array.isArray(tickets) ? tickets : []);
+  await refresh();
   // Deep-link: #/tickets?open=<id> (e.g. from an asset's related-tickets list).
   if (params && params.open) openTicket(params.open);
 };

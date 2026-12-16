@@ -31,10 +31,14 @@ router.get('/', requirePermission('ticket', 'read'), asyncHandler(async (req, re
     search: req.query.search,
     sort: req.query.sort,
     order: req.query.order,
+    requesterEmployeeId: req.query.requesterEmployeeId,
+    queue: req.query.queue,
+    board: req.query.board === '1',
     assigneeUserId: req.query.assignee,
     assetId: req.query.assetId,
     open: req.query.open === '1' || req.query.open === 'true',
     limit: req.query.limit,
+    offset: req.query.offset,
   }) });
 }));
 
@@ -148,7 +152,7 @@ router.get('/rules', requireAnyPermission([['ticket', 'configure'], ['ticket', '
 // PUT /api/tickets/rules — replace the whole set (order = array index)
 router.put('/rules', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
   const actorName = (req.user && (req.user.username || req.user.email)) || null;
-  res.json({ success: true, data: await ticketRuleService.saveRules((req.body && req.body.items) || [], actorName, req.user) });
+  res.json({ success: true, data: await ticketRuleService.saveRules(req.body?.items, actorName, req.user) });
 }));
 // POST /api/tickets/rules/test — dry-run a sample ticket against the saved
 // rules, or against the unsaved draft the editor sends in `items`.
@@ -198,6 +202,13 @@ router.post('/:id/documents', requireAnyPermission([['document', 'upload'], ['do
     commentId: (req.body && req.body.commentId) || null,
   });
   res.status(201).json({ success: true, data: saved });
+}));
+
+router.get('/calendar/month', requirePermission('ticket','read'), asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await ticketService.taskCalendar(req.query.month)});
+}));
+router.post('/:id/tasks', requirePermission('ticket','update'), asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await ticketService.changeTask(req.params.id,req.body||{},req.user)});
 }));
 
 // GET /api/tickets/:id — detail + comments + activity

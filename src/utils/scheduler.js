@@ -37,10 +37,17 @@ function start() {
     backupService.runIfDue().catch((err) => {
       console.warn('[scheduler] backup tick failed:', err.message);
     });
+    approvalService.retryWaitingTickets().catch(err => console.warn('[scheduler] approval routing:', err.message));
     ticketService.sweepSlaBreaches()
       .then((n) => { if (n) console.log(`[scheduler] flagged ${n} SLA breach(es)`); })
       .catch((err) => { console.warn('[scheduler] SLA sweep failed:', err.message); });
+    require('../providers/postgres/importService').drainQueue()
+      .catch(err=>console.warn('[scheduler] imports:',err.message));
     ticks += 1;
+    if (ticks === 1 || ticks % 5 === 0) {
+      require('../providers/postgres/operationsService').run()
+        .catch(err=>console.warn('[scheduler] operations:',err.message));
+    }
     if (ticks % PURGE_EVERY_TICKS === 0) {
       // Refused sign-ins are useful while investigating and noise afterwards;
       // 7 days is the window authProvider keeps them for.

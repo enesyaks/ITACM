@@ -36,6 +36,8 @@ router.get('/requests', requirePermission('hr_request', 'read'), asyncHandler(as
     type: req.query.type,
     createdBy: scope.createdBy,
     limit: req.query.limit,
+    offset: req.query.offset,
+    sort: req.query.sort,
   });
   res.json({ success: true, data });
 }));

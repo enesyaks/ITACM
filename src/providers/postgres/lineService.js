@@ -50,7 +50,7 @@ async function assertSimSerialAvailable(simSerial, { excludeId } = {}) {
   }
 }
 
-async function listLines({ status, employeeId, search, companyId, limit = 500 } = {}) {
+async function listLines({ status, employeeId, search, companyId, limit = 500, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (status) { params.push(status); where.push(`status = $${params.length}`); }
@@ -69,12 +69,13 @@ async function listLines({ status, employeeId, search, companyId, limit = 500 } 
       OR plan ILIKE $${params.length} OR sim_serial ILIKE $${params.length}
       OR current_employee_name ILIKE $${params.length})`);
   }
-  params.push(Math.min(Number(limit) || 500, 5000));
+  const pageSize = Number.isSafeInteger(Number(limit)) && Number(limit)>0 ? Math.min(Number(limit),5000) : 500;
+  params.push(pageSize, Number.isSafeInteger(Number(offset)) && Number(offset)>0 ? Number(offset) : 0);
   const { rows } = await query(
     `SELECT mobile_lines.*,
             (SELECT c.name FROM companies c WHERE c.id = mobile_lines.company_id) AS company_name
        FROM mobile_lines ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY phone_number LIMIT $${params.length}`, params
+      ORDER BY phone_number,id LIMIT $${params.length-1} OFFSET $${params.length}`, params
   );
   return rows.map(mapRow);
 }

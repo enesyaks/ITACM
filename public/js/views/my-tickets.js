@@ -2,26 +2,28 @@
 /* Reuses the pills / label helpers defined in tickets.js (loaded before this). */
 
 Views.myTickets = async function (el, params) {
+  const generation=el.dataset.navGen;
   const [list, tplRes, apprRes] = await Promise.all([
-    api('/me/tickets').catch(() => []),
+    fetchInventoryPages('/me/tickets',200),
     api('/me/request-templates').catch(() => []),
     api('/me/approvals/pending').catch(() => []),
   ]);
+  if(el.dataset.navGen!==generation)return;
   const tickets = Array.isArray(list) ? list : [];
   const templates = Array.isArray(tplRes) ? tplRes : [];
   const approvals = Array.isArray(apprRes) ? apprRes : [];
 
   const pill = (cls, label) => `<span class="pill ${cls}">${esc(label)}</span>`;
-  const apPill = (s) => (s === 'pending' ? pill('pill-amber', t('mtk.apPending'))
+  const apPill = (s) => (s === 'waiting' ? pill('pill-amber', t('mtk.apMissing')) : s === 'pending' ? pill('pill-amber', t('mtk.apPending'))
     : s === 'approved' ? pill('pill-emerald', t('mtk.apApproved'))
     : s === 'rejected' ? pill('pill-rose', t('mtk.apRejected')) : '');
   const rowHtml = (tk) => `<tr data-open="${esc(tk.id)}" style="cursor:pointer">
-      <td class="mono">${esc(tk.number)}</td>
+      <td class="mono"><button type="button" class="btn-link">${esc(tk.number)}</button></td>
       <td>${pill('pill-slate', tkTypeLabel(tk.type))}</td>
       <td><div class="cell-title">${esc(tk.subject)}</div></td>
       <td><span class="mtk-status">${pill(TK_STATUS_PILL[tk.status], tkStatusLabel(tk.status))}${tk.approvalStatus ? apPill(tk.approvalStatus) : ''}</span></td>
       <td>${pill(TK_PRIORITY_PILL[tk.priority], tkPriorityLabel(tk.priority))}</td>
-      <td class="cell-sub">${esc(String(tk.createdAt || '').slice(0, 10))}</td>
+      <td class="cell-sub">${esc(deskTime(tk.createdAt,false))}</td>
     </tr>`;
 
   /* The portal is the page employees open on a phone, so the six-column table
@@ -37,7 +39,7 @@ Views.myTickets = async function (el, params) {
       <div class="m-rec-title">${esc(tk.subject)}</div>
       <div class="m-rec-meta">
         <span class="m-rec-mark prio-${esc(tk.priority)}">${esc(t('tk.priorityOf.' + tk.priority) || tkPriorityLabel(tk.priority))}</span>
-        <span class="m-rec-who">${esc(String(tk.createdAt || '').slice(0, 10))}</span>
+        <span class="m-rec-who">${esc(deskTime(tk.createdAt,false))}</span>
       </div>
     </div>`;
 
@@ -55,7 +57,15 @@ Views.myTickets = async function (el, params) {
     ${approvals.length ? `<div class="card card-pad" style="margin-bottom:14px">
       <h3 style="margin:0 0 10px">${esc(t('mtk.approvalsTitle'))} <span class="pill pill-amber">${approvals.length}</span></h3>
       <div class="tk-docs">${approvals.map(apprCard).join('')}</div></div>` : ''}
-    <div class="card">
+    <div class="card desk-mine">
+      <div class="desk-line">
+        <input type="search" id="mine-q" placeholder="${esc(t('tk.searchTickets'))}" aria-label="${esc(t('tk.searchTickets'))}">
+        <select id="mine-status" aria-label="${esc(t('tk.statusCol'))}">
+          <option value="">${esc(t('tk.filterAll'))}</option>
+          <option value="active">${esc(t('tk.filterOpen'))}</option>
+          ${TK_STATUS.map(k=>`<option value="${k}">${esc(tkStatusLabel(k))}</option>`).join('')}
+        </select><output id="mine-count" aria-live="polite">${tickets.length}</output>
+      </div>
       <div class="m-rec-list">${tickets.length ? tickets.map(cardHtml).join('')
         : `<div class="table-empty" style="padding:24px">${esc(t('mtk.none'))}</div>`}</div>
       <div class="table-wrap"><table class="data mtk-list">
@@ -66,7 +76,20 @@ Views.myTickets = async function (el, params) {
         <tbody id="mtk-rows">${tickets.length ? tickets.map(rowHtml).join('')
           : `<tr><td colspan="6" class="table-empty">${esc(t('mtk.none'))}</td></tr>`}</tbody>
       </table></div>
+      <div class="table-empty" id="mine-none" hidden>${esc(t('tk.none'))}</div>
     </div>`;
+  const normalize=value=>value.toLocaleLowerCase(i18nLang()).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ı','i');
+  const filterMine=()=>{
+    const q=normalize($('#mine-q',el).value.trim());
+    const state=$('#mine-status',el).value;
+    const ids=new Set(tickets.filter(item=>normalize(item.number+' '+item.subject).includes(q)
+      && (!state || (state==='active'?!['resolved','closed','cancelled'].includes(item.status):item.status===state))).map(item=>String(item.id)));
+    el.querySelectorAll('.desk-mine [data-open]').forEach(row=>row.hidden=!ids.has(row.dataset.open));
+    $('#mine-count',el).textContent=ids.size;
+    $('#mine-none',el).hidden=!tickets.length||ids.size>0;
+  };
+  $('#mine-status',el).onchange=filterMine;
+  $('#mine-q',el).oninput=filterMine;
 
   el.querySelectorAll('[data-open]').forEach((node) => {
     node.addEventListener('click', () => openMine(node.dataset.open));
@@ -118,8 +141,8 @@ Views.myTickets = async function (el, params) {
         </div>
         <div class="form-grid">
           ${field(t('tk.requester'), esc(a.requesterName || '—'))}
-          ${amount != null ? field(t('mtk.amount'), `<strong>₺${esc(Number(amount).toLocaleString('tr-TR'))}</strong>`) : ''}
-          ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(String(a.createdAt).replace('T', ' ').slice(0, 16))}</span>`) : ''}
+          ${amount != null ? field(t('mtk.amount').replace('₺', a.payload.currency || 'TRY'), `<strong>${esc(fmtMoney(amount, a.payload.currency || 'TRY'))}</strong>`) : ''}
+          ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(deskTime(a.createdAt))}</span>`) : ''}
           ${a.approverName ? field(t('mtk.apWaiting'), esc(a.approverName)) : ''}
         </div>
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(a.history) : ''}
@@ -142,7 +165,7 @@ Views.myTickets = async function (el, params) {
           const cHtml = comments.map((c) => `<div class="tk-comment${c.internal ? ' tk-internal' : ''}">
               <div class="tk-comment-head"><strong>${esc(c.authorName || '')}</strong>
                 ${c.internal ? `<span class="pill pill-amber"><span class="ms ms-sm" style="vertical-align:-2px">lock</span> ${esc(t('tk.internal'))}</span>` : ''}
-                <span class="cell-sub">${esc(String(c.createdAt || '').replace('T', ' ').slice(0, 16))}</span></div>
+                <span class="cell-sub">${esc(deskTime(c.createdAt))}</span></div>
               <div>${esc(c.body || '').replace(/\n/g, '<br>')}</div>${cdocsHtml(c.documents)}</div>`).join('');
           host.innerHTML = `<h3 style="margin:16px 0 8px">${esc(t('mtk.apContext'))}</h3>
             ${ctx.description ? `<div class="tk-desc" style="margin-bottom:10px">${esc(ctx.description).replace(/\n/g, '<br>')}</div>` : ''}
@@ -168,14 +191,16 @@ Views.myTickets = async function (el, params) {
     // names and the choice was made before any of it was visible. Split in two —
     // choose what kind of request this is, then describe it.
     let choice = null;
+    const draft={subject:'',description:'',amounts:new Map()};
+    const steps = active => `<div class="desk-steps">${['desk.pick','desk.detail'].map((key,i)=>`<span aria-current="${active===i?'step':'false'}"><b>${i+1}</b>${esc(t(key))}</span>`).join('')}</div>`;
 
-    const fmtAmt = (n) => '₺' + Number(n).toLocaleString('tr-TR');
+    const fmtAmt = (n) => fmtMoney(n);
 
     // At most two names per step, then "+N". A step resolving to the whole IT
     // team otherwise prints eight names and buries the shape of the chain.
     const stepLabel = (step) => {
       const names = step.approvers || [];
-      if (!names.length) return '—';
+      if (!names.length) return t('mtk.apMissing');
       if (names.length === 1) return names[0];
       const sep = step.mode === 'all' ? ' & ' : ' / ';
       if (names.length <= 2) return names.join(sep);
@@ -198,12 +223,12 @@ Views.myTickets = async function (el, params) {
       })),
       // No template fits: these two open a ticket with a free-text subject and no
       // chain. Grouped apart so they read as the fallback, not as one more form.
-      { value: 'incident', group: t('mtk.groupGeneral'), icon: 'report', name: tkTypeLabel('incident'), category: '', description: t('mtk.incidentDesc'), approval: [], amountThreshold: null },
-      { value: 'request', group: t('mtk.groupGeneral'), icon: 'inbox', name: tkTypeLabel('request'), category: '', description: t('mtk.requestDesc'), approval: [], amountThreshold: null },
+      { value: 'incident', group: t('mtk.groupGeneral'), icon: 'report', name: t('desk.issue'), category: '', description: t('mtk.incidentDesc'), approval: [], amountThreshold: null },
+      { value: 'request', group: t('mtk.groupGeneral'), icon: 'inbox', name: t('desk.request'), category: '', description: t('mtk.requestDesc'), approval: [], amountThreshold: null },
     ];
 
     openModal({
-      title: t('mtk.new'),
+      title: t('mtk.new'), icon:'support_agent',
       wide: true,
       body: '<div id="mtk-wiz"></div>',
       foot: '<div id="mtk-foot"></div>',
@@ -245,10 +270,10 @@ Views.myTickets = async function (el, params) {
               </span>
               <span class="mtk-pick-go ms">chevron_right</span>
             </button>`;
-          wiz.innerHTML = `<p class="mtk-lead">${esc(t('mtk.pickLead'))}</p>
+          wiz.innerHTML = `${steps(0)}<p class="mtk-lead">${esc(t('mtk.pickLead'))}</p>
             <div class="mtk-pick-search">
               <span class="ms ms-sm">search</span>
-              <input id="mtk-pick-q" type="search" autocomplete="off"
+              <input id="mtk-pick-q" aria-label="${esc(t('mtk.pickSearch'))}" type="search" autocomplete="off"
                      placeholder="${esc(t('mtk.pickSearch'))}">
             </div>
             <div class="mtk-pick-groups" id="mtk-pick-groups">
@@ -271,12 +296,12 @@ Views.myTickets = async function (el, params) {
           const q = $('#mtk-pick-q', ov);
           const empty = $('#mtk-pick-empty', ov);
           q.addEventListener('input', () => {
-            const term = q.value.trim().toLowerCase();
+            const term = normalize(q.value.trim());
             let shown = 0;
             wiz.querySelectorAll('.mtk-pick-group').forEach((sec) => {
               let any = 0;
               sec.querySelectorAll('.mtk-pick-card').forEach((c) => {
-                const hit = !term || c.dataset.q.includes(term);
+                const hit = !term || normalize(c.dataset.q).includes(term);
                 c.classList.toggle('hidden', !hit);
                 if (hit) any += 1;
               });
@@ -291,27 +316,27 @@ Views.myTickets = async function (el, params) {
         /* ---------------- step 2: describe it ---------------- */
         function renderForm() {
           const gated = choice.amountThreshold != null;
-          wiz.innerHTML = `
+          wiz.innerHTML = `${steps(1)}
             <div class="mtk-chosen">
               <span class="mtk-chosen-ic ms">${esc(choice.icon)}</span>
               <span class="mtk-chosen-main">
                 <span class="mtk-chosen-name">${esc(choice.name)}</span>
-                ${choice.approval.length ? `<span class="mtk-chain mtk-chain-sm">
+                ${choice.approval.length ? `<span id="mtk-approval-preview" class="mtk-chain mtk-chain-sm">
                     <span class="ms ms-sm">how_to_reg</span> ${chainHtml(choice.approval)}</span>` : ''}
               </span>
               <button type="button" class="btn btn-ghost btn-sm" id="mtk-c-change">${esc(t('mtk.change'))}</button>
             </div>
             <div class="form-grid">
               <div class="form-field full"><label>${esc(t('tk.subject'))} *</label>
-                <input id="mtk-c-subject" maxlength="300" placeholder="${esc(t('mtk.subjectPh'))}"></div>
+                <input id="mtk-c-subject" required maxlength="300" placeholder="${esc(t('mtk.subjectPh'))}"></div>
               <div id="mtk-suggest"></div>
               ${gated ? `<div class="form-field full" id="mtk-c-amount-wrap">
-                <label>${esc(t('mtk.amount'))}</label>
+                <label>${esc(t('mtk.amount').replace('₺', appCurrency()))}</label>
                 <input id="mtk-c-amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0">
                 <div class="cell-sub" style="margin-top:4px">${esc(t('mtk.amountHint').replace('{n}', fmtAmt(choice.amountThreshold)))}</div>
               </div>` : ''}
               <div class="form-field full"><label>${esc(t('tk.description'))}</label>
-                <textarea id="mtk-c-desc" rows="4" placeholder="${esc(t('mtk.descPh'))}"></textarea></div>
+                <textarea id="mtk-c-desc" maxlength="8000" rows="5" placeholder="${esc(t('mtk.descPh'))}"></textarea></div>
               <div class="form-field full"><label>${esc(t('tk.attachments'))} <span class="cell-sub">(${esc(t('common.optional') || 'optional')})</span></label>
                 <div class="mtk-drop" id="mtk-c-drop" tabindex="0" role="button">
                   <span class="ms">cloud_upload</span>
@@ -327,7 +352,28 @@ Views.myTickets = async function (el, params) {
 
           // Going back keeps whatever was typed out of the way but preserves the
           // staged files: re-picking a kind should not cost the uploads.
-          $('#mtk-c-change', ov).addEventListener('click', renderPick);
+          deskLabelFields(wiz);
+          $('#mtk-c-subject',ov).value=draft.subject;
+          $('#mtk-c-desc',ov).value=draft.description;
+          if(gated){
+            const amount=$('#mtk-c-amount',ov);
+            amount.value=draft.amounts.get(choice.value)||'';
+            amount.oninput=()=>{
+              const host=$('#mtk-approval-preview',ov);
+              if(!host)return;
+              const reduced=amount.validity.valid && amount.valueAsNumber>0 && amount.valueAsNumber<choice.amountThreshold;
+              const steps=choice.approval.filter(step=>!reduced||!step.conditional);
+              host.innerHTML=steps.length?`<span class="ms ms-sm">how_to_reg</span> ${chainHtml(steps)}`:'';
+            };
+            amount.oninput();
+          }
+          $('#mtk-c-change',ov).onclick=()=>{
+            clearTimeout(sugTimer);
+            draft.subject=subj.value;
+            draft.description=$('#mtk-c-desc',ov).value;
+            if(gated)draft.amounts.set(choice.value,$('#mtk-c-amount',ov).value);
+            renderPick();
+          };
 
           /* --- Attachments: stage locally, upload after the ticket is created --- */
           const drop = $('#mtk-c-drop', ov);
@@ -370,6 +416,7 @@ Views.myTickets = async function (el, params) {
             const q = subj.value.trim();
             if (q.length < 3) { suggestBox.innerHTML = ''; return; }
             const arts = await api('/me/kb?search=' + encodeURIComponent(q)).catch(() => []);
+            if(!subj.isConnected || subj.value.trim()!==q)return;
             const top = (Array.isArray(arts) ? arts : []).slice(0, 3);
             if (!top.length) { suggestBox.innerHTML = ''; return; }
             suggestBox.innerHTML = `<div class="mtk-deflect">
@@ -405,15 +452,16 @@ Views.myTickets = async function (el, params) {
           const saveBtn = $('#mtk-c-save', ov);
           saveBtn.addEventListener('click', async () => {
             const body = { subject: subj.value.trim(), description: $('#mtk-c-desc', ov).value.trim() };
-            if (!body.subject) { toast(t('mtk.subjectReq') || (t('tk.subject') + ' *'), 'error'); return; }
+            if(!deskValidate(ov,'mtk'))return;
             if (choice.value.startsWith('tpl:')) body.templateId = choice.value.slice(4);
             else body.type = choice.value;
             if (gated) {
-              const amt = Number($('#mtk-c-amount', ov).value);
+              const amt = $('#mtk-c-amount', ov).valueAsNumber;
               if (Number.isFinite(amt) && amt >= 0) body.amount = amt;
             }
             const label = saveBtn.innerHTML;
             saveBtn.disabled = true;
+            wiz.inert=true;
             saveBtn.innerHTML = '<span class="btn-spin"></span>' + esc(t('mtk.submit'));
             try {
               const created = await api('/me/tickets', { method: 'POST', body });
@@ -426,11 +474,12 @@ Views.myTickets = async function (el, params) {
                   await api('/me/tickets/' + encodeURIComponent(id) + '/documents', { method: 'POST', body: { base64, filename: f.name } });
                 } catch { failed++; }
               }
-              closeModal();
+              if(ov.isConnected)closeModal();
               if (failed) toast(t('mtk.someAttachFailed').replace('{n}', failed), 'error');
               else toast(t('mtk.created'), 'success');
-              Views.myTickets(el);
+              if(el.querySelector('#mtk-new'))Views.myTickets(el);
             } catch (err) {
+              wiz.inert=false;
               saveBtn.disabled = false; saveBtn.innerHTML = label;
               toast(err.message, 'error');
             }
@@ -455,11 +504,11 @@ Views.myTickets = async function (el, params) {
    * no approvers should not leave a permanently grey circle on the page.
    */
   function journeyHtml(tk) {
-    const at = (v) => esc(String(v || '').replace('T', ' ').slice(0, 16));
+    const at = (v) => esc(deskTime(v));
     const finished = ['resolved', 'closed'].includes(tk.status);
     const cancelled = tk.status === 'cancelled';
     const rejected = tk.approvalStatus === 'rejected';
-    const awaiting = tk.approvalStatus === 'pending';
+    const awaiting = ['pending','waiting'].includes(tk.approvalStatus);
     const steps = [];
 
     steps.push({
@@ -480,10 +529,8 @@ Views.myTickets = async function (el, params) {
       }).join('');
       steps.push({
         state: rejected ? 'no' : awaiting ? 'now' : 'done',
-        title: rejected ? t('mtk.apRejected') : awaiting ? t('mtk.jApprovalWait') : t('mtk.apApproved'),
-        meta: awaiting && tk.approvalApprover
-          ? `${esc(t('mtk.apWaiting'))} <strong>${esc(tk.approvalApprover)}</strong>`
-          : '',
+        title: rejected ? t('mtk.apRejected') : tk.approvalStatus === 'waiting' ? t('mtk.apMissing') : awaiting ? t('mtk.jApprovalWait') : t('mtk.apApproved'),
+        meta: tk.approvalStatus === 'pending' ? ticketApprovalSummary(tk) : '',
         extra: events,
       });
     }
@@ -516,13 +563,13 @@ Views.myTickets = async function (el, params) {
 
   async function openMine(id) {
     const tk = await api('/me/tickets/' + encodeURIComponent(id)).catch((e) => { toast(e.message, 'error'); return null; });
-    if (!tk) return;
+    if (!tk||generation!==el.dataset.navGen) return;
     const cdocSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((b || 0) / 1024)) + ' KB');
     const commentDocs = (docs) => (docs && docs.length) ? `<div class="tk-comment-docs">${docs.map((d) => `<a href="#" class="mtk-cdoc" data-cdl="${esc(d.id)}"><span class="ms ms-sm">${(d.mime || '').startsWith('image/') ? 'image' : 'description'}</span> <span class="tk-cdoc-name">${esc(d.filename)}</span> <span class="cell-sub">${esc(cdocSize(d.byteSize))}</span></a>`).join('')}</div>` : '';
     const comments = (tk.comments || []).map((c) => `
       <div class="tk-comment">
         <div class="tk-comment-head"><strong>${esc(c.authorName || '')}</strong>
-          <span class="cell-sub">${esc(String(c.createdAt || '').replace('T', ' ').slice(0, 16))}</span></div>
+          <span class="cell-sub">${esc(deskTime(c.createdAt))}</span></div>
         <div>${esc(c.body).replace(/\n/g, '<br>')}</div>
         ${commentDocs(c.documents)}
       </div>`).join('') || `<p class="cell-sub">${esc(t('tk.noComments'))}</p>`;
@@ -543,20 +590,13 @@ Views.myTickets = async function (el, params) {
             <span class="mtkd-sep">·</span>
             <span>${esc(tkTypeLabel(tk.type))}</span>
             <span class="mtkd-sep">·</span>
-            <span class="mtkd-when">${esc(t('tk.createdCol'))} <time>${esc(String(tk.createdAt || '').replace('T', ' ').slice(0, 16))}</time></span>
+            <span class="mtkd-when">${esc(t('tk.createdCol'))} <time>${esc(deskTime(tk.createdAt))}</time></span>
           </div>
 
-          <div class="mtkd-body">
+          <div class="mtkd-body ops-ticket"><div class="ops-thread">
             <section class="tkd-sec">
               <h4 class="tkd-h">${esc(t('tk.description'))}</h4>
               <div class="tk-desc">${esc(tk.description || '—').replace(/\n/g, '<br>')}</div>
-            </section>
-
-            <!-- Sag kolonun yerine gecen kisim: talebin nerede oldugu ve sirada
-                 ne oldugu. Onay olaylari da artik kosede degil, akisin icinde. -->
-            <section class="tkd-sec">
-              <h4 class="tkd-h">${esc(t('mtk.journey'))}</h4>
-              ${journeyHtml(tk)}
             </section>
 
             ${tk.resolutionNote ? `<section class="tkd-sec">
@@ -575,7 +615,7 @@ Views.myTickets = async function (el, params) {
               <h4 class="tkd-h">${esc(t('mtk.updates'))}</h4>
               <div class="tk-comments">${comments}</div>
               ${open ? `<div class="tkd-reply">
-                <textarea id="mtk-d-comment" rows="3" placeholder="${esc(t('mtk.addComment'))}"></textarea>
+                <textarea id="mtk-d-comment" aria-label="${esc(t('mtk.addComment'))}" maxlength="8000" rows="3" placeholder="${esc(t('mtk.addComment'))}"></textarea>
                 <div class="mtk-files" id="mtk-d-reply-files"></div>
                 <div class="tkd-reply-foot">
                   <label class="btn btn-ghost btn-sm" style="margin:0"><span class="ms ms-sm">attach_file</span> ${esc(t('tk.attach'))}
@@ -583,6 +623,11 @@ Views.myTickets = async function (el, params) {
                   <button class="btn btn-primary btn-sm" id="mtk-d-post">${esc(t('tk.post'))}</button>
                 </div>
               </div>` : `<p class="cell-sub">${esc(t('mtk.closedNote'))}</p>`}
+            </section>
+
+            </div><aside>            <section class="tkd-sec">
+              <h4 class="tkd-h">${esc(t('mtk.journey'))}</h4>
+              ${journeyHtml(tk)}
             </section>
 
             <!-- Tek "dosya ekle": yanit kutusunda. Burasi yalnizca listeler.
@@ -593,13 +638,14 @@ Views.myTickets = async function (el, params) {
               <div id="mtk-docs" class="tk-docs"><p class="cell-sub">${esc(t('common.loading') || '…')}</p></div>
               ${open ? `<div class="tkd-upload-row"><label class="btn btn-outline btn-sm" style="margin:0">
                 <span class="ms ms-sm">upload_file</span> ${esc(t('tk.attach'))}
-                <input type="file" id="mtk-doc-file" style="display:none"></label>
+                <input type="file" id="mtk-doc-file" accept=".pdf,.png,.jpg,.jpeg,.webp" style="display:none"></label>
                 <span class="cell-sub">${esc(t('tk.attachHint'))}</span></div>` : ''}
-            </section>
+            </section></aside>
           </div>
         </div>`,
-      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
+      foot: `${open ? `<button class="btn btn-primary" id="ops-jump"><span class="ms">reply</span>${esc(t('mtk.addComment'))}</button>` : ''}<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
+        $('#ops-jump',ov)?.addEventListener('click',()=>$('#mtk-d-comment',ov)?.focus());
         // Comment-linked files download via the portal authed path.
         ov.querySelectorAll('.mtk-cdoc').forEach((a) => a.addEventListener('click', (e) => {
           e.preventDefault(); viewAuthed('/api/me/tickets/' + encodeURIComponent(id) + '/documents/' + a.dataset.cdl + '/download');
@@ -624,30 +670,39 @@ Views.myTickets = async function (el, params) {
           e.target.value = ''; renderReplyFiles();
         });
         const readReplyB64 = (file) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(new Error('read failed')); r.readAsDataURL(file); });
-        $('#mtk-d-post', ov)?.addEventListener('click', async () => {
+        $('#mtk-d-post', ov)?.addEventListener('click', async event => {
           const body = $('#mtk-d-comment', ov).value.trim();
           if (!body && !replyStaged.length) return;
+          const reply=event.currentTarget.closest('.tkd-reply');
+          if(reply.inert)return;
+          reply.inert=true;
+          let failed=0;
           try {
             const resp = await api('/me/tickets/' + encodeURIComponent(id) + '/comments', { method: 'POST', body: { body: body || t('tk.fileOnlyComment') } });
             const commentId = resp && resp.newCommentId;
             for (const f of replyStaged) {
               try { await api('/me/tickets/' + encodeURIComponent(id) + '/documents', { method: 'POST', body: { base64: await readReplyB64(f), filename: f.name, commentId } }); }
-              catch { /* best-effort per file */ }
+              catch { failed++; }
             }
-            closeModal(); openMine(id);
-          } catch (err) { toast(err.message, 'error'); }
+            if(failed)toast(t('mtk.someAttachFailed').replace('{n}',failed),'error');
+            if(ov.isConnected){closeModal(); openMine(id); }
+          } catch (err) { reply.inert=false; toast(err.message, 'error'); }
         });
         // CSAT: pick a star rating, then submit.
         let csatValue = 0;
         const stars = [...ov.querySelectorAll('.mtk-star')];
         const paint = () => stars.forEach((s) => s.classList.toggle('on', Number(s.dataset.star) <= csatValue));
         stars.forEach((s) => s.addEventListener('click', () => { csatValue = Number(s.dataset.star); paint(); const b = $('#mtk-csat-send', ov); if (b) b.disabled = false; }));
-        $('#mtk-csat-send', ov)?.addEventListener('click', async () => {
+        $('#mtk-csat-send', ov)?.addEventListener('click', async event => {
           if (!csatValue) return;
+          const section=event.currentTarget.closest('.mtk-csat');
+          if(section.inert)return;
+          section.inert=true;
           try {
             await api('/me/tickets/' + encodeURIComponent(id) + '/csat', { method: 'POST', body: { rating: csatValue, comment: $('#mtk-csat-comment', ov).value.trim() } });
-            toast(t('mtk.rateThanks'), 'success'); closeModal(); openMine(id);
-          } catch (err) { toast(err.message, 'error'); }
+            toast(t('mtk.rateThanks'), 'success');
+            if(ov.isConnected){closeModal();openMine(id);}
+          } catch (err) {section.inert=false;toast(err.message, 'error'); }
         });
         // Own-ticket attachments (public only — server filters internal).
         const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
@@ -655,7 +710,12 @@ Views.myTickets = async function (el, params) {
           const box = $('#mtk-docs', ov); if (!box) return;
           // Every attachment is listed here, including files posted with a comment
           // (those also render beneath their comment).
-          const docs = await api('/me/tickets/' + encodeURIComponent(id) + '/documents').catch(() => []);
+          const docs = await api('/me/tickets/' + encodeURIComponent(id) + '/documents').catch(err=>{
+            box.innerHTML=`<span class="cell-sub">${esc(err.message)}</span> <button class="btn btn-outline btn-sm">${esc(t('ops.retry'))}</button>`;
+            box.querySelector('button').onclick=loadDocs;
+            return null;
+          });
+          if(!docs)return;
           box.innerHTML = docs.length ? docs.map((d) => `<div class="tk-doc">
               <span class="ms ms-sm">${(d.mime || '').startsWith('image/') ? 'image' : 'description'}</span>
               <a href="#" data-dl="${esc(d.id)}" class="tk-doc-name">${esc(d.filename)}</a>

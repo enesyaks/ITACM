@@ -9,8 +9,9 @@ Views.problems = async function (el) {
   const canCreate = Auth.canIam('problem', 'create') || Auth.canIam('problem', 'manage');
   const canUpdate = Auth.canIam('problem', 'update') || Auth.canIam('problem', 'manage');
 
+  const generation = el.dataset.navGen;
   const [problems, staff, incRes] = await Promise.all([
-    api('/problems').catch(() => []),
+    api('/problems'),
     api('/auth/users').catch(() => []),
     api('/tickets?type=incident&limit=500').catch(() => []),
   ]);
@@ -21,7 +22,7 @@ Views.problems = async function (el) {
   const incOptions = incidents.map((i) => `<option value="${esc(incLabel(i))}">`).join('');
 
   const pill = (cls, label) => `<span class="pill ${cls}">${esc(label)}</span>`;
-  const rowHtml = (p) => `<tr data-open="${esc(p.id)}" class="tk-row prio-${esc(p.priority)}" style="cursor:pointer">
+  const rowHtml = (p) => `<tr tabindex="0" data-enter-open data-open="${esc(p.id)}" class="tk-row prio-${esc(p.priority)}" style="cursor:pointer">
       <td class="mono tk-num">${esc(p.number)}</td>
       <td><div class="cell-title">${esc(p.title)}</div></td>
       <td>${pill(PR_STATUS_PILL[p.status], prStatusLabel(p.status))}</td>
@@ -48,6 +49,8 @@ Views.problems = async function (el) {
     </div>`;
 
   const render = (list) => {
+    if (el.dataset.navGen!==generation) return;
+    const term=el.querySelector('.ops-toolbar input')?.value;
     el.innerHTML = `
       ${pageHead(t('pr.title'), t('pr.subtitle'), canCreate
         ? `<button class="btn btn-primary" id="pr-new"><span class="ms">add</span> ${esc(t('pr.new'))}</button>` : '')}
@@ -64,6 +67,7 @@ Views.problems = async function (el) {
             : `<tr><td colspan="7" class="table-empty">${esc(t('pr.none'))}</td></tr>`}</tbody>
         </table></div>
       </div>`;
+    recordFilter(el,term);
     el.querySelectorAll('[data-open]').forEach((node) => {
       node.addEventListener('click', () => openProblem(node.dataset.open));
       if (node.getAttribute('role') === 'button') {
@@ -77,7 +81,8 @@ Views.problems = async function (el) {
   };
 
   async function refresh() {
-    const list = await api('/problems').catch(() => []);
+    const list = await api('/problems').catch(err=>{toast(err.message,'error');return null;});
+    if(!list)return;
     render(Array.isArray(list) ? list : []);
   }
 

@@ -10,11 +10,11 @@
   const H = (title, sub) => pageHead(title, sub);
 
   function metricTile(tint, icon, value, label) {
-    return `<div class="card metric2 tint-${tint}">
+    return `<button type="button" data-jump="${esc(label)}" class="card metric2 tint-${tint}">
       <span class="ms">${icon}</span>
       <div><div class="m2-value">${esc(String(value))}</div>
       <div class="m2-label">${esc(t(label))}</div></div>
-    </div>`;
+    </button>`;
   }
 
   function assetsCard(assets) {
@@ -28,7 +28,7 @@
           <td>${a.warrantyEndDate ? esc(fmtDate(a.warrantyEndDate)) : '—'}</td>
         </tr>`).join('')
       : `<tr><td colspan="6" class="table-empty">${esc(t('myz.none'))}</td></tr>`;
-    return `<div class="card" style="margin-bottom:20px">
+    return `<div tabindex="-1" id="myz.assets" class="card" style="margin-bottom:20px">
       <div class="card-head"><h3>${esc(t('myz.assets'))}</h3></div>
       <div class="table-wrap"><table class="data">
         <thead><tr>
@@ -48,7 +48,7 @@
           <td>${l.assignedAt ? esc(fmtDate(l.assignedAt)) : '—'}</td>
         </tr>`).join('')
       : `<tr><td colspan="2" class="table-empty">${esc(t('myz.none'))}</td></tr>`;
-    return `<div class="card" style="margin-bottom:20px">
+    return `<div tabindex="-1" id="myz.licenses" class="card" style="margin-bottom:20px">
       <div class="card-head"><h3>${esc(t('myz.licenses'))}</h3></div>
       <div class="table-wrap"><table class="data">
         <thead><tr><th>${esc(t('myz.colSoftware'))}</th><th>${esc(t('myz.colAssignedDate'))}</th></tr></thead>
@@ -66,7 +66,7 @@
           <td>${esc(m.status || '—')}</td>
         </tr>`).join('')
       : `<tr><td colspan="4" class="table-empty">${esc(t('myz.none'))}</td></tr>`;
-    return `<div class="card">
+    return `<div tabindex="-1" id="myz.lines" class="card">
       <div class="card-head"><h3>${esc(t('myz.lines'))}</h3></div>
       <div class="table-wrap"><table class="data">
         <thead><tr>
@@ -79,7 +79,9 @@
   }
 
   Views.myZimmet = async (el) => {
+    const generation=el.dataset.navGen;
     const d = await api('/me/zimmet');
+    if(generation!==el.dataset.navGen)return;
 
     if (!d.linked) {
       el.innerHTML = H('nav.myZimmet', 'myz.sub')
@@ -99,5 +101,10 @@
       + assetsCard(d.assets || [])
       + licensesCard(d.licenses || [])
       + linesCard(d.lines || []);
+    el.querySelectorAll('[data-jump]').forEach(btn=>btn.onclick=()=>{
+      const section=document.getElementById(btn.dataset.jump);
+      section?.focus({preventScroll:true});
+      section?.scrollIntoView({block:'start'});
+    });
   };
 })();

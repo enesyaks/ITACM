@@ -18,9 +18,12 @@ Views.consumables = async function (el) {
   const canCreate = Auth.canIam('consumable', 'create') || Auth.canIam('consumable', 'manage');
   const canUpdate = Auth.canIam('consumable', 'update') || Auth.canIam('consumable', 'manage');
   const canDelete = Auth.canIam('consumable', 'delete') || Auth.canIam('consumable', 'manage');
+  const term=el.querySelector('#con-find')?.value;
+  const generation=el.dataset.navGen;
   const items = await api('/consumables');
   await Companies.load().catch(() => {});
 
+  if(generation!==el.dataset.navGen)return;
   // The minimum sits at a fixed point on every track — that is what makes the
   // rows comparable. Above it the scale is compressed: the difference between
   // "twice the minimum" and "eight times" is not worth screen, while the
@@ -115,6 +118,7 @@ Views.consumables = async function (el) {
     if (good) good.hidden = !!q;
   });
 
+  if(term && find){find.value=term;find.dispatchEvent(new Event('input'));}
   if (canCreate) {
     const openNew = () => formModal({
       title: t('con.newConsumable'),
@@ -183,12 +187,15 @@ Views.consumables = async function (el) {
         return;
       }
       if (b.dataset.stock) {
+        const controls=b.closest('.con-row').querySelectorAll('button:not(:disabled)');
+        controls.forEach(button=>button.disabled=true);
         try {
           const c = items.find((x) => x.id === b.dataset.stock);
           const r = await api(`/consumables/${b.dataset.stock}/stock`, { method: 'POST', body: { delta: Number(b.dataset.delta) } });
           toast(t('con.stockNow').replace('{name}', (c && c.itemName) || '').replace('{n}', r.totalStock), 'success');
-          Views.consumables(el);
+          if(generation===el.dataset.navGen)await Views.consumables(el);
         } catch (err) { toast(err.message, 'error'); }
+        finally {controls.forEach(button=>button.disabled=false);}
       }
       if (b.dataset.adjust) {
         const c = items.find((x) => x.id === b.dataset.adjust);

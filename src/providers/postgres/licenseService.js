@@ -52,7 +52,7 @@ function assertActiveLicense(lic) {
  * Seats consumed = employee zimmet (licenses.used_seats) + devices linked via
  * asset_licenses. Support/appliance licenses are typically device-bound.
  */
-async function listLicenses({ limit = 200, privileged = false, includeCancelled = true, companyId } = {}) {
+async function listLicenses({ limit = 200, offset = 0, privileged = false, includeCancelled = true, companyId } = {}) {
   const showCancelled = includeCancelled === true || includeCancelled === 'true'
     || includeCancelled === undefined;
   // Company scope for the reports page; ignored when unset.
@@ -75,8 +75,12 @@ async function listLicenses({ limit = 200, privileged = false, includeCancelled 
        (l.used_seats + COALESCE(al.asset_count, 0))::int AS used_seats_total,
        COALESCE(dc.doc_count, 0)::int AS document_count,
        COALESCE(si.install_count, 0)::int AS discovered_installs,
-       co.name AS company_name
+       co.name AS company_name,
+       contact.full_name AS responsible_employee_name,
+       contact.status AS responsible_employee_status,
+       c.owner_employee_name AS contract_owner_name
      FROM licenses l
+     LEFT JOIN employees contact ON contact.id=l.responsible_employee_id
      LEFT JOIN companies co ON co.id = l.company_id
      LEFT JOIN providers p ON p.id = l.provider_id
      LEFT JOIN contracts c ON c.id = l.contract_id
@@ -101,9 +105,9 @@ async function listLicenses({ limit = 200, privileged = false, includeCancelled 
      ${whereSql}
      ORDER BY
        CASE WHEN COALESCE(l.status, 'active') = 'cancelled' THEN 1 ELSE 0 END,
-       l.expiration_date ASC
-     LIMIT $${params.length + 1}`,
-    [...params, Math.min(Number(limit) || 200, 1000)]
+       l.expiration_date ASC, l.id
+     LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, Math.max(1, Math.min(Number(limit) || 200, 1000)), Math.max(0, Number(offset) || 0)]
   );
   return rows.map((r) => enrichListRow(r, privileged));
 }
@@ -138,8 +142,12 @@ async function getLicense(licenseId, { privileged = false } = {}) {
        COALESCE(ea.emp_count, 0)::int AS assigned_users,
        (l.used_seats + COALESCE(al.asset_count, 0))::int AS used_seats_total,
        COALESCE(dc.doc_count, 0)::int AS document_count,
-       co.name AS company_name
+       co.name AS company_name,
+       contact.full_name AS responsible_employee_name,
+       contact.status AS responsible_employee_status,
+       c.owner_employee_name AS contract_owner_name
      FROM licenses l
+     LEFT JOIN employees contact ON contact.id=l.responsible_employee_id
      LEFT JOIN companies co ON co.id = l.company_id
      LEFT JOIN providers p ON p.id = l.provider_id
      LEFT JOIN contracts c ON c.id = l.contract_id
@@ -262,6 +270,14 @@ async function resolveCompanyId(companyId) {
   return fallback ? fallback.id : null;
 }
 
+async function renewalContact(id) {
+  if (id == null || id === '') return null;
+  if (!isUuid(id) || !(await query("SELECT 1 FROM employees WHERE id=$1 AND status='Active'", [id])).rowCount) {
+    throw HttpError.badRequest('Select an active employee as renewal contact');
+  }
+  return id;
+}
+
 async function createLicense(body) {
   const { softwareName, totalSeats, expirationDate } = body || {};
   if (!softwareName || !String(softwareName).trim()) {
@@ -280,8 +296,8 @@ async function createLicense(body) {
     `INSERT INTO licenses (
        software_name, vendor, license_key, total_seats, expiration_date,
        provider_id, contract_id, purchase_type, invoice_number,
-       purchase_date, purchase_amount, purchase_currency, company_id
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       purchase_date, purchase_amount, purchase_currency, company_id, responsible_employee_id
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      RETURNING id`,
     [
       String(softwareName).trim(),
@@ -297,6 +313,7 @@ async function createLicense(body) {
       purchase.purchaseAmount ?? null,
       purchase.purchaseCurrency ?? null,
       await resolveCompanyId(body.companyId),
+      await renewalContact(body.responsibleEmployeeId),
     ]
   );
   return getLicense(rows[0].id, { privileged: true });
@@ -360,7 +377,8 @@ async function updateLicense(licenseId, body = {}, { privileged = false } = {}) 
        purchase_date = $11,
        purchase_amount = $12,
        purchase_currency = $13,
-       company_id = $14
+       company_id = $14,
+       responsible_employee_id = CASE WHEN $15 THEN $16 ELSE responsible_employee_id END
      WHERE id = $1`,
     [
       licenseId,
@@ -377,6 +395,9 @@ async function updateLicense(licenseId, body = {}, { privileged = false } = {}) 
       purchase.purchaseAmount !== undefined ? purchase.purchaseAmount : cur[0].purchase_amount,
       purchase.purchaseCurrency !== undefined ? purchase.purchaseCurrency : cur[0].purchase_currency,
       body.companyId !== undefined ? await resolveCompanyId(body.companyId) : cur[0].company_id,
+      body.responsibleEmployeeId !== undefined,
+      body.responsibleEmployeeId === cur[0].responsible_employee_id
+        ? cur[0].responsible_employee_id : await renewalContact(body.responsibleEmployeeId),
     ]
   );
   return getLicense(licenseId, { privileged: true });
@@ -530,9 +551,18 @@ async function revokeAssignment(assignmentId, itUser) {
 }
 
 /** List assignments filtered by license and/or employee; active only by default. */
-async function listAssignments({ licenseId, employeeId, includeRevoked } = {}) {
+async function listAssignments({ licenseId, employeeId, includeRevoked, companyId, limit = 5000, offset = 0 } = {}) {
   const where = [];
   const params = [];
+  // Scope by the licence owner, including when an employee works for a different company.
+  if (companyId) {
+    if (companyId === 'none') where.push('license_id IN (SELECT id FROM licenses WHERE company_id IS NULL)');
+    else if (!isUuid(companyId)) return [];
+    else {
+      params.push(companyId);
+      where.push(`license_id IN (SELECT id FROM licenses WHERE company_id = $${params.length})`);
+    }
+  }
   if (licenseId) {
     if (!isUuid(licenseId)) return [];
     params.push(licenseId); where.push(`license_id = $${params.length}`);
@@ -551,8 +581,9 @@ async function listAssignments({ licenseId, employeeId, includeRevoked } = {}) {
        FROM license_assignments la
        LEFT JOIN employees e ON e.id = la.employee_id
       ${where.length ? 'WHERE ' + where.map((w) => 'la.' + w).join(' AND ') : ''}
-      ORDER BY la.assigned_at DESC LIMIT 5000`,
-    params
+      ORDER BY la.assigned_at DESC, la.id
+      LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+    [...params, Math.max(1, Math.min(Number(limit) || 5000, 5000)), Math.max(0, Number(offset) || 0)]
   );
   return mapRows(rows);
 }
@@ -580,7 +611,7 @@ async function renewLicense(licenseId, { expirationDate, licenseKey } = {}, itUs
        cancelled_note = NULL,
        renewed_at = now(),
        renewed_by = $4
-     WHERE id = $1
+     WHERE id = $1 AND (status = 'cancelled' OR expiration_date IS NULL OR expiration_date < $2)
      RETURNING *`,
     [
       licenseId,
@@ -589,7 +620,12 @@ async function renewLicense(licenseId, { expirationDate, licenseKey } = {}, itUs
       itUser?.uid || itUser?.email || null,
     ]
   );
-  if (!rows[0]) throw HttpError.notFound(`License ${licenseId} not found`);
+  if (!rows[0]) {
+    if ((await query('SELECT id FROM licenses WHERE id=$1',[licenseId])).rowCount) {
+      throw HttpError.conflict('Renewal must extend the current expiration date');
+    }
+    throw HttpError.notFound(`License ${licenseId} not found`);
+  }
   return mapLicenseRow(rows[0], true);
 }
 

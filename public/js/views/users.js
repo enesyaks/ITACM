@@ -1,8 +1,11 @@
 Views.users = async function (el) {
   const [items, groups] = await Promise.all([
     api('/auth/users'),
-    api('/auth/permission-groups').catch(() => []),
+    api('/auth/permission-groups'),
   ]);
+  const canAddUsers=Auth.canIam('user_management','create');
+  const canChangeUsers=Auth.canIam('user_management','update');
+  const canRemoveUsers=Auth.canIam('user_management','delete');
   const groupList = Array.isArray(groups) ? groups : [];
   const systemOrder = { Owner: 0, Admin: 1, Helpdesk: 2, Viewer: 3 };
   const sortedGroups = [...groupList].sort((a, b) => {
@@ -37,8 +40,8 @@ Views.users = async function (el) {
       'IT Users',
       'usr.sub',
       `${Auth.profile?.role === 'Owner' ? `<button class="btn btn-outline" id="owner-transfer"><span class="ms">swap_horiz</span> ${esc(t('usr.transferOwnership'))}</button>` : ''}
-       <button class="btn btn-outline" id="iam-new-group"><span class="ms">shield_person</span> ${esc(t('usr.newGroup'))}</button>
-       <button class="btn btn-primary" id="user-new"><span class="ms">person_add</span> ${esc(t('usr.newUser'))}</button>`
+       ${canAddUsers?`       <button class="btn btn-outline" id="iam-new-group"><span class="ms">shield_person</span> ${esc(t('usr.newGroup'))}</button>
+       <button class="btn btn-primary" id="user-new"><span class="ms">person_add</span> ${esc(t('usr.newUser'))}</button>`:''}`
     )}
 
     <h3 class="section-title" style="margin:4px 0 10px">${esc(t('usr.permGroups'))}</h3>
@@ -63,10 +66,12 @@ Views.users = async function (el) {
               <button type="button" class="btn btn-outline btn-sm" data-iam-view="${esc(g.id)}" title="${esc(t('usr.viewManage'))}">
                 <span class="ms">visibility</span>
               </button>
-              ${!g.is_system ? `
+              ${!g.is_system && canChangeUsers ? `
               <button type="button" class="btn btn-outline btn-sm" data-iam-edit="${esc(g.id)}" data-gname="${esc(g.name)}" data-gdesc="${esc(g.description || '')}" title="${esc(t('usr.renameEdit'))}">
                 <span class="ms">edit</span>
               </button>
+              ` : ''}
+              ${!g.is_system && canRemoveUsers ? `
               <button type="button" class="btn btn-outline btn-sm" data-iam-del="${esc(g.id)}" data-gname="${esc(g.name)}" title="${esc(t('cat.delete'))}">
                 <span class="ms">delete</span>
               </button>` : ''}
@@ -94,7 +99,7 @@ Views.users = async function (el) {
         ${items.map((u) => {
           const isSelf = u.uid === (Auth.profile && Auth.profile.uid);
           const canAdminRow = Auth.can('canManageOwner') && !isSelf;
-          const roleLocked = (u.role === 'Owner' || u.role === 'Admin') && !Auth.can('canManageOwner');
+          const roleLocked = !canChangeUsers || (u.role === 'Owner' || u.role === 'Admin') && !Auth.can('canManageOwner');
           const groupLocked = roleLocked;
           return `
         <tr class="ops-row${u.status === 'Disabled' ? ' is-disabled' : ''}${isSelf ? ' is-self' : ''}">
@@ -1054,7 +1059,7 @@ Views.users = async function (el) {
     toast(`${role} user created`, 'success');
   }
 
-  $('#user-new', el).addEventListener('click', () => {
+  $('#user-new', el)?.addEventListener('click', () => {
     // Credentials are shown from onClose, not from onSubmit: formModal closes
     // itself the moment onSubmit resolves, which would race with — and tear
     // down — a dialog opened from inside the submit handler.

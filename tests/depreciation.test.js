@@ -73,3 +73,15 @@ test('depreciationFor yields nulls when uncomputable but keeps lifeMonths', () =
   assert.equal(d.depreciationPct, null);
   assert.equal(d.lifeMonths, lc.Laptop);
 });
+
+test('lifecycle thresholds do not advance due to display rounding', () => {
+  const { lifecycleProgress } = require('../src/utils/depreciation');
+  const start = new Date('2026-01-01T00:00:00Z');
+  const at = (months) => lifecycleProgress(start, 10, start.getTime() + months * MS_PER_MONTH);
+  assert.equal(at(8.99).pct, 89);
+  assert.equal(at(9).pct, 90);
+  assert.equal(at(9.99).overdue, false);
+  assert.equal(at(10).overdue, true);
+  assert.equal(lifecycleProgress(start, 0).excluded, true);
+  assert.equal(lifecycleProgress(null, 12).eol, null);
+});

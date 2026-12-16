@@ -2,7 +2,7 @@ Views.licenses = async function (el) {
   // The licence form is composed synchronously, so the company list has to be
   // resolved before this view opens it.
   await Companies.load().catch(() => {});
-  const canEdit = Auth.canIamOp('license', 'create') || Auth.canIamOp('license', 'update');
+  const canEdit = Auth.canIamOp('license', 'update');
   const canCreateLic = Auth.canIamOp('license', 'create');
   const canAssign = Auth.canIam('license', 'assign') || Auth.canIam('license', 'manage');
   const canRevoke = Auth.canIam('license', 'unassign') || canAssign;
@@ -49,8 +49,8 @@ Views.licenses = async function (el) {
       ${Number(l.discoveredInstalls) > 0
         ? `<button class="btn btn-outline btn-sm" data-sam="${esc(l.id)}" title="SAM — discovered installs (${Number(l.discoveredInstalls)})"><span class="ms">analytics</span></button>` : ''}
       ${(canReadDocs || canUploadDocs) ? `<button class="btn btn-outline btn-sm" data-docs="${esc(l.id)}" title="${esc(t('common.documents'))}"><span class="ms">attach_file</span>${canReadDocs && l.documentCount ? ` ${l.documentCount}` : ''}</button>` : ''}
-      ${canEdit ? `<button class="btn btn-outline btn-sm" data-edit="${esc(l.id)}" title="${esc(t('common.edit'))}"><span class="ms">edit</span></button>
         ${canCreateLic ? `<button class="btn btn-outline btn-sm" data-duplicate="${esc(l.id)}" title="${esc(t('common.duplicate'))}"><span class="ms">content_copy</span></button>` : ''}
+      ${canEdit ? `<button class="btn btn-outline btn-sm" data-edit="${esc(l.id)}" title="${esc(t('common.edit'))}"><span class="ms">edit</span></button>
         ${!cancelled ? `<button class="btn btn-outline btn-sm" data-renew="${esc(l.id)}" title="${esc(t('lic.tRenew'))}"><span class="ms">autorenew</span></button>
           <button class="btn btn-outline btn-sm" data-cancel-lic="${esc(l.id)}" title="${esc(t('common.cancel'))}"><span class="ms">cancel</span></button>`
           : `<button class="btn btn-primary btn-sm" data-renew="${esc(l.id)}"><span class="ms">autorenew</span> ${esc(t('lic.tRenew'))}</button>`}` : ''}
@@ -80,6 +80,9 @@ Views.licenses = async function (el) {
         return `<div style="display:flex;align-items:center;gap:8px"><div class="seat-bar"><i style="width:${pct}%"></i></div><span class="cell-sub">${used}/${l.totalSeats}</span></div>${parts.length ? `<div class="cell-sub">${esc(parts.join(' · '))}</div>` : ''}`;
       }, csv: (l) => `${l.usedSeats || 0}/${l.totalSeats}` },
       { key: 'status', label: t('common.status'), mandatory: true, render: (l) => lifecyclePill(l), csv: (l) => l.lifecycle || '' },
+      { key: 'contact', label: t('lic.contact'), default: false,
+        render: l => esc(l.responsibleEmployeeStatus === 'Active' ? l.responsibleEmployeeName : (l.contractOwnerName || '—')),
+        csv: l => l.responsibleEmployeeStatus === 'Active' ? l.responsibleEmployeeName : l.contractOwnerName || '' },
       { key: 'expires', label: t('lic.colExpires'), render: (l) => esc(fmtDate(l.expirationDate)), csv: (l) => fmtDate(l.expirationDate) },
       { key: 'users', label: t('cols.users'), default: false, render: (l) => String(l.assignedUsers || 0), csv: (l) => String(l.assignedUsers || 0) },
       { key: 'devices', label: t('cols.devices'), default: false, render: (l) => String(l.linkedAssets || 0), csv: (l) => String(l.linkedAssets || 0) },
@@ -98,12 +101,12 @@ Views.licenses = async function (el) {
   el.innerHTML = `
     ${pageHead(t('lic.pageTitle'), t('lic.pageSub'), `
       <div style="display:flex;gap:10px;align-items:center">${licCols.gearHtml()}
-      ${canEdit ? `<button class="btn btn-primary" id="lic-new"><span class="ms">add</span> ${esc(t('lic.f.newTitle'))}</button>` : ''}</div>`)}
+      ${canCreateLic ? `<button class="btn btn-primary" id="lic-new"><span class="ms">add</span> ${esc(t('lic.f.newTitle'))}</button>` : ''}</div>`)}
     <div class="card"><div id="lic-table">${tableHtml()}</div></div>`;
 
   licCols.mountGear(el);
 
-  if (canEdit) {
+  if (canCreateLic) {
     $('#lic-new', el).addEventListener('click', () => openLicenseForm({
       providers: providerList, contracts: contractList, onDone: () => Views.licenses(el),
     }));
@@ -184,9 +187,14 @@ Views.licenses = async function (el) {
     if (b.dataset.renew && canEdit) {
       const l = lic(b.dataset.renew);
       const defDate = (() => {
-        const d = new Date();
-        d.setFullYear(d.getFullYear() + 1);
-        return d.toISOString().slice(0, 10);
+        const today = new Date();
+        const local = new Date(Date.UTC(today.getFullYear(),today.getMonth(),today.getDate()));
+        const end = new Date(String(l.expirationDate || '').slice(0,10));
+        const base = end > local && l.lifecycle !== 'cancelled' ? end : local;
+        const month = base.getUTCMonth();
+        base.setUTCFullYear(base.getUTCFullYear()+1);
+        if(base.getUTCMonth()!==month)base.setUTCDate(0);
+        return base.toISOString().slice(0, 10);
       })();
       formModal({
         title: (t('lic.f.renewTitle') || 'Renew {name}').replace('{name}', l.softwareName),
@@ -197,6 +205,7 @@ Views.licenses = async function (el) {
         submitLabel: t('lic.markRenewed'),
         async onSubmit(d) {
           if (!d.expirationDate) throw new Error('Expiration date is required');
+          if(l.lifecycle!=='cancelled' && d.expirationDate<=String(l.expirationDate||'').slice(0,10))throw new Error(t('ops.renewAfter'));
           const body = { expirationDate: d.expirationDate };
           if (d.licenseKey && String(d.licenseKey).trim()) body.licenseKey = String(d.licenseKey).trim();
           await api(`/licenses/${l.id}/renew`, { method: 'POST', body });
@@ -394,6 +403,10 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
             <input name="totalSeats" type="number" min="1" required value="${esc(src?.totalSeats ?? 1)}"></div>
           <div class="form-field"><label>${esc(t('lic.f.expiration'))} *</label>
             <input name="expirationDate" type="date" required value="${esc(toDate(src?.expirationDate))}"></div>
+          <div class="form-field full"><label>${esc(t('lic.contact'))}</label>
+            <div id="lic-contact"></div>
+            <div class="cell-sub">${esc(t('lic.contactHint'))}</div>
+          </div>
           ${Companies.isMulti() ? `
           <div class="form-field"><label>${esc(t('co.field'))}</label>
             <select name="companyId">
@@ -455,6 +468,12 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
         ${license ? esc(t('lic.f.saveChanges')) : esc(t('lic.f.createLicense'))}
       </button>`,
     onMount(overlay) {
+      const contact = mountEmployeeSearchField($('#lic-contact', overlay), {
+        name: 'responsibleEmployeeId',
+        selected: license?.responsibleEmployeeId ? {
+          id:license.responsibleEmployeeId,fullName:license.responsibleEmployeeName
+        } : null
+      });
       const providerSel = $('#lic-provider', overlay);
       const contractSel = $('#lic-contract', overlay);
       const typeSel = $('#lic-ptype', overlay);
@@ -546,6 +565,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
           softwareName: String(fd.get('softwareName') || '').trim(),
           totalSeats: Number(fd.get('totalSeats')),
           expirationDate: fd.get('expirationDate'),
+          responsibleEmployeeId: contact.getId() || null,
           providerId: !providerId || providerId === OTHER_PROVIDER ? null : providerId,
           purchaseType,
           contractId,

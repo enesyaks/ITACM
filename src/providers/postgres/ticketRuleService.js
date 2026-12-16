@@ -16,7 +16,7 @@
  * Text comparison folds Turkish/accented characters (`foldTr`), so a rule
  * written as "yazıcı" also matches a subject typed "YAZICI" or "yazici".
  */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { HttpError } = require('../../utils/httpError');
 const { isUuid } = require('./rowMapper');
 const { foldTr } = require('../../utils/nameMatch');
@@ -91,6 +91,8 @@ function evaluateRules(rules, ctx) {
     if (!rule.enabled) continue;
     if (!ruleMatches(rule, ctx)) continue;
     matched.push({ id: rule.id, name: rule.name });
+    if (rule.actions?.setAssigneeUserId) delete actions.balanceTeam;
+    if (rule.actions?.balanceTeam) delete actions.setAssigneeUserId;
     Object.assign(actions, rule.actions || {});
     if (rule.stopOnMatch) break;
   }
@@ -134,7 +136,10 @@ async function activeRules() {
 
 function sanitizeConditions(input) {
   const out = [];
-  const raw = Array.isArray(input) ? input.slice(0, MAX_CONDITIONS) : [];
+  if (Array.isArray(input) && input.length > MAX_CONDITIONS) {
+    throw HttpError.badRequest(`At most ${MAX_CONDITIONS} conditions are supported`);
+  }
+  const raw = Array.isArray(input) ? input : [];
   for (const c of raw) {
     if (!c || typeof c !== 'object') continue;
     if (!FIELDS.includes(c.field)) throw HttpError.badRequest(`Unknown condition field: ${c.field}`);
@@ -164,12 +169,20 @@ async function sanitizeActions(input) {
     if (!LEVELS.has(a.setUrgency)) throw HttpError.badRequest('Invalid setUrgency');
     out.setUrgency = a.setUrgency;
   }
+  if (a.balanceTeam) {
+    if (a.setAssigneeUserId) throw HttpError.badRequest('Choose a team or a fixed assignee');
+    if (a.balanceTeam !== 'helpdesk' && (!isUuid(a.balanceTeam) ||
+        !(await query('SELECT id FROM teams WHERE id=$1',[a.balanceTeam])).rowCount)) {
+      throw HttpError.badRequest('Choose an existing team');
+    }
+    out.balanceTeam = a.balanceTeam;
+  }
   if (a.setAssigneeUserId) {
     if (!isUuid(a.setAssigneeUserId)) throw HttpError.badRequest('Invalid setAssigneeUserId');
     // Only a staff account can hold a queue. A Portal/HR user assigned by a rule
     // would own a ticket it cannot open.
     const { rows } = await query(
-      "SELECT id FROM users WHERE id = $1 AND role IN ('Owner','Admin','Helpdesk')",
+      "SELECT id FROM users WHERE id = $1 AND status='Active' AND role IN ('Owner','Admin','Helpdesk')",
       [a.setAssigneeUserId]
     );
     if (!rows[0]) throw HttpError.badRequest('The assignee must be an active staff user');
@@ -183,17 +196,18 @@ async function sanitizeActions(input) {
 }
 
 /**
- * Replace the whole rule set in one transaction-free pass. The editor sends the
+ * Replace the whole rule set atomically. The editor sends the
  * full list (like the canned-reply and category editors do), so ordering is
  * just the array index. Rules keep their id — and therefore their match
  * counters — when the client sends one back.
  */
 async function saveRules(items, actorName, user = null) {
-  const raw = Array.isArray(items) ? items : [];
+  if(!Array.isArray(items)) throw HttpError.badRequest('Expected a rule list');
+  const raw = items;
   if (raw.length > MAX_RULES) throw HttpError.badRequest(`At most ${MAX_RULES} rules are supported`);
   // `assign` is a distinct IAM action from `configure`: updateTicket re-checks it
   // on every assignee change, so a rule must not become a way around that.
-  if (user && raw.some((r) => r && r.actions && r.actions.setAssigneeUserId)) {
+  if (user && raw.some((r) => r && r.actions && (r.actions.setAssigneeUserId || r.actions.balanceTeam))) {
     const perms = require('./permissionService');
     const ok = await perms.checkPermission(user, 'ticket', 'assign')
       || await perms.checkPermission(user, 'ticket', 'manage');
@@ -217,30 +231,34 @@ async function saveRules(items, actorName, user = null) {
     });
   }
 
-  const keep = prepared.filter((p) => p.id).map((p) => p.id);
-  if (keep.length) {
-    await query('DELETE FROM ticket_rules WHERE id <> ALL($1::uuid[])', [keep]);
-  } else {
-    await query('DELETE FROM ticket_rules');
-  }
-  for (const p of prepared) {
-    if (p.id) {
-      await query(
-        `UPDATE ticket_rules SET name=$2, enabled=$3, position=$4, match_all=$5,
-                conditions=$6::jsonb, actions=$7::jsonb, stop_on_match=$8, updated_at=now()
-           WHERE id=$1`,
-        [p.id, p.name, p.enabled, p.position, p.matchAll,
-          JSON.stringify(p.conditions), JSON.stringify(p.actions), p.stopOnMatch]
-      );
+  await withTransaction(async c=>{
+    await c.query("SELECT pg_advisory_xact_lock(hashtext('itacm:ticket-rules'))");
+    const keep = prepared.filter((p) => p.id).map((p) => p.id);
+    if (keep.length) {
+      await c.query('DELETE FROM ticket_rules WHERE id <> ALL($1::uuid[])', [keep]);
     } else {
-      await query(
-        `INSERT INTO ticket_rules (name, enabled, position, match_all, conditions, actions, stop_on_match, created_by_name)
-         VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)`,
-        [p.name, p.enabled, p.position, p.matchAll,
-          JSON.stringify(p.conditions), JSON.stringify(p.actions), p.stopOnMatch, actorName || null]
-      );
+      await c.query('DELETE FROM ticket_rules');
     }
-  }
+    for (const p of prepared) {
+      if (p.id) {
+        const result = await c.query(
+          `UPDATE ticket_rules SET name=$2, enabled=$3, position=$4, match_all=$5,
+                  conditions=$6::jsonb, actions=$7::jsonb, stop_on_match=$8, updated_at=now()
+             WHERE id=$1`,
+          [p.id, p.name, p.enabled, p.position, p.matchAll,
+            JSON.stringify(p.conditions), JSON.stringify(p.actions), p.stopOnMatch]
+        );
+        if(!result.rowCount) throw HttpError.conflict('Rule no longer exists. Reload the editor.');
+      } else {
+        await c.query(
+          `INSERT INTO ticket_rules (name, enabled, position, match_all, conditions, actions, stop_on_match, created_by_name)
+           VALUES ($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7,$8)`,
+          [p.name, p.enabled, p.position, p.matchAll,
+            JSON.stringify(p.conditions), JSON.stringify(p.actions), p.stopOnMatch, actorName || null]
+        );
+      }
+    }
+  });
   return listRules();
 }
 
@@ -258,7 +276,7 @@ async function recordMatches(ids) {
  * merged outcome be? Read-only — nothing is written and no counter moves.
  */
 async function testRules(sample = {}, items) {
-  const rules = Array.isArray(items) && items.length
+  const rules = Array.isArray(items)
     // Test the unsaved editor state: sanitize it the same way a save would, so a
     // broken draft fails here rather than silently testing something else.
     ? await Promise.all(items.map(async (r, i) => ({

@@ -79,9 +79,10 @@ async function listEmployees({ status, department, search, companyId, sort, orde
   const orderSql = empOrderBySql(sort, order);
   const { rows } = await query(
     `SELECT employees.*,
+            (SELECT name FROM teams WHERE id = employees.team_id) AS team_name,
             (SELECT c.name FROM companies c WHERE c.id = employees.company_id) AS company_name
        FROM employees ${whereSql}
-      ORDER BY ${orderSql} LIMIT $${params.length - 1} OFFSET $${params.length}`,
+      ORDER BY ${orderSql}, employees.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
 
@@ -109,6 +110,7 @@ async function getEmployee(id) {
   if (!isUuid(id)) throw HttpError.notFound(`Employee ${id} not found`);
   const { rows } = await query(
     `SELECT employees.*,
+            (SELECT name FROM teams WHERE id = employees.team_id) AS team_name,
             (SELECT c.name FROM companies c WHERE c.id = employees.company_id) AS company_name
        FROM employees WHERE id = $1`,
     [id]
@@ -118,10 +120,11 @@ async function getEmployee(id) {
   const email = String(emp.email || '').trim().toLowerCase();
   if (email) {
     const { rows: portal } = await query(
-      `SELECT id FROM users WHERE lower(email) = $1 AND role = 'Portal' LIMIT 1`,
+      `SELECT id,status FROM users WHERE lower(email) = $1 AND role = 'Portal' LIMIT 1`,
       [email]
     );
-    emp.hasPortalAccess = portal.length > 0;
+    emp.portalUserId = portal[0]?.id || null;
+    emp.hasPortalAccess = portal[0]?.status === 'Active';
   } else {
     emp.hasPortalAccess = false;
   }
@@ -144,6 +147,7 @@ async function getEmployee(id) {
     [emp.id]
   );
   emp.directReports = reports;
+  emp.effectiveManager = await require('./orgService').resolveApprover(id);
   return emp;
 }
 
@@ -160,6 +164,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
   let managerId = null;
   if (managerEmployeeId) {
     if (!isUuid(managerEmployeeId)) throw HttpError.badRequest('Invalid managerEmployeeId');
+    await require('./orgService').requireActiveEmployee(managerEmployeeId);
     managerId = managerEmployeeId; // a brand-new employee can't create a cycle yet
   }
   // Which entity employs this person. It decides whose logo heads their zimmet
@@ -177,7 +182,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
     const { rows } = await query(
       `INSERT INTO employees (full_name, email, department, title, status, start_date, manager_employee_id, company_id, vip)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
-      [fullName, normEmail, department || null, title || null, status, start, managerId, company, !!vip]
+      [fullName, normEmail, String(department || '').trim() || null, title || null, status, start, managerId, company, !!vip]
     );
     return mapRow(rows[0]);
   } catch (err) {
@@ -193,7 +198,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
  * becoming Portal accounts. Does not call authProvider (avoid require cycles).
  * Returns null for empty / synthetic apikey: emails.
  */
-async function ensureEmployeeForEmail({ fullName, email, department = 'IT', title = null }) {
+async function ensureEmployeeForEmail({ fullName, email, department = null, title = null }) {
   const normalized = String(email || '').trim().toLowerCase();
   if (!normalized || normalized.startsWith('apikey:')) return null;
 
@@ -203,7 +208,7 @@ async function ensureEmployeeForEmail({ fullName, email, department = 'IT', titl
      VALUES ($1, $2, $3, $4, 'Active')
      ON CONFLICT (email) DO NOTHING
      RETURNING *`,
-    [name, normalized, department || 'IT', title || null]
+    [name, normalized, department || null, title || null]
   );
   if (rows[0]) return mapRow(rows[0]);
 
@@ -261,6 +266,7 @@ async function updateEmployee(id, body) {
     if (m) {
       if (!isUuid(m)) throw HttpError.badRequest('Invalid managerEmployeeId');
       if (m === id) throw HttpError.badRequest('An employee cannot be their own manager');
+      await require('./orgService').requireActiveEmployee(m);
       let cursor = m; const seen = new Set([id]);
       while (cursor) {
         if (cursor === id) throw HttpError.badRequest('This would create a reporting cycle');
@@ -350,6 +356,11 @@ async function updateEmployee(id, body) {
     }
   }
 
+  if (data.department !== undefined) {
+    data.department = String(data.department || '').trim() || null;
+    // Team membership implies a department. A transfer must not keep the old team.
+    if (current.team_id && data.department !== current.department) data.team_id = null;
+  }
   const cols = Object.keys(data);
   const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ');
   const updated = await query(

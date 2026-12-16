@@ -2,14 +2,14 @@
 
 # 🖥️ ITACM — IT Asset Control Pro
 
-### Self-hosted IT asset management, batteries included.
+### Self-hosted IT inventory and service desk
 
-Hardware & network inventory · employee handovers with printable PDF receipts · software licenses · mobile lines · vendors & contracts · repairs · physical stock counts · several legal entities under one install · an ITIL-aligned service desk (incidents, requests, approvals, SLAs) · a natural-language AI assistant · a full audit trail — all behind a built-in, mobile-ready web UI running entirely on your own infrastructure.
+Track a device from registration to handover, resolve employee requests and review contract renewals in one web app.
 
 <br />
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg?style=flat-square)](LICENSE)
-[![Node](https://img.shields.io/badge/Node-%E2%89%A522-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/Node-%E2%89%A522.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![Self-hosted](https://img.shields.io/badge/Self--hosted-100%25-0ea5e9?style=flat-square)](#-quick-start--docker-compose)
@@ -28,7 +28,9 @@ Hardware & network inventory · employee handovers with printable PDF receipts �
 
 <br />
 
-![Dashboard](docs/screenshots/dashboard.png)
+[![Watch the product tour](docs/media/cover-en.jpg)](docs/media/itacm-en.mp4)
+
+[**Watch the product tour**](https://github.com/enesyaks/ITACM/releases/download/v1.12.0/itacm-en.mp4) · 36 seconds · MP4 · Demo data
 
 </div>
 
@@ -68,31 +70,28 @@ Most asset trackers are either a spreadsheet that rots or a heavyweight SaaS you
 
 ## 📸 Screenshots
 
+![Dashboard](docs/screenshots/en/dashboard.png)
+
+| **Hardware inventory** | **Product catalog** |
+|:--:|:--:|
+| ![Hardware inventory](docs/screenshots/en/assets.png) | ![Product catalog](docs/screenshots/en/catalog.png) |
+| **Network topology** | **Providers and contracts** |
+| ![Network topology](docs/screenshots/en/topology.png) | ![Providers and contracts](docs/screenshots/en/providers.png) |
+| **Service desk board** | **Ticket details** |
+| ![Service desk board](docs/screenshots/en/board.png) | ![Ticket details](docs/screenshots/en/ticket.png) |
+| **Custom report builder** | **Barcode label preview** |
+| ![Custom report builder](docs/screenshots/en/builder.png) | ![Barcode label preview](docs/screenshots/en/labels.png) |
+
+### Handover receipt and mobile views
+
 <div align="center">
 
-| Network & Server topology | Providers & Contracts |
-|:--:|:--:|
-| ![Network topology](docs/screenshots/network-topology.png) | ![Providers](docs/screenshots/providers.png) |
-| **Mobile Lines** | **Physical Stock Count** |
-| ![Mobile Lines](docs/screenshots/mobile-lines.png) | ![Stock Count](docs/screenshots/stock-count.png) |
-| **Employee detail — assets, licenses, lines** | **System Audit Log** |
-| ![Employee detail](docs/screenshots/employee-detail.png) | ![Audit log](docs/screenshots/audit-log.png) |
-| **Printable handover receipt** | **Reports & builder** |
-| ![Print preview](docs/screenshots/print-preview.png) | ![Reports](docs/screenshots/reports.png) |
-| **Hardware inventory** | **Product Catalog — per-model EOL lifecycle** |
-| ![Hardware inventory](docs/screenshots/hardware.png) | ![Product Catalog](docs/screenshots/catalog.png) |
-
-<br />
-
-<img src="docs/screenshots/mobile-dashboard.png" width="30%" alt="Mobile dashboard" />
-&nbsp;&nbsp;
-<img src="docs/screenshots/mobile-lines-phone.png" width="30%" alt="Mobile lines on phone" />
-
-<sub>Responsive layout with bottom navigation and a center QR-scan button.</sub>
+<a href="docs/screenshots/en/receipt.png"><img src="docs/screenshots/en/receipt.png" width="29%" alt="Handover, devices 1–13" /></a>
+<a href="docs/screenshots/en/receipt2.png"><img src="docs/screenshots/en/receipt2.png" width="29%" alt="Handover, devices 14–21 and returns" /></a>
+<a href="docs/screenshots/en/assets-phone.png"><img src="docs/screenshots/en/assets-phone.png" width="19%" alt="Mobile inventory" /></a>
+<a href="docs/screenshots/en/tickets-phone.png"><img src="docs/screenshots/en/tickets-phone.png" width="19%" alt="Mobile service desk" /></a>
 
 </div>
-
-> More screens (handover basket, network map, login) live in [`docs/screenshots/`](docs/screenshots).
 
 ---
 
@@ -105,20 +104,25 @@ Most asset trackers are either a spreadsheet that rots or a heavyweight SaaS you
 ### 🎫 Service Desk (ITIL-aligned)
 A full ITSM suite living next to your inventory. **Incidents & requests** with **Impact × Urgency** priority, **SLA** response/resolution timers that run on a 24/7 clock (pause on *pending* & breach flags), a **Jira-style workflow editor** (custom status transitions + *auto-close resolved* automation), **automation rules** that triage a ticket the moment it opens — *if the subject mentions "toner" and it arrived by email, set the category, drop the priority and assign the print team* — with a dry-run tester and per-rule match counters, canned replies and **CSAT** on closure. **Request templates** power a self-service **Portal** — the same login employees use for their assets — with **multi-step approval chains** (manager → IT team → final), delegation, reminders and escalation. An agent can also send a single ticket to a **named approver** when the org chart is not the right answer — a stand-in while a manager is away, a budget owner outside the reporting line — and nobody can route a ticket to themselves. **Three-level visibility** on comments & attachments — *public*, *approver-only*, *IT-only* — keeps price research and PO internals off the requester's view while approvers see what they need. Plus **Problem** and **Change** management, a **Knowledge Base** with portal deflection, a **"similar past tickets"** panel that surfaces how earlier tickets were solved, and **two-way email-to-ticket**: mail arrives as a ticket with **DMARC-verified** sender attribution, a staff reply goes back out under an editable *Service desk — reply* template carrying `[REQ-1234]` in the subject, and the requester's answer lands on the ticket as a public comment with its attachments. The mailbox connects with a password or by **signing in to Microsoft 365 / Google (OAuth2)**. **VIP requesters** — a flag on the employee — open at a raised **urgency** rather than a pinned priority, so an operator's own Impact × Urgency choice is never overridden.
 
+Use **Assign to me** on an active ticket when you have assignment permission. Staff and requesters can see the active approval step, the people still expected to respond and whether one or all of them must approve.
+
+### 🔔 Notifications and email
+Employees can follow progress, reply and attach files in the portal. Requesters and assigned agents receive updates relevant to their role. HR can configure separate email recipients for onboarding and offboarding.
+
 ### 🖥 Built-in, mobile-ready web UI
 Served by the backend itself — no build step, strict same-origin CSP. 20+ modules, global search (Cmd/Ctrl+K), QR codes, dark-mode aware, **per-user customizable table columns** (show/hide + drag-to-reorder, remembered per browser), and a responsive shell with mobile bottom-nav + camera scanner. Just open `http://localhost:8000`.
 
 ### 🤝 Atomic handover basket
 Assign multiple assets to an employee in one all-or-nothing transaction, producing a printable handover receipt (Zimmet Tutanağı). Row locks make double-assignment impossible; reprints preserve the original issuer's name.
 
-### 🎨 Customizable handover designs
-Live-preview editor to pick which sections, columns, titles and labels appear on the printed/PDF form, plus multiple visual themes (`terminal`, `classic`, `corporate`, `slate`).
+### 🎨 Handover form design
+Preview employee details, assets and mobile lines on A4. Long lists keep the same reference and consecutive row numbers across pages. Each page has space for both signatures. The optional return section appears on the last page. Choose from four themes (`terminal`, `classic`, `corporate` and `slate`), customize headings and columns, and include a return section when needed.
 
 ### 🌐 Network & Server inventory
 Infrastructure gear (switches, firewalls, routers, servers, storage) kept **out** of personal zimmet — assigned to a **site + responsible person** instead. Interactive **dependency topology** (per-site graphs, uplinks, cross-site parents) and **rack-cabinet** U-maps.
 
-### 🏢 Providers & Contracts
-Vendors / ISPs / MSPs as first-class records with contacts, account numbers and support lines. Attach **contracts** with renewal dates, cost, billing cycle and internal owner; 60-day renewal alerts and per-provider document storage.
+### 🏢 Providers and contracts
+Keep provider contacts and documents with the contract owner, cost and billing cycle. Filter renewals due in the next 60 days and check the notice period before the contract expires.
 
 ### 📱 Mobile lines
 Company SIM cards & phone numbers as first-class inventory: operator, plan, ICCID, monthly cost. Assign / take back with full history — lines show up on the employee profile and on handover forms.
@@ -156,7 +160,7 @@ Open a count session and scan from **any signed-in device** — start on the PC,
 Download the template, fill it with your existing zimmet spreadsheet, upload — a dry-run preview shows exactly what will be created, then one transaction auto-creates employees, catalog entries, assets (sequential tags) and one handover per employee with full history.
 
 ### 📄 Licenses · 🏷 labels · 💱 currency
-Seat pools with atomic claim/release and 30-day expiry alerts. Print scannable **Code 128** labels (size/fields/copies configurable). Pick your **display currency** for costs across the app. The alert digest (expiring licenses, low stock, EOL, onboarding due) can be **auto-sent daily or weekly** over SMTP — **Integrations → SMTP & alert digest** (Auto-send: Off / Daily / Weekly).
+Seat pools with atomic claim/release and 30-day expiry alerts. Print scannable **Code 128** labels (preview the layout, size, fields and number of copies). Pick your **display currency** for costs across the app. The alert digest (expiring licenses, low stock, EOL, onboarding due) can be **auto-sent daily or weekly** over SMTP — **Integrations → SMTP & alert digest** (Auto-send: Off / Daily / Weekly).
 
 ### 🌍 Multi-language UI
 12 languages (EN, TR, DE, FR, ES, IT, PT, NL, PL, RU, AR, JA). Pick one on the onboarding screen, change it any time in Settings; untranslated strings fall back to English.
@@ -167,7 +171,7 @@ Seat pools with atomic claim/release and 30-day expiry alerts. Print scannable *
 
 > 🚀 **First-run onboarding** sets your company name, logo and Owner account; branding flows into the UI and every printed receipt.
 > 🧪 **Demo dataset** (~100 employees by default) — seed **inside** the API container:
-> `docker compose exec api npm run seed:all -- --reset` (demo + infra + providers). Scale with `SEED_EMPLOYEES=200`. Password for demo IT/Portal users: `Demo123!`.
+> `docker compose exec api npm run seed:all -- --reset` (employees, infrastructure, providers and tickets). Scale with `SEED_EMPLOYEES=200`. Password for demo IT/Portal users: `Demo123!`.
 
 ---
 
@@ -177,6 +181,7 @@ The sidebar maps 1:1 to the feature set, plus a floating **AI assistant** (⌘/C
 
 | Module | What it does |
 |---|---|
+| **Employee portal** | Request forms, pending approvals, replies, attachments, notifications and feedback |
 | **AI Assistant** | Natural-language queries over your inventory — floating launcher (⌘/Ctrl+J), provider-agnostic, guarded read-only. Off by default (Integrations → AI) |
 | **Dashboard** | KPIs, attention-required alerts (licenses, low stock, EOL), asset distribution, recent activity |
 | **Hardware** | Full device inventory — QR codes, bulk actions, cost/warranty, lifecycle, global search |
@@ -218,7 +223,7 @@ The entire app is responsive — no separate mobile build:
 
 | Layer | Technology |
 |---|---|
-| **Runtime** | Node.js ≥ 22, Express 5 |
+| **Runtime** | Node.js ≥ 22.13, Express 5 |
 | **Database** | PostgreSQL 16 — idempotent `schema.sql` + tracked versioned migrations, applied on startup |
 | **Auth** | JWT (HS256, pinned alg) + bcrypt (cost 12), role-based middleware re-checked per request |
 | **Frontend** | Vanilla JS SPA served by the backend — **no build step**, split into per-view modules |
@@ -600,6 +605,7 @@ docker compose exec api npm run seed:all -- --reset              # ~100 employee
 docker compose exec -e SEED_EMPLOYEES=100 api npm run seed:demo -- --reset
 docker compose exec api npm run seed:infra                       # network/server gear + topology
 docker compose exec api npm run seed:providers                   # vendors + contracts
+docker compose exec api npm run seed:tickets                     # service desk tickets
 # Demo logins: demo.admin|helpdesk|viewer|user01@example.com / Demo123!
 ```
 

@@ -3,7 +3,7 @@ Views.employees = async function (el, params = {}) {
   if (isStaleView(el)) return;
   const canCreate = Auth.canIam('employee', 'create');
   const canUpdate = Auth.canIam('employee', 'update') || Auth.canIam('employee', 'manage');
-  const canOnboard = Auth.canIam('onboarding', 'create') || Auth.canIam('onboarding', 'update');
+  const canOnboard = Auth.canIam('onboarding', 'create');
   const PAGE = 50;
   const page = Math.max(1, Number(params.page) || 1);
   const EMP_SORT_KEYS = new Set(['name', 'department', 'assets', 'status']);
@@ -159,7 +159,7 @@ Views.employees = async function (el, params = {}) {
     const empty = total === 0
       ? `<tr><td colspan="${colCount}" class="table-empty">${esc(t('emp.noneFound'))}</td></tr>`
       : slice.map((x) => `
-        <tr class="emp-row" data-open="${esc(x.id)}" style="cursor:pointer" title="${esc(t('emp.viewAssignedTitle'))}">
+        <tr tabindex="0" data-enter-open class="emp-row" data-open="${esc(x.id)}" style="cursor:pointer" title="${esc(t('emp.viewAssignedTitle'))}">
           ${empCols.bodyCells(x)}
           <td class="actions">
             <button class="btn btn-outline btn-sm" data-assets="${esc(x.id)}"><span class="ms">devices</span> ${esc(t('common.assets'))}</button>
@@ -173,7 +173,7 @@ Views.employees = async function (el, params = {}) {
       mlist.innerHTML = total === 0
         ? `<div class="table-empty" style="padding:24px">${esc(t('emp.noneFound'))}</div>`
         : slice.map((x) => `
-          <div class="m-emp-card" data-open="${esc(x.id)}">
+          <div tabindex="0" data-enter-open class="m-emp-card" data-open="${esc(x.id)}">
             <div class="m-emp-top">
               <span class="avatar">${esc(initials(x.fullName))}</span>
               <div style="flex:1;min-width:0">
@@ -482,20 +482,22 @@ async function showEmployeeDetail(emp) {
   const canDelDoc = Auth.canIam('handover_document', 'delete');
   const canSeeDocsTab = canViewHandover && (canReadDocs || canDownloadDocs || canUploadDocs);
   const emptyList = () => [];
-  const emptyItems = () => ({ items: [] });
   // Soft-fail every nested call — missing perms must not block opening the profile card.
+  let inventoryIncomplete = false;
+  const missingInventory = () => { inventoryIncomplete = true; return {items:[]}; };
+  const missingInventoryList = () => { inventoryIncomplete = true; return []; };
   const [assetsRes, infraRes, receipts, allSoftware, history, documents, lines, ownedContracts] = await Promise.all([
     canViewInventory
-      ? api(`/assets?employeeId=${encodeURIComponent(emp.id)}&status=Assigned&limit=500`).catch(emptyItems)
+      ? api(`/assets?employeeId=${encodeURIComponent(emp.id)}&status=Assigned&limit=500`).catch(missingInventory)
       : Promise.resolve({ items: [] }),
     canViewInventory
-      ? api(`/assets?responsibleEmployeeId=${encodeURIComponent(emp.id)}&categories=Network,Server&limit=500`).catch(emptyItems)
+      ? api(`/assets?responsibleEmployeeId=${encodeURIComponent(emp.id)}&categories=Network,Server&limit=500`).catch(missingInventory)
       : Promise.resolve({ items: [] }),
     canViewHandover
       ? api(`/handovers?employeeId=${encodeURIComponent(emp.id)}&limit=20`).catch(emptyList)
       : Promise.resolve([]),
     canViewInventory
-      ? api(`/licenses/assignments?employeeId=${encodeURIComponent(emp.id)}&includeRevoked=true`).catch(emptyList)
+      ? api(`/licenses/assignments?employeeId=${encodeURIComponent(emp.id)}&includeRevoked=true`).catch(missingInventoryList)
       : Promise.resolve([]),
     canViewHistory
       ? api(`/employees/${encodeURIComponent(emp.id)}/history?limit=50`).catch(emptyList)
@@ -504,12 +506,13 @@ async function showEmployeeDetail(emp) {
       ? api(`/employees/${encodeURIComponent(emp.id)}/documents`).catch(emptyList)
       : Promise.resolve([]),
     canViewInventory
-      ? api(`/lines?employeeId=${encodeURIComponent(emp.id)}`).catch(emptyList)
+      ? api(`/lines?employeeId=${encodeURIComponent(emp.id)}`).catch(missingInventoryList)
       : Promise.resolve([]),
     canReadContracts
       ? api(`/contracts?ownerEmployeeId=${encodeURIComponent(emp.id)}`).catch(emptyList)
       : Promise.resolve([]),
   ]);
+  inventoryIncomplete ||= assetsRes.total > assetsRes.items.length || infraRes.total > infraRes.items.length;
   const assets = (assetsRes && assetsRes.items) || [];
   const infra = (infraRes && infraRes.items) || [];
   const software = (allSoftware || []).filter((s) => !s.revokedAt);
@@ -628,10 +631,34 @@ async function showEmployeeDetail(emp) {
       </div>`;
   }
 
+  const canTickets = AppConfig.ticketingEnabled && Auth.canIam('ticket','read');
+  const canCost = canViewInventory && (Auth.canIam('asset','view_confidential') || Auth.can('canViewAssetCosts'));
+  const cost = assets.reduce((n,x)=>n+(Number(x.cost)||0),0);
+  const info = (label,value) => `<div><span class="cell-sub">${esc(label)}</span><strong>${esc(value || '—')}</strong></div>`;
+  function exportInventory(){
+    const identity = [emp.fullName, emp.email, emp.department, emp.teamName, emp.effectiveManager?.fullName];
+    const header = ['emp.colEmployee','hr.email','hr.department','ws.teams','hr.manager',
+      'hr.type','asset.f.assetTag','emp.offboardColItem','asset.f.serial','ws.details'].map(k => t(k));
+    if (canCost) header.push(t('ws.value') + ' (' + appCurrency() + ')');
+    const row = (kind, tag, item, serial, details, cost = '') =>
+      [...identity, t(kind), tag, item, serial, details, ...(canCost ? [cost] : [])];
+    const rows = [
+      header,
+      ...assets.map(x=>row('emp.offboardAssets',x.assetTag,[x.brand,x.model].filter(Boolean).join(' '),x.serialNumber,x.location,x.cost)),
+      ...infra.map(x=>row('emp.offboardInfra',x.assetTag,[x.brand,x.model].filter(Boolean).join(' '),x.serialNumber,x.location,x.cost)),
+      ...lines.map(x=>row('emp.offboardLines','',x.phoneNumber,'',[x.operator,x.plan].filter(Boolean).join(' · '))),
+      ...software.map(x=>row('emp.offboardSoftware','',x.softwareName,'',fmtDate(x.assignedAt)))
+    ];
+    if (rows.length === 1) rows.push(row('common.noResults','','','',''));
+    const text=rows.map(row=>row.map(v=>'"'+csvCell(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\uFEFF',text],{type:'text/csv;charset=utf-8'}));
+    a.download='inventory-'+emp.id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }
   openModal({
 
     title: `${emp.fullName}`,
-    wide: true,
+    wide: true, drawer: true,
     body: `
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:18px">
         <span class="avatar" style="width:44px;height:44px;font-size:15px">${esc(initials(emp.fullName))}</span>
@@ -645,6 +672,14 @@ async function showEmployeeDetail(emp) {
         <span style="margin-left:auto">${badge(emp.status)}</span>
       </div>
 
+      <div class="ws-profile">
+        ${info(t('hr.department'),[emp.department,emp.teamName].filter(Boolean).join(' · '))}
+        ${info(t('hr.manager'),emp.effectiveManager?.fullName)}
+        ${canCost && !inventoryIncomplete && assets.length && assets.every(x=>x.cost!=null) && !(assetsRes.total>assets.length)?info(t('ws.value'),fmtMoney(cost)):''}
+        ${canViewInventory && Auth.canIamOp('employee','export') && !inventoryIncomplete ? `<button class="btn btn-outline" id="ws-export"><span class="ms">download</span> CSV</button>`:''}
+        ${canViewInventory && inventoryIncomplete && Auth.canIamOp('employee','export') ? `<div class="cell-sub" role="status">${esc(t('emp.partialList'))}</div>` : ''}
+      </div>
+      ${canTickets?'<div id="ws-tickets" class="ws-profile"></div>':''}
       <div class="tabs">
         <button class="tab active" data-tab="overview">${esc(t('common.overview'))}</button>
         ${canViewHistory ? `<button class="tab" data-tab="history">${esc(t('common.history'))} (${timeline.length})</button>` : ''}
@@ -773,18 +808,22 @@ async function showEmployeeDetail(emp) {
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
       ${canEdit && emp.status === 'Active' ? `
-        ${empOnboardWindowOpen(emp) ? `<button class="btn btn-outline" id="emp-onboard-one"><span class="ms">event_available</span> ${esc(t('emp.onboard'))}</button>` : ''}
+        ${Auth.canIam('onboarding','create') && empOnboardWindowOpen(emp) ? `<button class="btn btn-outline" id="emp-onboard-one"><span class="ms">event_available</span> ${esc(t('emp.onboard'))}</button>` : ''}
         <button class="btn btn-outline" id="emp-offboard"><span class="ms">person_off</span> ${esc(t('emp.offboard'))}</button>` : ''}
-      ${Auth.can('canManageUsers') && emp.email ? (
-        emp.hasPortalAccess
-          ? `<button class="btn btn-danger" id="emp-revoke-access"><span class="ms">key_off</span> ${esc(t('emp.revokeAccess'))}</button>`
-          : (emp.status === 'Active'
-            ? `<button class="btn btn-outline" id="emp-grant-access"><span class="ms">key</span> ${esc(t('emp.grantAccess'))}</button>`
-            : '')
-      ) : ''}
+      ${emp.portalUserId ? (Auth.canIam('user_management','update')
+        ? (emp.hasPortalAccess || emp.status === 'Active' ? `<button class="btn btn-outline" id="emp-access-status"><span class="ms">${emp.hasPortalAccess?'pause_circle':'play_circle'}</span> ${esc(t(emp.hasPortalAccess?'ops.stop':'ops.start'))}</button>` : '')
+        : `<small class="cell-sub">${esc(t('ops.locked'))}</small>`)
+        : emp.hasPortalAccess === false && emp.email && emp.status === 'Active' && Auth.canIam('user_management','create')
+          ? `<button class="btn btn-outline" id="emp-grant-access"><span class="ms">key</span> ${esc(t('emp.grantAccess'))}</button>` : ''}
       ${canGenerateForm ? `<button class="btn btn-primary" id="emp-print-current" ${assets.length === 0 ? 'disabled' : ''}>
-        <span class="ms">print</span> Generate Current Asset Form</button>` : ''}`,
+        <span class="ms">print</span> ${esc(t('ws.currentForm'))}</button>` : ''}`,
     onMount(overlay) {
+      $('#ws-export',overlay)?.addEventListener('click',exportInventory);
+      if(canTickets)api('/tickets?open=1&requesterEmployeeId='+encodeURIComponent(emp.id)).then(list=>{
+        if(!Array.isArray(list)||!list.length)return;
+        $('#ws-tickets',overlay).innerHTML=`<div><strong>${esc(t('tk.filterOpen'))} · ${list.length}</strong>
+          ${list.map(x=>`<a href="#/tickets?open=${esc(x.id)}">${esc(x.number+' · '+x.subject)}</a>`).join('')}</div>`;
+      }).catch(()=>{});
       const refreshDetailSort = (scope) => {
         if (scope === 'assets') {
           const host = $('#emp-assigned-assets', overlay);
@@ -854,13 +893,13 @@ async function showEmployeeDetail(emp) {
       });
 
       // Revoke Portal login (delete Portal user + invalidate sessions).
-      const revBtn = $('#emp-revoke-access', overlay);
+      const revBtn = $('#emp-access-status', overlay);
       if (revBtn) revBtn.addEventListener('click', () => {
-        confirmModal(t('emp.revokeConfirm'), async () => {
+        confirmModal(t(emp.hasPortalAccess?'ops.stopAsk':'ops.startAsk'), async () => {
           revBtn.disabled = true;
           try {
-            await api(`/employees/${encodeURIComponent(emp.id)}/revoke-access`, { method: 'DELETE' });
-            toast(t('emp.revokeDone'), 'success');
+            await api(`/auth/users/${encodeURIComponent(emp.portalUserId)}/status`, { method: 'PUT', body: {status: emp.hasPortalAccess?'Disabled':'Active'} });
+            toast(t('ops.accessSaved'), 'success');
             setTimeout(() => showEmployeeDetail(emp), 0);
           } catch (err) {
             toast(err.message, 'error');
@@ -958,7 +997,9 @@ async function showEmployeeDetail(emp) {
       // Mobile line zimmet: assign a free Active line to this employee.
       const lineBtn = $('#emp-assign-line', overlay);
       if (lineBtn) lineBtn.addEventListener('click', async () => {
-        const free = (await api('/lines?status=Active')).filter((l) => !l.currentEmployeeId);
+        const lines=await fetchInventoryPages('/lines?status=Active').catch(err=>{toast(err.message,'error');return null;});
+        if(!lines||!overlay.isConnected)return;
+        const free = lines.filter(l=>!l.currentEmployeeId && (!l.reservedForEmployeeId || l.reservedForEmployeeId===emp.id));
         formModal({
           title: `Assign mobile line to ${emp.fullName}`,
           fields: [{
@@ -1240,9 +1281,37 @@ async function openOffboardWizard(emp) {
       <div id="ob-error" class="form-error hidden" style="margin-top:10px"></div>`,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+      <button class="btn btn-outline" id="ob-checklist" type="button"><span class="ms">print</span> ${esc(t('emp.returnList'))}</button>
       <button class="btn btn-primary" id="ob-submit"><span class="ms">person_off</span> ${esc(t('emp.offboardSubmit'))}</button>`,
     onMount(overlay) {
       const pickers = new Map();
+
+      $('#ob-checklist', overlay).onclick = () => {
+        const groups = [...overlay.querySelectorAll('.ob-board-section')].map(group => {
+          const rows = [...group.querySelectorAll('tr[data-ob-row]')].map(tr => {
+            const select = tr.querySelector('.ob-action');
+            const person = select.value === 'reassign' ? pickers.get(tr)?.getSelected()?.fullName : '';
+            return `<tr><td>□</td><td>${esc(tr.querySelector('.cell-title').textContent)}
+              <br><small>${esc(tr.querySelector('.cell-sub')?.textContent)}</small></td>
+              <td>${esc(select.selectedOptions[0].textContent)}${person ? '<br>' + esc(person) : ''}</td></tr>`;
+          });
+          return `<table><thead><tr><th>✓</th><th>${esc(group.querySelector('h3').textContent)}</th>
+            <th>${esc(t('emp.planned'))}</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+        });
+        setLabelPrintPage(null);
+        const root = $('#print-root');
+        root.classList.remove('labels');
+        root.innerHTML = `<article class="return-sheet">
+          <header><strong>${esc(emp.companyName || AppConfig.companyName)}</strong> · ${esc(fmtDateTime(new Date()))}</header>
+          <h1>${esc(t('emp.returnList'))}</h1>
+          <p><strong>${esc(emp.fullName)}</strong> · ${esc([emp.department, emp.email].filter(Boolean).join(' · '))}</p>
+          ${groups.join('') || esc(t('common.noResults'))}
+          <footer><div>${esc(t('emp.colEmployee'))} · ${esc(t('handover.signature'))}</div>
+          <div>IT · ${esc(t('handover.nameAndSignature'))}</div></footer></article>`;
+        const sheet = root.firstElementChild;
+        window.addEventListener('afterprint', () => sheet.remove(), {once:true});
+        window.print();
+      };
 
       function mountRowPicker(tr) {
         const host = tr.querySelector('.ob-to-host');
@@ -1447,7 +1516,7 @@ async function employeeForm(emp, done) {
   await Companies.load().catch(() => {});
   // Offer a Portal login only on create (existing employees get the button in
   // their detail view) and only to users allowed to create accounts.
-  const offerGrant = !emp && Auth.can('canManageUsers');
+  const offerGrant = !emp && Auth.canIam('user_management','create');
   formModal({
     title: emp ? `Edit ${emp.fullName}` : 'Add New Employee',
     fields: [
@@ -1455,10 +1524,11 @@ async function employeeForm(emp, done) {
       { name: 'email', label: 'Email *', type: 'email', required: true, value: emp?.email },
       // Departments are managed centrally in Product Catalog; keep an unknown
       // legacy value selectable so editing an old employee doesn't lose it.
-      { name: 'department', label: 'Department', type: 'select', value: emp?.department || '',
-        options: [{ value: '', label: '— No department —' },
+      { name: 'department', label: t('hr.department'), type: 'select', value: emp?.department || '',
+        options: [{ value: '', label: t('dept.none') },
           ...(emp?.department && !(AppConfig.departments || []).includes(emp.department) ? [emp.department] : []),
           ...(AppConfig.departments || [])] },
+      ...(!AppConfig.departments?.length ? [{ type: 'html', full: true, html: `<div class="cell-sub">${esc(t('dept.empty'))}</div>` }] : []),
       { name: 'title', label: 'Title', value: emp?.title },
       // Which entity employs this person — it picks the letterhead on their
       // zimmet form. Offered only once a second company exists.
@@ -1469,7 +1539,8 @@ async function employeeForm(emp, done) {
           ...Companies.active().map((c) => ({ value: c.id, label: c.name }))],
       }] : []),
       { name: 'managerEmployeeId', label: t('emp.manager') || 'Manager (reports to)', type: 'employeeSearch', full: true,
-        selected: emp?.manager || null, selectedLabel: emp?.manager?.fullName || '' },
+        excludeIds: emp?.id ? [emp.id] : [], selected: emp?.manager || null, selectedLabel: emp?.manager?.fullName || '' },
+      { type: 'html', full: true, html: `<div class="cell-sub">${esc(t('dept.managerHint'))}</div>` },
       { name: 'status', label: 'Status', type: 'select', value: emp?.status || 'Active', options: ['Active', 'Inactive'] },
       // A standing fact about the person, not about one request: tickets opened
       // for them start a step more urgent.
@@ -1487,6 +1558,10 @@ async function employeeForm(emp, done) {
       let id = emp?.id;
       let saved = emp || null;
       if (emp) {
+        // A cleared picker must send null. Omitted fields mean "leave unchanged".
+        body.department = d.department || null;
+        if ((emp.manager?.id || null) === (d.managerEmployeeId || null)) delete body.managerEmployeeId;
+        else body.managerEmployeeId = d.managerEmployeeId || null;
         saved = await api(`/employees/${emp.id}`, { method: 'PUT', body });
       } else {
         saved = await api('/employees', { method: 'POST', body });

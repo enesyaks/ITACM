@@ -28,7 +28,7 @@ Views.catalog = async function (el) {
       api('/catalog/lifecycles').catch(() => ({})),
       api('/catalog/locations').catch(() => ({ locations: [], defaultLocation: null })),
       api('/catalog/specs').catch(() => ({ cpu: [], ram: [], storage: [] })),
-      api('/catalog/departments').catch(() => []),
+      api('/catalog/departments').then((names) => { AppConfig.departments = names; return names; }).catch(() => []),
       api('/catalog/provider-categories').catch(() => AppConfig.providerCategories || []),
       api('/catalog/contract-categories').catch(() => AppConfig.contractCategories || []),
       canCompanies ? api('/companies?counts=1').catch(() => []) : Promise.resolve([]),
@@ -121,7 +121,7 @@ Views.catalog = async function (el) {
     const def = catDefault(cat);
     return `<section class="cat-group" id="cat-g-${esc(cat.replace(/\W+/g, '-'))}" data-cat="${esc(cat)}">
       <header class="cat-group-head">
-        <h3>${esc(cat)}</h3>
+        <span class="ms" aria-hidden="true">${esc(catIcon(cat))}</span><h3>${esc(cat)}</h3>
         <span class="cat-count">${mine.length} ${esc(t('cat.modelWord'))}</span>
         <span class="cat-def">${def != null ? esc(t('cat.catDefaultShort').replace('{n}', def)) : esc(t('cat.appDefault'))}</span>
       </header>
@@ -155,14 +155,22 @@ Views.catalog = async function (el) {
     ` : '')}
     <div class="cat-layout">
       <aside class="cat-index">
-        <input type="search" id="cat-find" class="cat-find" placeholder="${esc(t('cat.findPh'))}" aria-label="${esc(t('cat.findPh'))}">
         <nav class="cat-nav" id="cat-nav" aria-label="${esc(t('cat.pageTitle'))}"></nav>
         <p class="cat-legend">
           <span class="cat-legend-key"><span class="cat-legend-track"><span class="cat-legend-span"></span><span class="cat-legend-tick"></span></span></span>
           ${esc(t('cat.legend').replace('{n}', SCALE))}
         </p>
       </aside>
-      <div id="cat-sections"></div>
+      <div id="cat-sections">
+        <div class="catalog-filters">
+          <label class="catalog-query"><span class="ms">search</span><input type="search" id="cat-find" class="cat-find" placeholder="${esc(t('cat.findPh'))}" aria-label="${esc(t('cat.findPh'))}"></label>
+          <select id="cat-filter" aria-label="${esc(t('asset.f.category'))}">
+            <option value="">${esc(t('tk.allCategories'))}</option>
+            ${cats.map(cat => `<option value="${esc(cat)}">${esc(cat)}</option>`).join('')}
+          </select>
+          <span id="cat-matches" role="status"></span>
+        </div>
+      </div>
     </div>`;
 
   const sections = $('#cat-sections', el);
@@ -183,17 +191,17 @@ Views.catalog = async function (el) {
     const on = m > 0;
     return `<div class="lcx-row${on ? '' : ' is-off'}">
           <span class="lcx-cat">${esc(cat)}</span>
-          ${spanSet({ value: on ? m : 48, tick: null, id: cat, kind: 'cat', disabled: !canEdit || !on, label: `${t('cat.lifecycleTitle')} — ${cat}` })}
+          ${spanSet({ value: on ? m : 48, tick: null, id: cat, kind: 'cat', disabled: !canUpdate || !on, label: `${t('cat.lifecycleTitle')} — ${cat}` })}
           <span class="cat-months">
             <input type="number" class="cat-lc" min="1" max="240" data-lc-cat="${esc(cat)}" inputmode="numeric"
-              value="${on ? m : 48}"${(canEdit && on) ? '' : ' disabled'} aria-label="${esc(cat)} ${esc(t('cat.mo'))}">
+              value="${on ? m : 48}"${(canUpdate && on) ? '' : ' disabled'} aria-label="${esc(cat)} ${esc(t('cat.mo'))}">
             <span class="cat-mo">${esc(t('cat.mo'))}</span>
           </span>
-          <label class="lcx-eol"><input type="checkbox" data-lc-cat-on="${esc(cat)}"${on ? ' checked' : ''}${canEdit ? '' : ' disabled'}> EOL</label>
+          <label class="lcx-eol"><input type="checkbox" data-lc-cat-on="${esc(cat)}"${on ? ' checked' : ''}${canUpdate ? '' : ' disabled'}> EOL</label>
         </div>`;
   }).join('')}
     </div>
-    ${canEdit ? `<button class="btn btn-primary btn-sm lcx-save" id="lc-save">${esc(t('cat.saveLifecycles'))}</button>` : ''}`);
+    ${canUpdate ? `<button class="btn btn-primary btn-sm lcx-save" id="lc-save">${esc(t('cat.saveLifecycles'))}</button>` : ''}`);
 
   addSection('models', t('cat.modelsTitle'), { count: items.length, sub: t('cat.modelsSub') },
     items.length === 0
@@ -204,13 +212,15 @@ Views.catalog = async function (el) {
   // Search filters rows in place and hides a group that has nothing left, so the
   // index and the page keep the same shape instead of re-rendering under you.
   const find = $('#cat-find', el);
-  find?.addEventListener('input', () => {
-    const q = find.value.trim().toLowerCase();
+  const filter = $('#cat-filter',el);
+  const norm = text => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
+  function filterModels() {
+    const q = norm(find.value.trim());
     let hits = 0;
     el.querySelectorAll('.cat-group').forEach((g) => {
       let shown = 0;
       g.querySelectorAll('.cat-row').forEach((r) => {
-        const on = !q || r.dataset.find.includes(q);
+        const on = (!filter.value || filter.value === g.dataset.cat) && norm(r.dataset.find).includes(q);
         r.hidden = !on;
         if (on) shown += 1;
       });
@@ -218,17 +228,16 @@ Views.catalog = async function (el) {
         b.hidden = ![...b.querySelectorAll('.cat-row')].some((r) => !r.hidden);
       });
       g.hidden = shown === 0;
+      g.querySelector('.cat-count').textContent = shown + ' ' + t('cat.modelWord');
       hits += shown;
     });
+    $('#cat-matches',el).textContent = hits + ' / ' + items.length;
     const none = $('#cat-nohits', el);
     if (none) none.hidden = hits > 0;
-  });
-
-  el.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault();
-    const target = el.querySelector(`.cat-group[data-cat="${CSS.escape(a.dataset.jump)}"]`);
-    target?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
-  }));
+  }
+  find.addEventListener('input', filterModels);
+  filter.addEventListener('change', filterModels);
+  filterModels();
 
   if (canCreate) {
     // Existing brands per category — the brand field lists them so you reuse a
@@ -359,7 +368,7 @@ Views.catalog = async function (el) {
   /* ---- Office Locations (stored in settings, drives asset form dropdown) ---- */
   addSection('locations', t('cat.locations'),
     { count: locData.locations.length, sub: t('cat.locationsSub'),
-      action: canEdit ? `<button class="btn btn-outline btn-sm" id="loc-add"><span class="ms ms-sm">add_location_alt</span> ${esc(t('cat.addLocation'))}</button>` : '' }, `
+      action: canCreate ? `<button class="btn btn-outline btn-sm" id="loc-add"><span class="ms ms-sm">add_location_alt</span> ${esc(t('cat.addLocation'))}</button>` : '' }, `
       <div class="table-wrap"><table class="data">
         <thead><tr><th>${esc(t('cat.colLocation'))}</th><th>${esc(t('cat.colDefault'))}</th><th style="text-align:right"></th></tr></thead>
         <tbody>
@@ -368,9 +377,9 @@ Views.catalog = async function (el) {
             <td><div style="display:flex;align-items:center;gap:10px"><span class="ms" style="color:var(--on-surface-variant)">location_on</span>
               <span class="cell-title">${esc(l)}</span></div></td>
             <td>${locData.defaultLocation === l
-              ? `<span class="loc-default"><span class="pill pill-indigo">${esc(t('cat.defaultPill'))}</span>${canEdit ? ` <button class="icon-btn loc-default-clear" data-cleardef="1" title="${esc(t('common.clear') || 'Clear')}" aria-label="${esc(t('common.clear') || 'Clear')}"><span class="ms ms-sm">close</span></button>` : ''}</span>`
-              : (canEdit ? `<button class="btn btn-outline btn-sm" data-setdef="${esc(l)}">${esc(t('cat.setDefault'))}</button>` : '—')}</td>
-            <td class="actions">${canEdit ? `<button class="btn btn-outline btn-sm" data-delloc="${esc(l)}">${esc(t('cat.delete'))}</button>` : ''}</td>
+              ? `<span class="loc-default"><span class="pill pill-indigo">${esc(t('cat.defaultPill'))}</span>${canUpdate ? ` <button class="icon-btn loc-default-clear" data-cleardef="1" title="${esc(t('common.clear') || 'Clear')}" aria-label="${esc(t('common.clear') || 'Clear')}"><span class="ms ms-sm">close</span></button>` : ''}</span>`
+              : (canUpdate ? `<button class="btn btn-outline btn-sm" data-setdef="${esc(l)}">${esc(t('cat.setDefault'))}</button>` : '—')}</td>
+            <td class="actions">${canDelete ? `<button class="btn btn-outline btn-sm" data-delloc="${esc(l)}">${esc(t('cat.delete'))}</button>` : ''}</td>
           </tr>`).join('')}
         </tbody>
       </table></div>`);
@@ -386,12 +395,12 @@ Views.catalog = async function (el) {
           <div class="vocab-col-head">
             <h3>${esc(specLabel[type])}</h3>
             <span class="vocab-n">${specs[type].length}</span>
-            ${canEdit ? `<button class="btn btn-outline btn-sm" data-addspec="${type}" style="margin-left:auto" aria-label="${esc(specLabel[type])} — ${esc(t('cat.add'))}"><span class="ms ms-sm">add</span></button>` : ''}
+            ${canCreate ? `<button class="btn btn-outline btn-sm" data-addspec="${type}" style="margin-left:auto" aria-label="${esc(specLabel[type])} — ${esc(t('cat.add'))}"><span class="ms ms-sm">add</span></button>` : ''}
           </div>
           <div class="vocab-words">
             ${specs[type].length === 0 ? `<span class="vocab-empty">${esc(t('cat.noneYet'))}</span>` : ''}
             ${specs[type].map((v) => `<span class="vocab-word">${esc(v)}
-              ${canEdit ? `<button type="button" data-delspec="${type}" data-val="${esc(v)}" title="${esc(t('cat.delete'))}" aria-label="${esc(t('cat.delete'))} ${esc(v)}"><span class="ms ms-sm">close</span></button>` : ''}</span>`).join('')}
+              ${canDelete ? `<button type="button" data-delspec="${type}" data-val="${esc(v)}" title="${esc(t('cat.delete'))}" aria-label="${esc(t('cat.delete'))} ${esc(v)}"><span class="ms ms-sm">close</span></button>` : ''}</span>`).join('')}
           </div>
         </div>`).join('')}
       </div>`);
@@ -430,7 +439,7 @@ Views.catalog = async function (el) {
     <div class="vocab-words">
       ${list.length === 0 ? `<span class="vocab-empty">${esc(emptyText)}</span>` : ''}
       ${list.map((d) => `<span class="vocab-word">${esc(d)}
-        ${canEdit ? `<button type="button" ${delAttr}="${esc(d)}" title="${esc(t('cat.delete'))}" aria-label="${esc(t('cat.delete'))} ${esc(d)}"><span class="ms ms-sm">close</span></button>` : ''}</span>`).join('')}
+        ${(delAttr==='data-deltcat'?canTicketCats:canDelete) ? `<button type="button" ${delAttr}="${esc(d)}" title="${esc(t('cat.delete'))}" aria-label="${esc(t('cat.delete'))} ${esc(d)}"><span class="ms ms-sm">close</span></button>` : ''}</span>`).join('')}
     </div>`;
 
   if (canTicketCats) {
@@ -447,7 +456,7 @@ Views.catalog = async function (el) {
     };
     addSection('ticket-cats', t('tk.catManageTitle'),
       { count: tcList.length, sub: t('tk.catManageHint'),
-        action: canEdit ? `<button class="btn btn-outline btn-sm" id="tk-cat-add"><span class="ms ms-sm">add</span> ${esc(t('tk.catAdd'))}</button>` : '' },
+        action: canTicketCats ? `<button class="btn btn-outline btn-sm" id="tk-cat-add"><span class="ms ms-sm">add</span> ${esc(t('tk.catAdd'))}</button>` : '' },
       wordList(tcList, 'data-deltcat', t('cat.noCategories')));
 
     $('#tk-cat-add', el)?.addEventListener('click', () => formModal({
@@ -471,20 +480,20 @@ Views.catalog = async function (el) {
 
   addSection('departments', t('cat.departments'),
     { count: departments.length, sub: t('cat.departmentsFoot'),
-      action: canEdit ? `<button class="btn btn-outline btn-sm" id="dept-add"><span class="ms ms-sm">add</span> ${esc(t('cat.addDepartment'))}</button>` : '' },
+      action: canCreate ? `<button class="btn btn-outline btn-sm" id="dept-add"><span class="ms ms-sm">add</span> ${esc(t('cat.addDepartment'))}</button>` : '' },
     wordList(departments, 'data-deldept', t('cat.noDepartments')));
 
   addSection('supplier-cats', t('cat.providerCategories'),
     { count: providerCategories.length, sub: t('cat.providerCatFoot'),
-      action: canEdit ? `<button class="btn btn-outline btn-sm" id="pcat-add"><span class="ms ms-sm">add</span> ${esc(t('cat.add'))}</button>` : '' },
+      action: canCreate ? `<button class="btn btn-outline btn-sm" id="pcat-add"><span class="ms ms-sm">add</span> ${esc(t('cat.add'))}</button>` : '' },
     wordList(providerCategories, 'data-delpcat', t('cat.noCategories')));
 
   addSection('contract-cats', t('cat.contractCategories'),
     { count: contractCategories.length, sub: t('cat.contractCatFoot'),
-      action: canEdit ? `<button class="btn btn-outline btn-sm" id="ccat-add"><span class="ms ms-sm">add</span> ${esc(t('cat.add'))}</button>` : '' },
+      action: canCreate ? `<button class="btn btn-outline btn-sm" id="ccat-add"><span class="ms ms-sm">add</span> ${esc(t('cat.add'))}</button>` : '' },
     wordList(contractCategories, 'data-delccat', t('cat.noCategories')));
 
-  if (canEdit) {
+  if (canCreate) {
     $('#dept-add', el).addEventListener('click', () => formModal({
       title: 'Add department',
       fields: [{ name: 'name', label: 'Department name *', required: true, full: true, placeholder: 'e.g. Muhasebe' }],
@@ -520,7 +529,7 @@ Views.catalog = async function (el) {
     }));
   }
 
-  if (canEdit) {
+  if (canCreate) {
     $('#loc-add', el).addEventListener('click', () => formModal({
       title: 'Add office location',
       fields: [{ name: 'name', label: 'Location name *', required: true, full: true, placeholder: 'e.g. Ankara Branch' }],
@@ -534,33 +543,45 @@ Views.catalog = async function (el) {
     }));
   }
 
-  /* ---- the index, built from the sections that are actually here ----
-     Permissions decide which sections exist, so the rail is read off the page
-     rather than written twice and left to drift. */
-  const nav = $('#cat-nav', el);
-  if (nav) {
-    nav.innerHTML = [...sections.querySelectorAll('.vocab')].map((sec) => {
-      const title = sec.dataset.vocab;
-      const n = sec.querySelector('.vocab-n');
-      const subs = sec.id === 'v-models'
-        ? cats.map((c) => `<a href="#cat-g-${esc(c.replace(/\W+/g, '-'))}" class="is-sub" data-jump="${esc(c)}">
-             <span>${esc(c)}</span><span class="cat-nav-n">${items.filter((x) => x.category === c).length}</span></a>`).join('')
-        : '';
-      return `<a href="#${sec.id}" data-jump-sec="${sec.id}">
-          <span>${esc(title)}</span>${n ? `<span class="cat-nav-n">${esc(n.textContent)}</span>` : ''}
-        </a>${subs}`;
-    }).join('');
+  // Keep the current section when a catalog edit repaints the page.
+  const nav = $('#cat-nav',el);
+  const icons = {models:'devices',lifespans:'schedule',companies:'domain',locations:'location_on',
+    specs:'memory', departments:'account_tree','ticket-cats':'confirmation_number',
+    'supplier-cats':'storefront','contract-cats':'description'};
+  const pages = [...sections.querySelectorAll('.vocab')];
+  const models = $('#v-models',sections);
+  pages.splice(pages.indexOf(models),1);
+  pages.unshift(models);
+  nav.innerHTML = pages.map(sec => {
+    const count = sec.querySelector('.vocab-n')?.textContent;
+    return `<button type="button" data-section="${sec.id}" aria-controls="${sec.id}">
+      <span class="ms" aria-hidden="true">${icons[sec.id.slice(2)] || 'folder'}</span>
+      <span>${esc(sec.dataset.vocab)}</span>${count ? `<small>${esc(count)}</small>` : ''}</button>`;
+  }).join('');
+  const sectionSelect = document.createElement('select');
+  sectionSelect.id = 'cat-section';
+  sectionSelect.setAttribute('aria-label', t('cat.pageTitle'));
+  for (const section of pages) {
+    const count = section.querySelector('.vocab-n')?.textContent;
+    sectionSelect.add(new Option(section.dataset.vocab + (count ? ' (' + count + ')' : ''), section.id));
   }
-
-  const goTo = (target) => target?.scrollIntoView({
-    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start',
+  nav.before(sectionSelect);
+  sectionSelect.onchange = () => activate(sectionSelect.value);
+  function activate(id) {
+    if (!pages.some(sec=>sec.id===id)) id = models.id;
+    sectionSelect.value = id;
+    el.dataset.catalogSection = id;
+    pages.forEach(sec=>sec.hidden=sec.id!==id);
+    nav.querySelectorAll('button').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.section===id)));
+    $('.catalog-filters',el).hidden = id!==models.id;
+    $('.cat-legend',el).hidden = ![models.id,'v-lifespans'].includes(id);
+    el.querySelectorAll('#cat-new,#cat-import').forEach(btn=>btn.hidden=id!==models.id);
+  }
+  nav.addEventListener('click',event=>{
+    const button=event.target.closest('[data-section]');
+    if(button)activate(button.dataset.section);
   });
-  el.querySelectorAll('[data-jump-sec]').forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault(); goTo(el.querySelector('#' + a.dataset.jumpSec));
-  }));
-  el.querySelectorAll('[data-jump]').forEach((a) => a.addEventListener('click', (e) => {
-    e.preventDefault(); goTo(el.querySelector(`.cat-group[data-cat="${CSS.escape(a.dataset.jump)}"]`));
-  }));
+  activate(el.dataset.catalogSection);
 
   /* ---- dragging a lifespan ----
      The bar is the control, so grabbing it changes the number and the number
@@ -626,7 +647,8 @@ Views.catalog = async function (el) {
           const res = await api('/employees?department=' + encodeURIComponent(name) + '&limit=1');
           empTotal = res.total ?? (res.items ? res.items.length : 0);
         } catch { /* fall through — backend still guards */ }
-        const others = (AppConfig.departments || []).filter((d) => d !== name);
+        const others = departments.filter((d) => d !== name);
+        if (empTotal && !others.length) return toast(t('dept.moveFirst'), 'error');
         formModal({
           title: 'catalog.delDeptTitle',
           submitLabel: 'common.delete',
@@ -1032,7 +1054,7 @@ const REPORT_DEFS = [
   { id: 'by-location', group: 'Hardware', icon: 'location_on', tone: 'emerald', title: 'Assets by Location',
     desc: 'How many assets sit at each office / location.' },
   { id: 'by-status', group: 'Hardware', icon: 'donut_small', tone: 'amber', title: 'Assets by Status',
-    desc: 'Fleet breakdown across In Stock / Assigned / In Repair / Scrap.' },
+    desc: 'Count and share of devices in each status.' },
   { id: 'in-stock', group: 'Hardware', icon: 'inventory', tone: 'emerald', title: 'Available (In Stock) Assets',
     desc: 'Devices currently free and ready to assign.' },
   { id: 'eol', group: 'Hardware', icon: 'update', tone: 'rose', title: 'End-of-Life / Replacement',
@@ -1112,10 +1134,21 @@ function repScopeNote() {
   return name ? ` · ${name}` : '';
 }
 
+async function reportAssets(status) {
+  const path = status ? '/assets?status=' + encodeURIComponent(status) : '/assets';
+  return { items: await fetchInventoryPages(repQ(path)) };
+}
+
+function reportMaintenance() {
+  return fetchInventoryPages(repQ('/maintenance'));
+}
+
+const REPORT_STATUSES = ['In Stock', 'Assigned', 'In Repair', 'Reserved', 'Scrap', 'Sold'];
+
 /* Each builder returns { cols, rows, summary } — all from existing endpoints. */
 const REPORT_BUILDERS = {
   inventory: async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     return {
       cols: withCo(['Asset Tag', 'Category', 'Brand', 'Model', 'Serial No', 'MAC', 'Status', 'Assigned To', 'Location', 'Purchase Date']),
       rows: items.map((x) => rowCo([x.assetTag, x.category, x.brand, x.model, x.serialNumber,
@@ -1131,20 +1164,22 @@ const REPORT_BUILDERS = {
   },
 
   'by-category': async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
-    const map = {};
-    items.forEach((x) => {
-      const c = map[x.category] || (map[x.category] = { total: 0, 'In Stock': 0, Assigned: 0, 'In Repair': 0, Scrap: 0 });
-      c.total++; if (c[x.status] != null) c[x.status]++;
-    });
-    const rows = Object.entries(map).sort((a, b) => b[1].total - a[1].total)
-      .map(([cat, c]) => [cat, c.total, c['In Stock'], c.Assigned, c['In Repair'], c.Scrap]);
-    return { cols: ['Category', 'Total', 'In Stock', 'Assigned', 'In Repair', 'Scrap'], rows,
+    const { items } = await reportAssets();
+    const map = new Map();
+    for (const x of items) {
+      if (!map.has(x.category)) map.set(x.category, { total: 0, counts: new Map() });
+      const c = map.get(x.category);
+      c.total++;
+      c.counts.set(x.status, (c.counts.get(x.status) || 0) + 1);
+    }
+    const rows = [...map].sort((a, b) => b[1].total - a[1].total)
+      .map(([cat, c]) => [cat, c.total, ...REPORT_STATUSES.map((st) => c.counts.get(st) || 0)]);
+    return { cols: ['Category', 'Total', ...REPORT_STATUSES], rows,
       summary: t('rep.sum.byCategory').replace('{n}', items.length).replace('{c}', rows.length) };
   },
 
   'by-location': async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     const map = {};
     items.forEach((x) => {
       const k = x.location || '— Unassigned —';
@@ -1158,9 +1193,9 @@ const REPORT_BUILDERS = {
   },
 
   'by-status': async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     const total = items.length || 1;
-    const rows = ['In Stock', 'Assigned', 'In Repair', 'Scrap'].map((s) => {
+    const rows = REPORT_STATUSES.map((s) => {
       const n = items.filter((x) => x.status === s).length;
       return [s, n, Math.round((n / total) * 100) + '%'];
     });
@@ -1168,7 +1203,7 @@ const REPORT_BUILDERS = {
   },
 
   'in-stock': async () => {
-    const { items } = await api(repQ('/assets?status=In Stock&limit=2000'));
+    const { items } = await reportAssets('In Stock');
     return { cols: withCo(['Asset Tag', 'Category', 'Brand', 'Model', 'Serial No', 'Location', 'Purchase Date']),
       rows: items.map((x) => rowCo([x.assetTag, x.category, x.brand, x.model, x.serialNumber, x.location || '',
         x.purchaseDate ? fmtDate(x.purchaseDate) : ''], x.companyName)),
@@ -1176,9 +1211,9 @@ const REPORT_BUILDERS = {
   },
 
   eol: async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     const rows = items
-      .filter((x) => x.status !== 'Scrap' && x.purchaseDate)
+      .filter((x) => x.status !== 'Scrap' && x.status !== 'Sold' && x.purchaseDate)
       .map((x) => ({ x, l: lifecycleInfo(x) }))
       .filter((o) => o.l.eol && o.l.pct >= 90)
       .sort((a, b) => b.l.pct - a.l.pct)
@@ -1190,7 +1225,7 @@ const REPORT_BUILDERS = {
   },
 
   aging: async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     const rows = items.filter((x) => x.purchaseDate)
       .map((x) => ({ x, age: Math.floor((Date.now() - new Date(x.purchaseDate).getTime()) / REPORT_MONTH_MS) }))
       .sort((a, b) => b.age - a.age)
@@ -1199,7 +1234,7 @@ const REPORT_BUILDERS = {
       summary: t('rep.sum.aging').replace('{n}', rows.length) };
   },
   depreciation: async () => {
-    const { items } = await api(repQ('/assets?limit=2000'));
+    const { items } = await reportAssets();
     // Only priced assets carry a book value; skip the rest so totals are meaningful.
     const priced = items.filter((x) => Number(x.cost) > 0);
     let totalCost = 0;
@@ -1235,7 +1270,7 @@ const REPORT_BUILDERS = {
   },
 
   scrap: async () => {
-    const { items } = await api(repQ('/assets?status=Scrap&limit=2000'));
+    const { items } = await reportAssets('Scrap');
     return { cols: withCo(['Asset Tag', 'Category', 'Brand / Model', 'Serial No', 'Location', 'Purchase Date']),
       rows: items.map((x) => rowCo([x.assetTag, x.category, `${x.brand} ${x.model}`, x.serialNumber, x.location || '',
         x.purchaseDate ? fmtDate(x.purchaseDate) : ''], x.companyName)),
@@ -1243,11 +1278,10 @@ const REPORT_BUILDERS = {
   },
 
   assignments: async () => {
-    const [{ items }, employeesRes] = await Promise.all([
-      api(repQ('/assets?status=Assigned&limit=2000')),
-      api(repQ('/employees?limit=10000')),
+    const [{ items }, employees] = await Promise.all([
+      reportAssets('Assigned'),
+      fetchInventoryPages(repQ('/employees')),
     ]);
-    const employees = employeeList(employeesRes).items;
     const dept = new Map(employees.map((p) => [p.id, p]));
     const multi = repMultiCompany();
     const rows = items
@@ -1273,14 +1307,14 @@ const REPORT_BUILDERS = {
   },
 
   employees: async () => {
-    const emps = employeeList(await api(repQ('/employees?limit=10000'))).items;
+    const emps = await fetchInventoryPages(repQ('/employees'));
     return { cols: withCo(['Employee', 'Email', 'Department', 'Title', 'Status', 'Assets Held']),
       rows: emps.map((p) => rowCo([p.fullName, p.email, p.department || '', p.title || '', p.status, p.activeAssetCount], p.companyName)),
       summary: t('rep.sum.employees').replace('{n}', emps.length).replace('{a}', emps.filter((p) => p.status === 'Active').length) };
   },
 
   'no-assets': async () => {
-    const emps = employeeList(await api(repQ('/employees?limit=10000'))).items;
+    const emps = await fetchInventoryPages(repQ('/employees'));
     const none = emps.filter((p) => p.status === 'Active' && !p.activeAssetCount);
     return { cols: withCo(['Employee', 'Email', 'Department', 'Title']),
       rows: none.map((p) => rowCo([p.fullName, p.email, p.department || '', p.title || ''], p.companyName)),
@@ -1288,7 +1322,7 @@ const REPORT_BUILDERS = {
   },
 
   handovers: async () => {
-    const hs = await api(repQ('/handovers?limit=200'));
+    const hs = await fetchInventoryPages(repQ('/handovers'), 200);
     const rows = hs.slice().sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate))
       .map((h) => rowCo([fmtDateTime(h.transactionDate), h.employeeName, (h.items || []).length,
         (h.items || []).map((i) => i.assetTag).join(', '), h.documentType],
@@ -1301,31 +1335,27 @@ const REPORT_BUILDERS = {
      answer to "how much hardware sits on Acme's books" without exporting the
      full inventory and pivoting it by hand. */
   'by-company': async () => {
-    const [{ items }, employeesRes] = await Promise.all([
-      api(repQ('/assets?limit=2000')),
-      api(repQ('/employees?limit=10000')).catch(() => ({ items: [] })),
+    const [{ items }, emps] = await Promise.all([
+      reportAssets(),
+      iamCanList('employee') ? fetchInventoryPages(repQ('/employees')) : Promise.resolve([]),
     ]);
-    const emps = employeeList(employeesRes).items;
     const map = new Map();
     const bucket = (name) => {
       const k = name || '— Unassigned —';
-      if (!map.has(k)) map.set(k, { total: 0, assigned: 0, stock: 0, repair: 0, scrap: 0, people: 0 });
+      if (!map.has(k)) map.set(k, { total: 0, counts: new Map(), people: 0 });
       return map.get(k);
     };
     items.forEach((x) => {
       const c = bucket(x.companyName);
       c.total += 1;
-      if (x.status === 'Assigned') c.assigned += 1;
-      if (x.status === 'In Stock') c.stock += 1;
-      if (x.status === 'In Repair') c.repair += 1;
-      if (x.status === 'Scrap') c.scrap += 1;
+      c.counts.set(x.status, (c.counts.get(x.status) || 0) + 1);
     });
     emps.forEach((p) => { bucket(p.companyName).people += 1; });
     const rows = [...map.entries()]
       .sort((a, b) => b[1].total - a[1].total)
-      .map(([name, c]) => [name, c.people, c.total, c.assigned, c.stock, c.repair, c.scrap]);
+      .map(([name, c]) => [name, c.people, c.total, ...REPORT_STATUSES.map((st) => c.counts.get(st) || 0)]);
     return {
-      cols: ['Company', 'Employees', 'Total Assets', 'Assigned', 'In Stock', 'In Repair', 'Scrap'],
+      cols: ['Company', 'Employees', 'Total Assets', ...REPORT_STATUSES],
       rows,
       summary: t('rep.sum.byCompany')
         .replace('{n}', items.length)
@@ -1338,10 +1368,10 @@ const REPORT_BUILDERS = {
      asset register a laptop belongs on. */
   'cross-company': async () => {
     const [{ items }, employeesRes] = await Promise.all([
-      api(repQ('/assets?status=Assigned&limit=2000')),
-      api('/employees?limit=10000'),
+      reportAssets('Assigned'),
+      fetchInventoryPages('/employees'),
     ]);
-    const byId = new Map(employeeList(employeesRes).items.map((p) => [p.id, p]));
+    const byId = new Map(employeesRes.map((p) => [p.id, p]));
     const rows = items
       .map((x) => ({ x, p: x.currentEmployee ? byId.get(x.currentEmployee.id) : null }))
       .filter(({ x, p }) => p && p.companyId && x.companyId && p.companyId !== x.companyId)
@@ -1358,7 +1388,7 @@ const REPORT_BUILDERS = {
   },
 
   licenses: async () => {
-    const lics = await api(repQ('/licenses'));
+    const lics = await fetchInventoryPages(repQ('/licenses'), 1000);
     return { cols: withCo(['Software', 'Vendor', 'Used Seats', 'Total Seats', 'Utilization %', 'Expires']),
       rows: lics.map((l) => rowCo([l.softwareName, l.vendor || '', l.usedSeats, l.totalSeats,
         Math.round((l.usedSeats / l.totalSeats) * 100), fmtDate(l.expirationDate)], l.companyName)),
@@ -1369,7 +1399,7 @@ const REPORT_BUILDERS = {
   },
 
   'expiring-licenses': async () => {
-    const lics = await api(repQ('/licenses'));
+    const lics = await fetchInventoryPages(repQ('/licenses'), 1000);
     const now = Date.now();
     const rows = lics.map((l) => ({ l, days: Math.ceil((new Date(l.expirationDate).getTime() - now) / 86400000) }))
       .filter((o) => o.days >= 0 && o.days <= 90)
@@ -1380,14 +1410,14 @@ const REPORT_BUILDERS = {
   },
 
   software: async () => {
-    const rows = await api('/licenses/assignments');
+    const rows = await fetchInventoryPages(repQ('/licenses/assignments'), 1000);
     return { cols: ['Employee', 'Software', 'Assigned At', 'Assigned By'],
       rows: rows.map((a2) => [a2.employeeName, a2.softwareName, fmtDate(a2.assignedAt), a2.assignedByName || '']),
       summary: t('rep.sum.software').replace('{n}', rows.length) };
   },
 
   maintenance: async () => {
-    const logs = await api('/maintenance?limit=2000');
+    const logs = await reportMaintenance();
     const totalCost = logs.reduce((sum, m) => sum + (Number(m.cost) || 0), 0);
     return { cols: ['Asset Tag', 'Service Company', 'Issue', 'Sent', 'Returned', 'Days', 'Cost', 'Status', 'Notes'],
       rows: logs.map((m) => {
@@ -1404,7 +1434,7 @@ const REPORT_BUILDERS = {
   },
 
   'open-repairs': async () => {
-    const logs = await api('/maintenance?limit=2000');
+    const logs = await reportMaintenance();
     const open = logs.filter((m) => !m.returnDate);
     const rows = open.map((m) => [m.assetTag, m.serviceCompany, m.issueDescription, fmtDate(m.sentDate),
       Math.max(0, Math.round((Date.now() - new Date(m.sentDate).getTime()) / 86400000)), fmtMoney(m.cost || 0)])
@@ -1444,7 +1474,7 @@ const CRB_CATS = ['Laptop', 'Desktop', 'Monitor', 'Television', 'Phone', 'Tablet
 const CUSTOM_SOURCES = {
   assets: {
     label: 'Hardware Assets',
-    fetch: async () => (await api(repQ('/assets?limit=2000'))).items,
+    fetch: async () => (await reportAssets()).items,
     columns: [
       ['assetTag', 'Asset Tag', (x) => x.assetTag],
       ['category', 'Category', (x) => x.category],
@@ -1480,7 +1510,7 @@ const CUSTOM_SOURCES = {
       { key: 'lifecycle', label: 'Lifecycle', type: 'select',
         options: [{ value: '', label: 'Lifecycle: all' }, { value: 'overdue', label: 'Past EOL (replace)' }, { value: 'ok', label: 'Within lifecycle' }],
         apply: (x, v) => (v === 'overdue' ? lifecycleInfo(x).overdue : !lifecycleInfo(x).overdue) },
-      { key: 'status', label: 'Status', type: 'select', options: ['', 'In Stock', 'Assigned', 'In Repair', 'Scrap'],
+      { key: 'status', label: 'Status', type: 'select', options: ['', ...REPORT_STATUSES],
         apply: (x, v) => x.status === v },
       { key: 'category', label: 'Category', type: 'select', options: ['', ...CRB_CATS],
         apply: (x, v) => x.category === v },
@@ -1490,14 +1520,14 @@ const CUSTOM_SOURCES = {
       { key: 'employee', label: 'Assigned to (employees)', type: 'employeeMulti',
         apply: (x, ids) => !!x.currentEmployee && ids.includes(String(x.currentEmployee.id)) },
       { key: 'from', label: 'Purchased from', type: 'date',
-        apply: (x, v) => x.purchaseDate && new Date(x.purchaseDate) >= new Date(v) },
+        apply: (x, v) => x.purchaseDate && new Date(x.purchaseDate) >= new Date(v + 'T00:00:00') },
       { key: 'to', label: 'Purchased to', type: 'date',
-        apply: (x, v) => x.purchaseDate && new Date(x.purchaseDate) <= new Date(v + 'T23:59:59') },
+        apply: (x, v) => x.purchaseDate && new Date(x.purchaseDate) <= new Date(v + 'T23:59:59.999') },
     ],
   },
   employees: {
     label: 'Employees',
-    fetch: async () => employeeList(await api(repQ('/employees?limit=10000'))).items,
+    fetch: () => fetchInventoryPages(repQ('/employees')),
     columns: [
       ['fullName', 'Employee', (x) => x.fullName],
       ['email', 'Email', (x) => x.email],
@@ -1517,7 +1547,7 @@ const CUSTOM_SOURCES = {
   },
   maintenance: {
     label: 'Maintenance Logs',
-    fetch: async () => api('/maintenance?limit=2000'),
+    fetch: async () => reportMaintenance(),
     columns: [
       ['assetTag', 'Asset Tag', (x) => x.assetTag],
       ['serviceCompany', 'Service Company', (x) => x.serviceCompany],
@@ -1532,13 +1562,13 @@ const CUSTOM_SOURCES = {
     filters: [
       { key: 'state', label: 'State', type: 'select', options: ['', 'Open', 'Closed'],
         apply: (x, v) => (x.returnDate ? 'Closed' : 'Open') === v },
-      { key: 'from', label: 'Sent from', type: 'date', apply: (x, v) => new Date(x.sentDate) >= new Date(v) },
-      { key: 'to', label: 'Sent to', type: 'date', apply: (x, v) => new Date(x.sentDate) <= new Date(v + 'T23:59:59') },
+      { key: 'from', label: 'Sent from', type: 'date', apply: (x, v) => new Date(x.sentDate) >= new Date(v + 'T00:00:00') },
+      { key: 'to', label: 'Sent to', type: 'date', apply: (x, v) => new Date(x.sentDate) <= new Date(v + 'T23:59:59.999') },
     ],
   },
   licenses: {
     label: 'Licenses',
-    fetch: async () => api('/licenses'),
+    fetch: async () => fetchInventoryPages(repQ('/licenses'), 1000),
     columns: [
       ['softwareName', 'Software', (x) => x.softwareName],
       ['vendor', 'Vendor', (x) => x.vendor || ''],
@@ -1558,7 +1588,7 @@ const CUSTOM_SOURCES = {
   },
   software: {
     label: 'Software Assignments',
-    fetch: async () => api('/licenses/assignments?includeRevoked=true'),
+    fetch: async () => fetchInventoryPages(repQ('/licenses/assignments?includeRevoked=true'), 1000),
     columns: [
       ['employeeName', 'Employee', (x) => x.employeeName],
       ['softwareName', 'Software', (x) => x.softwareName],
@@ -1574,7 +1604,7 @@ const CUSTOM_SOURCES = {
   },
   consumables: {
     label: 'Consumables',
-    fetch: async () => api('/consumables'),
+    fetch: async () => api(repQ('/consumables')),
     columns: [
       ['itemName', 'Item', (x) => x.itemName],
       ['totalStock', 'Stock', (x) => x.totalStock],
@@ -1589,7 +1619,7 @@ const CUSTOM_SOURCES = {
   },
   handovers: {
     label: 'Handover Receipts',
-    fetch: async () => api('/handovers?limit=200'),
+    fetch: async () => fetchInventoryPages(repQ('/handovers'), 200),
     columns: [
       ['employeeName', 'Employee', (x) => x.employeeName],
       ['items', 'Items', (x) => (x.items || []).length],
@@ -1598,8 +1628,8 @@ const CUSTOM_SOURCES = {
       ['documentType', 'Type', (x) => x.documentType],
     ],
     filters: [
-      { key: 'from', label: 'From', type: 'date', apply: (x, v) => new Date(x.transactionDate) >= new Date(v) },
-      { key: 'to', label: 'To', type: 'date', apply: (x, v) => new Date(x.transactionDate) <= new Date(v + 'T23:59:59') },
+      { key: 'from', label: 'From', type: 'date', apply: (x, v) => new Date(x.transactionDate) >= new Date(v + 'T00:00:00') },
+      { key: 'to', label: 'To', type: 'date', apply: (x, v) => new Date(x.transactionDate) <= new Date(v + 'T23:59:59.999') },
     ],
   },
 };
@@ -1649,6 +1679,8 @@ const REP_COL_I18N = {
   'Notes': 'rep.col.notes',
   'Returned': 'rep.col.returned',
   'Scrap': 'rep.col.scrap',
+  'Reserved': 'status.reserved',
+  'Sold': 'status.sold',
   'Seats (used/total)': 'rep.col.seatsUsedTotal',
   'Sent': 'rep.col.sent',
   'Service Company': 'rep.col.serviceCompany',

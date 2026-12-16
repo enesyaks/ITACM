@@ -55,7 +55,7 @@ const IT_TEAM_ROLES = ['Owner', 'Admin', 'Helpdesk'];
     // Same call the admin UI makes, so a row created here is indistinguishable
     // from one the app would have made itself.
     const emp = await ensureEmployeeForEmail({
-      fullName: u.username, email: u.email, department: 'IT', title: u.role,
+      fullName: u.username, email: u.email, title: u.role,
     }).catch((err) => { console.warn(`  FAILED ${u.email}: ${err.message}`); return null; });
     if (emp) { made += 1; console.log(`  created  ${u.email} -> ${emp.fullName || emp.full_name}`); }
   }

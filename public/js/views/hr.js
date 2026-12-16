@@ -8,21 +8,23 @@
 'use strict';
 
 Views.hr = async function (el) {
+  const generation=el.dataset.navGen;
   const today = (() => {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   })();
 
   const [categories, requests, stats] = await Promise.all([
-    api('/hr/categories').catch(() => []),
-    api('/hr/requests').catch(() => []),
-    api('/dashboard/hr-stats').catch(() => ({ hrOnboardPending: 0, hrOffboardPending: 0, myPendingCount: 0 })),
+    api('/hr/categories'),
+    api('/hr/requests?limit=101'),
+    api('/dashboard/hr-stats'),
     // The entity picker below. Harmless on a single-company install — the list
     // comes back with one row and no picker is drawn.
     Companies.load().catch(() => {}),
   ]);
+  if(generation!==el.dataset.navGen)return;
   const cats = Array.isArray(categories) ? categories : [];
-  const list = Array.isArray(requests) ? requests : [];
+  const list = Array.isArray(requests) ? requests.slice(0,100) : [];
   // Permission-driven, not role-driven: a custom IAM group must be able to
   // grant these surfaces without being named 'HR'.
   const canCreate = Auth.canIam('hr_request', 'create');
@@ -93,9 +95,9 @@ Views.hr = async function (el) {
       + '<div class="form-field"><label for="hr-on-name">' + esc(t('hr.fullName')) + ' <span class="hr-req">*</span></label><input id="hr-on-name" autocomplete="name"></div>'
       + '<div class="form-field"><label for="hr-on-email">' + esc(t('hr.email')) + '</label><input id="hr-on-email" type="email" autocomplete="email" aria-describedby="hr-on-email-hint">'
       + '<span class="hr-hint" id="hr-on-email-hint">' + esc(t('hr.emailOptionalHint')) + '</span></div>'
-      + '<div class="form-field"><label for="hr-on-dept">' + esc(t('hr.department')) + '</label><select id="hr-on-dept"><option value="">—</option>'
+      + '<div class="form-field"><label for="hr-on-dept">' + esc(t('hr.department')) + '</label><select id="hr-on-dept"><option value="">' + esc(t('dept.none')) + '</option>'
       + (AppConfig.departments || []).map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join('')
-      + '</select></div>'
+      + '</select>' + (AppConfig.departments?.length ? '' : '<div class="cell-sub">' + esc(t('dept.empty')) + '</div>') + '</div>'
       + '<div class="form-field"><label for="hr-on-title">' + esc(t('hr.title')) + '</label><input id="hr-on-title"></div>'
       + '<div class="form-field"><label for="hr-on-date">' + esc(t('hr.startDate')) + ' <span class="hr-req">*</span></label><input id="hr-on-date" type="date" value="' + esc(today) + '"></div>'
       // Only when there is a choice to make. One entity needs no question asked,
@@ -198,6 +200,7 @@ Views.hr = async function (el) {
 
   el.innerHTML += '<div class="card"><div class="card-head hr-list-head">'
     + '<h3>' + esc(t('hr.requests')) + '</h3>'
+    + `<input type="search" id="hr-query" aria-label="${esc(t('ops.filterRows'))}" placeholder="${esc(t('ops.filterRows'))}">`
     + '<div class="seg hr-seg" id="hr-filter" role="group" aria-label="' + esc(t('hr.status')) + '">'
     + filterBtn('', t('hr.filterAll'), list.length)
     + filterBtn('pending', t('hr.statusPending'), countOf('pending'))
@@ -215,6 +218,25 @@ Views.hr = async function (el) {
 
   // Reuse the shared employee picker so this form behaves like every other
   // employee field in the app (avatar, clear button, keyboard focus).
+  if(requests.length>list.length) el.querySelector('#hr-rows').closest('.card').insertAdjacentHTML('beforeend',
+    `<button id="hr-more" class="btn btn-outline" style="margin:16px">${esc(t('ops.more'))}</button>`);
+  el.querySelector('#hr-more')?.addEventListener('click',async e=>{
+    const btn=e.currentTarget;
+    btn.disabled=true;
+    try {
+      const next=await api('/hr/requests?limit=101&offset='+list.length);
+      if(generation!==el.dataset.navGen||!btn.isConnected)return;
+      const page=next.slice(0,100).filter(item=>!list.some(r=>r.id===item.id));
+      list.push(...page);
+      el.querySelector('#hr-rows').insertAdjacentHTML('beforeend',page.map(rowHtml).join(''));
+      el.querySelectorAll('#hr-filter [data-filter]').forEach(b=>{
+        b.querySelector('.hr-seg-n').textContent=b.dataset.filter?countOf(b.dataset.filter):list.length;
+      });
+      if(next.length<=100||!page.length)btn.remove();
+      el.querySelector('#hr-filter .active').click();
+    }catch(err){toast(err.message,'error');}finally{btn.disabled=false;}
+  });
+  el.querySelector('#hr-query').oninput=()=>el.querySelector('#hr-filter .active').click();
   const offHost = el.querySelector('[data-emp-search="offEmployeeId"]');
   let offPicker = null;
   if (offHost && typeof mountEmployeeSearchField === 'function') {
@@ -244,7 +266,7 @@ Views.hr = async function (el) {
       });
       let shown = 0;
       el.querySelectorAll('#hr-rows tr[data-status]').forEach((tr) => {
-        const match = !want || tr.dataset.status === want;
+        const match = (!want || tr.dataset.status === want) && tr.textContent.toLowerCase().includes(el.querySelector('#hr-query').value.trim().toLowerCase());
         tr.classList.toggle('hidden', !match);
         if (match) shown += 1;
       });
@@ -253,8 +275,9 @@ Views.hr = async function (el) {
     });
   });
 
-  el.querySelectorAll('[data-cancel]').forEach((b) => {
-    b.addEventListener('click', () => {
+  el.querySelector('#hr-rows').addEventListener('click',e=>{
+      const b=e.target.closest('[data-cancel]');
+      if(!b)return;
       const id = b.dataset.cancel;
       // Styled in-app modal instead of the browser's native prompt().
       formModal({
@@ -269,11 +292,10 @@ Views.hr = async function (el) {
             body: { reason: (d.reason || '').trim() },
           });
           toast(t('hr.cancelOk'), 'success');
-          Views.hr(el);
+          if(generation===el.dataset.navGen) Views.hr(el).catch(err=>toast(err.message,'error'));
         },
       });
     });
-  });
 
   const countEl = el.querySelector('#hr-on-count');
   function syncItemCount() {
@@ -331,7 +353,7 @@ Views.hr = async function (el) {
           },
         });
         toast(t('hr.onboardOk'), 'success');
-        Views.hr(el);
+        if(generation===el.dataset.navGen) Views.hr(el).catch(err=>toast(err.message,'error'));
       } catch (e) {
         onSubmit.disabled = false;
         onSubmit.innerHTML = onLabel;
@@ -365,7 +387,7 @@ Views.hr = async function (el) {
           },
         });
         toast(t('hr.offboardOk'), 'success');
-        Views.hr(el);
+        if(generation===el.dataset.navGen) Views.hr(el).catch(err=>toast(err.message,'error'));
       } catch (e) {
         offSubmit.disabled = false;
         offSubmit.innerHTML = offLabel;

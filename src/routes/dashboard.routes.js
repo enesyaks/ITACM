@@ -26,5 +26,60 @@ router.get(
   })
 );
 
-module.exports = router;
+// These views combine personnel, finance and inventory across all companies.
+const operations = require('../providers/postgres/operationsService');
+const ownerOnly = [authenticate, requireRole('Owner'), requirePermission('dashboard', 'read')];
+router.get(
+  '/operations',
+  ...ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await operations.overview() });
+  })
+);
+router.post(
+  '/operations/preview',
+  ...ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await operations.overview(req.body) });
+  })
+);
+router.put(
+  '/operations',
+  ...ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await operations.save(req.body) });
+  })
+);
+router.get(
+  '/operations/inventory.xlsx',
+  ...ownerOnly,
+  requirePermission('report', 'export'),
+  asyncHandler(async (req, res) => {
+    res.attachment('inventory.xlsx');
+    try {
+      await operations.exportWorkbook(res);
+    } catch (err) {
+      if (res.headersSent) return res.destroy(err);
+      res.removeHeader('Content-Disposition');
+      throw err;
+    }
+  })
+);
 
+const procurement = require('../providers/postgres/procurementService');
+router.get(
+  '/purchases',
+  ...ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await procurement.list() });
+  })
+);
+router.post(
+  '/purchases',
+  ...ownerOnly,
+  asyncHandler(async (req, res) => {
+    res.json({ success: true, data: await procurement.change(req.body || {}) });
+  })
+);
+
+module.exports = router;

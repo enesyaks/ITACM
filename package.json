@@ -1,10 +1,10 @@
 {
   "name": "itacm",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "IT Asset Control Pro — self-hosted IT asset management (PostgreSQL + Docker Compose) with a built-in web UI",
   "main": "server.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node server.js",
@@ -25,6 +25,7 @@
     "lint": "node --check server.js && find src scripts -name '*.js' -exec node --check {} +",
     "seed:all": "node scripts/seed-all.js",
     "update": "bash scripts/update.sh",
+    "check:i18n": "node scripts/check-translations.js",
     "test:db": "bash scripts/test-db.sh"
   },
   "keywords": [
@@ -41,7 +42,7 @@
     "cors": "^2.8.5",
     "dejavu-fonts-ttf": "^2.37.3",
     "dotenv": "^18.0.9",
-    "exceljs": "^4.4.0",
+    "@andreeewill/exceljs": "6.0.2",
     "express": "^5.3.0",
     "imapflow": "^2.10.0",
     "jsonwebtoken": "^9.0.2",
@@ -56,10 +57,10 @@
     "pg": "^8.23.1",
     "qrcode": "^1.5.4"
   },
-  "author": "Enes Yakışık",
+  "author": "enesyaks",
   "repository": {
     "type": "git",
-    "url": "https://github.com/enesyakisik/itacm.git"
+    "url": "https://github.com/enesyaks/ITACM.git"
   },
   "overrides": {
     "uuid": "^11.1.1"

@@ -10,7 +10,7 @@
  * One sheet per question. Each carries a frozen header row and an auto-filter,
  * because the first thing anyone does with a report like this is sort it.
  */
-const ExcelJS = require('exceljs');
+const ExcelJS = require('@andreeewill/exceljs');
 
 const HEAD_FILL = 'FF3525CD';   // the app's primary
 const BAR_COLOR = 'FF8B85E0';

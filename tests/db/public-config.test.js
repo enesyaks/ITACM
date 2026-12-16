@@ -30,10 +30,11 @@ test('public config', db.skipReason ? { skip: db.skipReason } : {}, async (t) =>
   await query(
     `UPDATE app_settings
         SET company_address = 'Gizli Sokak 1, Istanbul',
-            departments = '["Gizli Departman"]'::jsonb,
             locations = '["Gizli Depo"]'::jsonb
       WHERE id = 1`
   );
+
+  await query("INSERT INTO departments (name) VALUES ('Gizli Departman')");
 
   const cfg = async (token) => {
     const res = await fetch(`${base}/api/config`, token ? { headers: { authorization: `Bearer ${token}` } } : undefined);

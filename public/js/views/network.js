@@ -14,7 +14,7 @@ const UNPLACED_LOC = '__unplaced__';
 
 Views.network = async function (el, params = {}) {
   if (isStaleView(el)) return;
-  const canEdit = Auth.canIam('asset', 'create') || Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage');
+  const canEdit = Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage');
   const canCreate = Auth.canIam('asset', 'create');
   const INFRA = ['Network', 'Server'];
   const STATUSES = ['In Stock', 'Assigned', 'In Repair', 'Scrap'];
@@ -72,11 +72,11 @@ Views.network = async function (el, params = {}) {
     let list = filterByLocation(assetItems, selectedLocs);
     list = filterByOwner(list, selectedOwners);
     if (params.alert === 'eol') {
-      list = list.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap');
+      list = list.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap' && x.status !== 'Sold');
     } else if (params.alert === 'eolSoon') {
       list = list.filter((x) => {
         const l = lifecycleInfo(x);
-        return !l.overdue && l.pct != null && l.pct >= 90 && x.status !== 'Scrap';
+        return !l.overdue && l.pct != null && l.pct >= 90 && x.status !== 'Scrap' && x.status !== 'Sold';
       });
     } else if (params.alert === 'licSoon') {
       list = list.filter((x) => assetLicenses(x).some((l) => {
@@ -95,7 +95,7 @@ Views.network = async function (el, params = {}) {
   }
   let items = computeItems();
 
-  const pastEol = assetItems.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap').length;
+  const pastEol = assetItems.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap' && x.status !== 'Sold').length;
   const warrantySoon = assetItems.filter((x) => {
     const w = dateDaysInfo(x.warrantyEndDate);
     return w && w.days <= 90 && x.status !== 'Scrap';
@@ -116,22 +116,22 @@ Views.network = async function (el, params = {}) {
 
   function buildChips() {
     const chips = [];
-    selectedStatus.forEach((s) => chips.push({ key: 'status', value: s, label: `Status: ${s}` }));
-    selectedCats.forEach((c) => chips.push({ key: 'category', value: c, label: `Type: ${c}` }));
-    selectedRoles.forEach((r) => chips.push({ key: 'role', value: r, label: `Role: ${r}` }));
+    selectedStatus.forEach((s) => chips.push({ key: 'status', value: s, label: `${t('common.status')}: ${statusLabel(s)}` }));
+    selectedCats.forEach((c) => chips.push({ key: 'category', value: c, label: `${t('hr.type')}: ${c}` }));
+    selectedRoles.forEach((r) => chips.push({ key: 'role', value: r, label: `${t('network.colRole')}: ${r}` }));
     selectedLocs.forEach((l) => chips.push({
       key: 'location',
       value: l,
-      label: l === UNPLACED_LOC ? t('network.unplaced') : `Location: ${l}`,
+      label: l === UNPLACED_LOC ? t('network.unplaced') : `${t('network.colLocation')}: ${l}`,
     }));
     selectedOwners.forEach((id) => {
-      chips.push({ key: 'responsible', value: id, label: `Owner: ${ownerLabel(id, ownerOptions)}` });
+      chips.push({ key: 'responsible', value: id, label: `${t('network.colOwner')}: ${ownerLabel(id, ownerOptions)}` });
     });
-    if (params.alert === 'eol') chips.push({ key: 'alert', label: 'Past EOL' });
-    if (params.alert === 'eolSoon') chips.push({ key: 'alert', label: 'EOL soon' });
-    if (params.alert === 'licSoon') chips.push({ key: 'alert', label: 'License ≤60d' });
+    if (params.alert === 'eol') chips.push({ key: 'alert', label: t('network.pastEol') });
+    if (params.alert === 'eolSoon') chips.push({ key: 'alert', label: t('asset.eolSoon') });
+    if (params.alert === 'licSoon') chips.push({ key: 'alert', label: t('network.licExpiring') });
     if (params.alert === 'warrantySoon') chips.push({ key: 'alert', label: t('network.warrantySoon') });
-    if (params.search) chips.push({ key: 'search', label: `Search: ${params.search}` });
+    if (params.search) chips.push({ key: 'search', label: `${t('common.search')}: ${params.search}` });
     return chips;
   }
 
@@ -227,7 +227,7 @@ Views.network = async function (el, params = {}) {
     </div>
 
     <p class="cell-sub" style="margin:-8px 0 16px">${esc(t('network.flowHint'))}
-      <span class="ob-hint"> · Asset tags are entered manually (not auto IT-xxxx).</span></p>
+      <span class="ob-hint"> · ${esc(t('network.manualTag'))}</span></p>
 
     <div class="tabs" id="net-views" role="tablist">
       <button type="button" class="tab ${view === 'list' ? 'active' : ''}" data-net-view="list" role="tab">
@@ -245,7 +245,7 @@ Views.network = async function (el, params = {}) {
         id: 'status',
         allLabel: t('network.allStatuses'),
         selected: selectedStatus,
-        options: STATUSES.map((s) => ({ value: s, label: s })),
+        options: STATUSES.map((s) => ({ value: s, label: statusLabel(s) })),
       })}
       ${multiSelectHtml({
         id: 'category',
@@ -296,10 +296,10 @@ Views.network = async function (el, params = {}) {
     const host = $('#net-chips', el);
     if (!host) return;
     const chips = buildChips();
-    host.innerHTML = chips.length ? `<div class="filter-chips"><strong>Active Filters:</strong>
+    host.innerHTML = chips.length ? `<div class="filter-chips"><strong>${esc(t('crb.filters'))}</strong>
       ${chips.map((c) => `<span class="chip">${esc(c.label)}
         <button type="button" data-clear="${esc(c.key)}" ${c.value != null ? `data-clear-val="${esc(c.value)}"` : ''}><span class="ms">close</span></button></span>`).join('')}
-      <a href="#/network">Clear All</a></div>` : '';
+      <a href="#/network">${esc(t('common.clear'))}</a></div>` : '';
     host.querySelectorAll('[data-clear]').forEach((b) => b.addEventListener('click', () => {
       const next = cur();
       const key = b.dataset.clear;
@@ -314,6 +314,8 @@ Views.network = async function (el, params = {}) {
   }
 
   function repaintPanel() {
+    // New result sets have no selection. Clear handlers bound to older rows.
+    $('#bulk-bar-slot', el).replaceChildren();
     if (view === 'topo') {
       NetViz.renderTopology(panel, items, { onSelect: openDevice });
     } else if (view === 'racks') {
@@ -334,6 +336,8 @@ Views.network = async function (el, params = {}) {
   bindDebouncedSearch($('#net-search', el), {
     getValue: () => params.search || '',
     apply: (search) => {
+      if (!panel.isConnected) return;
+      window.__itacmSearchFocus = window.__itacmSearchLive = null;
       params.search = String(search || '').trim();
       const p = new URLSearchParams();
       Object.entries(cur()).forEach(([k, v]) => { if (v) p.set(k, v); });
@@ -524,16 +528,16 @@ function renderListTable(items, canEdit, cols) {
      user-configurable via the gear (see columnPicker). */
   return `<div class="card"><div class="table-wrap"><table class="data net-list">
     <thead><tr>
-      <th class="net-col-check"><input type="checkbox" id="sel-all" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}></th>
+      <th class="net-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}></th>
       ${cols.headerCells({})}
       <th class="net-col-actions"></th>
     </tr></thead>
     <tbody>
       ${items.length === 0
         ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t('network.empty'))}</td></tr>`
-        : items.map((x) => `<tr class="net-row" data-open="${esc(x.id)}">
+        : items.map((x) => `<tr tabindex="0" data-enter-open class="net-row" data-open="${esc(x.id)}">
             <td class="net-col-check" onclick="event.stopPropagation()">
-              <input type="checkbox" data-sel="${esc(x.id)}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}>
+              <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}>
             </td>
             ${cols.bodyCells(x)}
             <td class="actions net-col-actions" onclick="event.stopPropagation()">
@@ -592,7 +596,7 @@ function mountNetworkBulk(el, items, refresh, canEdit) {
         <button class="btn btn-primary btn-sm" id="bulk-place"><span class="ms">location_on</span> ${esc(t('network.bulkPlace') || 'Set location & owner')}</button>
         <button class="btn btn-outline btn-sm" id="bulk-repair"><span class="ms">build</span> ${esc(t('network.bulkRepair') || 'Send to Repair')}</button>
         <button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span> ${esc(t('network.bulkScrap') || 'Scrap')}</button>
-        <button class="btn btn-outline btn-sm" id="bulk-clear">Clear</button>
+        <button class="btn btn-outline btn-sm" id="bulk-clear">${esc(t('common.clear'))}</button>
       </div>`;
 
     const pick = () => items.filter((x) => selected.has(x.id));
@@ -603,106 +607,16 @@ function mountNetworkBulk(el, items, refresh, canEdit) {
       selected.clear();
       el.querySelectorAll('input[data-sel]').forEach((c) => { c.checked = false; });
       const all = $('#sel-all', el);
-      if (all) all.checked = false;
+      if (all) all.checked = all.indeterminate = false;
       renderBulkBar();
     });
 
-    $('#bulk-place', slot).addEventListener('click', () => {
-      const targets = pick().filter((x) => x.status !== 'Scrap');
-      if (!targets.length) {
-        toast(t('network.bulkNonePlace') || 'No eligible devices selected', 'error');
-        return;
-      }
-      formModal({
-        title: `${t('network.bulkPlace') || 'Set location & owner'} — ${targets.length}`,
-        fields: [
-          {
-            name: 'location', label: t('network.colLocation') + ' *', type: 'select', required: true, full: true,
-            options: [
-              { value: '', label: '— ' + t('network.noLocation') + ' —' },
-              ...(AppConfig.locations || []).map((l) => ({ value: l, label: l })),
-            ],
-            value: AppConfig.defaultLocation || '',
-          },
-          {
-            name: 'responsibleEmployeeId',
-            label: t('network.colOwner') + ' *',
-            type: 'employeeSearch',
-            required: true,
-            full: true,
-          },
-        ],
-        submitLabel: t('network.savePlacement'),
-        async onSubmit(d) {
-          if (!d.location) throw new Error(t('network.locationRequired'));
-          if (!d.responsibleEmployeeId) throw new Error(t('network.ownerRequired'));
-          let ok = 0;
-          for (const x of targets) {
-            try {
-              await api(`/assets/${x.id}`, {
-                method: 'PUT',
-                body: { location: d.location, responsibleEmployeeId: d.responsibleEmployeeId },
-              });
-              ok++;
-            } catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-          }
-          toast(`${ok}/${targets.length} ${t('network.bulkPlaceDone') || 'device(s) updated'}`, 'success');
-          refresh();
-        },
-      });
-    });
-
-    $('#bulk-repair', slot).addEventListener('click', () => {
-      const targets = pick().filter((x) => x.status === 'In Stock' || x.status === 'Assigned');
-      if (!targets.length) {
-        toast(t('network.bulkNoneRepair') || 'Selected devices cannot be sent to repair', 'error');
-        return;
-      }
-      formModal({
-        title: `${t('network.bulkRepair') || 'Send to Repair'} — ${targets.length}`,
-        fields: [
-          { name: 'serviceCompany', label: 'Service company *', required: true },
-          { name: 'issueDescription', label: 'Issue description *', type: 'textarea', required: true, full: true },
-        ],
-        submitLabel: t('network.bulkRepair') || 'Send to Repair',
-        async onSubmit(d) {
-          let ok = 0;
-          for (const x of targets) {
-            try {
-              await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } });
-              ok++;
-            } catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-          }
-          toast(`${ok}/${targets.length} ${t('network.bulkRepairDone') || 'sent to repair'}`, 'success');
-          refresh();
-        },
-      });
-    });
-
-    $('#bulk-scrap', slot).addEventListener('click', () => {
-      const targets = pick().filter((x) => x.status === 'In Stock' || x.status === 'In Repair');
-      const skipped = selected.size - targets.length;
-      if (!targets.length) {
-        toast(t('network.bulkNoneScrap') || 'Only In Stock / In Repair devices can be scrapped', 'error');
-        return;
-      }
-      confirmModal(
-        `${t('network.bulkScrapConfirm') || 'Scrap'} ${targets.length} device(s)?${
-          skipped ? ` (${skipped} skipped)` : ''
-        }`,
-        async () => {
-          let ok = 0;
-          for (const x of targets) {
-            try {
-              await api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Scrap' } });
-              ok++;
-            } catch (err) { toast(`${x.assetTag}: ${err.message}`, 'error'); }
-          }
-          toast(`${ok}/${targets.length} ${t('network.bulkScrapDone') || 'scrapped'}`, 'success');
-          refresh();
-        }
-      );
-    });
+    if (!Auth.canIam('maintenance','create')) $('#bulk-repair',slot).remove();
+    if (!Auth.canIam('asset','update') && !Auth.canIam('asset','manage')) {
+      $('#bulk-place',slot).remove();
+      $('#bulk-scrap',slot).remove();
+    }
+    bindAssetBatchActions(slot,pick,refresh);
   }
 
   const selAll = $('#sel-all', el);
@@ -722,6 +636,7 @@ function mountNetworkBulk(el, items, refresh, canEdit) {
       else selected.delete(c.dataset.sel);
       if (selAll) {
         const boxes = [...el.querySelectorAll('input[data-sel]')];
+        selAll.indeterminate = selected.size > 0 && selected.size < boxes.length;
         selAll.checked = boxes.length > 0 && boxes.every((b) => b.checked);
       }
       renderBulkBar();

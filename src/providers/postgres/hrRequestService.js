@@ -126,9 +126,12 @@ async function listRequests(opts) {
     where.push('r.created_by = $' + params.length);
   }
   params.push(Math.min(Math.max(Number(opts.limit) || 100, 1), 200));
+  const offset = Number(opts.offset);
+  params.push(Number.isSafeInteger(offset) && offset > 0 ? offset : 0);
+  const order = opts.sort === 'eventDate' ? 'r.event_date ASC, r.created_at ASC' : 'r.created_at DESC';
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const { rows } = await query(
-    SELECT_REQUEST + ' ' + whereSql + ' ORDER BY r.created_at DESC LIMIT $' + params.length,
+    `${SELECT_REQUEST} ${whereSql} ORDER BY ${order}, r.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
   );
   const items = await loadItemsFor(rows.map((r) => r.id));
@@ -177,11 +180,37 @@ async function searchEmployeesForHr(q, limit) {
 }
 
 /** Best-effort IT notification; the outcome is recorded so nothing fails silently. */
+async function notifyHrTeam(data) {
+  const { rows } = await query(`SELECT id AS uid, role, email, permission_group_id AS "permissionGroupId"
+    FROM users WHERE role IN ('Owner','Admin','Helpdesk') AND status='Active' AND id IS DISTINCT FROM $1`,
+    [data.createdBy || null]);
+  const { checkPermission } = require('./permissionService');
+  const recipients = [];
+  for (const user of rows) {
+    if (!await checkPermission(user,'hr_request','read') || !await checkPermission(user,'hr_request','update')) continue;
+    recipients.push(user.email);
+    await require('./inappService').create({
+      userId:user.uid, type:'hr_request', title:data.type === 'offboard' ? 'HR · Offboarding' : 'HR · Onboarding',
+      body:[data.fullName,data.eventDate].filter(Boolean).join(' · '), link:'#/dashboard?hrRequest='+encodeURIComponent(data.id),
+    }).catch(() => {});
+  }
+  return recipients;
+}
+
+function notifyHrCreator(data, actorId) {
+  if (!data.createdBy || actorId === data.createdBy) return;
+  require('./inappService').create({
+    userId:data.createdBy, type:'hr_status', title:'HR · ' + data.status,
+    body:data.fullName, link:'#/hr',
+  }).catch(() => {});
+}
+
 async function notifyRequest(data) {
   try {
     const notificationService = require('./notificationService');
     if (!notificationService.sendHrRequestNotice) return;
-    const res = await notificationService.sendHrRequestNotice(data);
+    const team = await notifyHrTeam(data);
+    const res = await notificationService.sendHrRequestNotice(data, team);
     if (res && res.skipped) {
       await query('UPDATE hr_requests SET notify_error = $2 WHERE id = $1',
         [data.id, String(res.reason || 'skipped').slice(0, 500)]);
@@ -394,8 +423,8 @@ async function createOffboardRequest(body, user) {
 }
 
 /** Atomically claim a pending ticket. Returns the claimed row or throws. */
-async function claimPending(id, a) {
-  const { rows } = await query(
+async function claimPending(t, id, a) {
+  const { rows } = await t.query(
     `UPDATE hr_requests
         SET status = 'acknowledged', acknowledged_at = now(), acknowledged_by = $2
       WHERE id = $1 AND status = 'pending'
@@ -403,25 +432,15 @@ async function claimPending(id, a) {
     [id, a.id]
   );
   if (rows[0]) return rows[0];
-  const cur = await query('SELECT id, status FROM hr_requests WHERE id = $1', [id]);
+  const cur = await t.query('SELECT id, status FROM hr_requests WHERE id = $1', [id]);
   if (!cur.rows[0]) throw HttpError.notFound('HR request ' + id + ' not found');
   throw HttpError.conflict('Request is already ' + cur.rows[0].status);
-}
-
-/** Put a ticket back to pending after provisioning failed. */
-async function releaseClaim(id) {
-  await query(
-    `UPDATE hr_requests
-        SET status = 'pending', acknowledged_at = NULL, acknowledged_by = NULL
-      WHERE id = $1 AND status = 'acknowledged'`,
-    [id]
-  ).catch(() => {});
 }
 
 /**
  * IT acknowledges a ticket.
  *
- * onboard  → provisions through onboardingService.createOnboarding, which owns
+ * onboard  → provisions through onboardingService.scheduleOnboardingTx, which owns
  *            employee creation and refuses to resurrect an Inactive record.
  * offboard → marks the ticket handled and points IT at the offboard checklist;
  *            no employee status changes here.
@@ -429,64 +448,62 @@ async function releaseClaim(id) {
 async function acknowledgeRequest(id, user, body) {
   if (!isUuid(id)) throw HttpError.notFound('HR request ' + id + ' not found');
   const a = actor(user);
-  const claimed = await claimPending(id, a);
+  const onboardingService = require('./onboardingService');
+  const { claimed, plan } = await withTransaction(async (t) => {
+    const claimed = await claimPending(t, id, a);
+    if (claimed.type !== 'onboard') return { claimed, plan: null };
 
-  let onboardingId = null;
-  if (claimed.type === 'onboard') {
-    try {
-      // HR may have filed the request without an email; IT supplies it here.
-      // Prefer the email already on the request, otherwise take it from IT.
-      let email = String(claimed.email || '').trim().toLowerCase();
-      if (!email) {
-        const supplied = String((body && body.email) || '').trim().toLowerCase().slice(0, 200);
-        if (!supplied || !EMAIL_RE.test(supplied)) {
-          throw HttpError.badRequest('A valid email is required to acknowledge this onboarding request');
-        }
-        email = supplied;
-        // Persist it so the request record is complete for audit/history.
-        await query('UPDATE hr_requests SET email = $2 WHERE id = $1', [id, email]);
+    // HR may have filed the request without an email; IT supplies it here.
+    // Prefer the email already on the request, otherwise take it from IT.
+    let email = String(claimed.email || '').trim().toLowerCase();
+    if (!email) {
+      const supplied = String((body && body.email) || '').trim().toLowerCase().slice(0, 200);
+      if (!supplied || !EMAIL_RE.test(supplied)) {
+        throw HttpError.badRequest('A valid email is required to acknowledge this onboarding request');
       }
-      const existing = await query(
-        'SELECT id, status, full_name FROM employees WHERE lower(email) = $1 LIMIT 1',
-        [email]
-      );
-      const emp = existing.rows[0];
-      if (emp && emp.status !== 'Active') {
-        throw HttpError.conflict(
-          emp.full_name + ' already exists as an inactive employee. Reactivate the record in Employees '
-          + 'first, then acknowledge this request — HR tickets never re-activate people.'
-        );
-      }
-      // createOnboarding wants a YYYY-MM-DD string; claimed.event_date is a pg Date.
-      const startDate = toDateString(claimed.event_date);
-      const onboardingService = require('./onboardingService');
-      const created = await onboardingService.createOnboarding(
-        emp
-          ? {
-            employeeId: emp.id, startDate,
-            managerEmployeeId: claimed.manager_employee_id || null,
-            companyId: claimed.company_id || null,
-          }
-          : {
-            fullName: claimed.full_name,
-            email: email,
-            department: claimed.department || null,
-            title: claimed.title || null,
-            managerEmployeeId: claimed.manager_employee_id || null,
-            companyId: claimed.company_id || null,
-            startDate,
-          },
-        user
-      );
-      onboardingId = created.id;
-      await query('UPDATE hr_requests SET onboarding_id = $2 WHERE id = $1', [id, onboardingId]);
-    } catch (err) {
-      await releaseClaim(id);
-      throw err;
+      email = supplied;
+      // Persist it so the request record is complete for audit/history.
+      await t.query('UPDATE hr_requests SET email = $2 WHERE id = $1', [id, email]);
     }
-  }
+    const existing = await t.query(
+      'SELECT id, status, full_name FROM employees WHERE lower(email) = $1 LIMIT 1',
+      [email]
+    );
+    const emp = existing.rows[0];
+    if (emp && emp.status !== 'Active') {
+      throw HttpError.conflict(
+        emp.full_name + ' already exists as an inactive employee. Reactivate the record in Employees '
+        + 'first, then acknowledge this request — HR tickets never re-activate people.'
+      );
+    }
+    // createOnboarding wants a YYYY-MM-DD string; claimed.event_date is a pg Date.
+    const startDate = toDateString(claimed.event_date);
+    const plan = await onboardingService.scheduleOnboardingTx(t,
+      emp
+        ? {
+          employeeId: emp.id, startDate,
+          managerEmployeeId: claimed.manager_employee_id || null,
+          companyId: claimed.company_id || null,
+        }
+        : {
+          fullName: claimed.full_name,
+          email: email,
+          department: claimed.department || null,
+          title: claimed.title || null,
+          managerEmployeeId: claimed.manager_employee_id || null,
+          companyId: claimed.company_id || null,
+          startDate,
+        },
+      user
+    );
+    await t.query('UPDATE hr_requests SET onboarding_id = $2 WHERE id = $1', [id, plan.id]);
+    return { claimed, plan };
+  });
 
+  const onboardingId = plan?.id || null;
+  if (plan) await onboardingService.scheduledDetails(plan, user);
   const data = await getRequest(id);
+  notifyHrCreator(data, a.id);
   await audit({
     action: 'hr.request.acknowledge',
     source: 'hr',
@@ -519,6 +536,7 @@ async function cancelRequest(id, user, reason) {
   if (!rows[0]) throw HttpError.conflict('Request is already ' + current.status);
 
   const data = mapRequest(rows[0], await loadItems(id));
+  notifyHrCreator(data, a.id);
   await audit({
     action: 'hr.request.cancel',
     source: 'hr',

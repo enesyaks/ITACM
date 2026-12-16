@@ -37,6 +37,30 @@ test('ticket notifications', db.skipReason ? { skip: db.skipReason } : {}, async
   notify.sendTicketReply = async (o) => { replies.push(o); return { ok: true }; };
   t.after(() => { notify.sendTicketReply = realReply; });
 
+  await t.test('assignment, requester replies and cancellation reach the right inboxes once', async () => {
+    const updates=[];
+    const real=notify.sendTicketNotification;
+    notify.sendTicketNotification=async msg=>{updates.push(msg);};
+    try {
+      const {rows:[desk]}=await query(`INSERT INTO users(username,email,password_hash,role,status)
+        VALUES ('agent','assigned@example.invalid','unused','Helpdesk','Active') RETURNING id AS uid,username,email,role`);
+      const emp=await db.makeEmployee();
+      const {rows:[portal]}=await query(`INSERT INTO users(username,email,password_hash,role,status)
+        SELECT 'requester',email,'unused','Portal','Active' FROM employees WHERE id=$1 RETURNING id AS uid,username,email,role`,[emp.id]);
+      const tk=await svc.createTicket({subject:'Routing',requesterEmployeeId:emp.id},ACTOR);
+      await svc.updateTicket(tk.id,{assigneeUserId:desk.uid},ACTOR);
+      await svc.addComment(tk.id,{body:'Please check'},portal,{ownEmployeeId:emp.id});
+      svc.notifyInboundReply({id:tk.id,actorName:'Requester',actorEmail:portal.email,body:'Sent by mail'});
+      await svc.updateTicket(tk.id,{status:'cancelled'},desk);
+      for(let i=0;i<40 && updates.length<5;i++)await new Promise(r=>setTimeout(r,50));
+      assert.deepEqual(updates.map(x=>x.to).sort(),[desk.email,desk.email,desk.email,portal.email,ACTOR.email].sort());
+      const {rows}=await query('SELECT user_id,type,link FROM notifications WHERE link LIKE $1',['%'+tk.id]);
+      assert.deepEqual(rows.filter(r=>r.user_id===desk.uid).map(r=>r.type).sort(),['ticket_assigned','ticket_reply','ticket_reply']);
+      assert.equal(rows.find(r=>r.user_id===portal.uid)?.link,'#/my-tickets?open='+tk.id);
+      assert.equal(rows.find(r=>r.user_id===ACTOR.uid)?.link,'#/tickets?open='+tk.id);
+    } finally {notify.sendTicketNotification=real;}
+  });
+
   await t.test('nobody is mailed their own reply', async () => {
     replies.length = 0;
     // The requester IS the person writing: same address on the employee row.
@@ -72,6 +96,12 @@ test('ticket notifications', db.skipReason ? { skip: db.skipReason } : {}, async
     replies.length = 0;
     const emp = await db.makeEmployee();
     const tk = await svc.createTicket({ subject: 'Fatura', requesterEmployeeId: emp.id }, ACTOR);
+    await query(`WITH prev AS (
+      INSERT INTO ticket_comments(ticket_id,author_name,body,internal,staff_only)
+      VALUES($1,'Test','Previous reply',false,false) RETURNING id)
+      INSERT INTO ticket_documents(ticket_id,comment_id,filename,mime,byte_size,storage_path,internal,staff_only)
+      SELECT $1,id,'previous.pdf','application/pdf',1024,'x/previous.pdf',false,false FROM prev`,[tk.id]);
+
     // The client posts the comment first and links its files afterwards — it
     // needs the comment's id — so the file lands a moment later.
     setTimeout(() => {

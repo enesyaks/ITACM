@@ -3,7 +3,8 @@
  * the workflow is switched on from Organization. Strings follow the app language
  * via T(en, tr); other languages fall back to English. */
 Views.approvals = async function (el, params = {}) {
-  if (isStaleView(el)) return;
+  const generation=el.dataset.navGen;
+  if (isStaleView(el))return;
   const _lng = (typeof window.i18nLang === 'function' ? window.i18nLang() : 'en');
   // 12-language table keyed by the English string. Order: de, fr, es, it, pt, nl,
   // pl, ru, ar, ja. English and Turkish come from the T() call itself.
@@ -57,7 +58,7 @@ Views.approvals = async function (el, params = {}) {
 
   const TYPE_LABEL = {
     license_assign: T('Software / license assignment', 'Yazılım / lisans zimmeti'),
-    asset_sale: T('Asset sale', 'Cihaz satışı'),
+    purchase_request: t('ws.purchase'), asset_sale: T('Asset sale', 'Cihaz satışı'),
     asset_scrap: T('Asset scrap', 'Cihaz hurdaya ayırma'),
     ticket_request: T('Service request', 'Servis talebi'),
   };
@@ -100,7 +101,7 @@ Views.approvals = async function (el, params = {}) {
 
   function pendingRow(r) {
     return `
-      <tr data-open="${esc(r.id)}" style="cursor:pointer">
+      <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
         <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
           <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''} ${chainPos(r)}</div></td>
         <td>${esc(r.requesterName || '—')}</td>
@@ -113,7 +114,7 @@ Views.approvals = async function (el, params = {}) {
   }
   function mineRow(r) {
     return `
-      <tr data-open="${esc(r.id)}" style="cursor:pointer">
+      <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
         <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
           <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''}</div></td>
         <td>${esc(r.approverName || '—')}</td>
@@ -125,7 +126,7 @@ Views.approvals = async function (el, params = {}) {
   function render(pending, mine, config) {
     el.innerHTML = `
       ${pageHead(T('Approvals', 'Onaylar'), T('Approve requests you manage; track requests you raised.', 'Yöneticisi olduğun talepleri onayla; açtığın talepleri izle.'))}
-      ${!config || !config.enabled ? `
+      ${config && !config.enabled ? `
         <div class="card card-pad" style="margin-bottom:16px;border-left:3px solid var(--outline-variant)">
           <div class="cell-title"><span class="ms" style="vertical-align:-3px">info</span> ${esc(T('The approval workflow is currently off', 'Onay akışı şu an kapalı'))}</div>
           <div class="cell-sub" style="margin-top:2px">${esc(T('Turn it on from the Organization page and requests will appear here.', 'Organizasyon sayfasından açtığında talepler burada görünür.'))}</div>
@@ -151,6 +152,7 @@ Views.approvals = async function (el, params = {}) {
         </table></div>
       </div>`;
 
+    recordFilter(el);
     el.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decide(b.dataset.approve, 'approved'); }));
     el.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decide(b.dataset.reject, 'rejected'); }));
     const byId = new Map([...pending, ...mine].map((r) => [r.id, r]));
@@ -202,7 +204,7 @@ Views.approvals = async function (el, params = {}) {
         </div>
         <div class="form-grid">
           ${field(T('Requester', 'Talep eden'), esc(r.requesterName || '—'))}
-          ${amount != null ? field(T('Amount', 'Tutar'), `<strong>₺${esc(Number(amount).toLocaleString('tr-TR'))}</strong>`) : ''}
+          ${amount != null ? field(T('Amount', 'Tutar'), `<strong>${esc(fmtMoney(amount, r.payload.currency || 'TRY'))}</strong>`) : ''}
           ${field(T('Opened', 'Açılış'), `<span class="cell-sub">${esc(when(r.createdAt))}</span>`)}
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}
@@ -229,18 +231,18 @@ Views.approvals = async function (el, params = {}) {
 
   async function load() {
     const [pending, mine, config] = await Promise.all([
-      api('/approvals/pending').catch(() => []),
-      api('/approvals/mine').catch(() => []),
+      api('/approvals/pending'),
+      api('/approvals/mine'),
       api('/approvals/config').catch(() => null),
     ]);
-    if (isStaleView(el)) return;
+    if (el.dataset.navGen!==generation) return;
     render(pending || [], mine || [], config);
   }
 
   try {
     await load();
   } catch (err) {
-    if (isStaleView(el)) return;
+    if (el.dataset.navGen!==generation) return;
     el.innerHTML = `<div class="card card-pad"><div class="form-error">${esc(err.message)}</div></div>`;
   }
 };

@@ -1242,3 +1242,6 @@ CREATE INDEX IF NOT EXISTS idx_handovers_company    ON handovers (company_id)   
 ALTER TABLE handovers DROP CONSTRAINT IF EXISTS handovers_document_type_check;
 ALTER TABLE handovers ADD CONSTRAINT handovers_document_type_check
   CHECK (document_type IN ('single', 'separate', 'per_company'));
+
+-- Cumulative completed waits. Prior deadlines are preserved as recorded.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS sla_pause_ms BIGINT NOT NULL DEFAULT 0 CHECK (sla_pause_ms >= 0);

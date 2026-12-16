@@ -7,10 +7,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <title>AssetControl — IT Asset Control Pro</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/app.css?v=1.6.6">
+  <link rel="stylesheet" href="/css/app.css?v=1.6.10">
+  <link rel="stylesheet" href="/css/workspace.css?v=1.0.0">
+  <link rel="stylesheet" href="/css/interface.css?v=1.0.3">
+  <link rel="stylesheet" href="/css/modules.css?v=1.0.2">
+  <link rel="stylesheet" href="/css/service-desk.css?v=1.0.2">
+  <link rel="stylesheet" href="/css/operations-ui.css?v=1">
+  <link rel="stylesheet" href="/css/handover-sheet.css?v=2">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 </head>
@@ -164,6 +167,48 @@
       <div class="login-blob login-blob-c"></div>
       <div class="login-noise"></div>
     </div>
+    <div class="signin-frame">
+      <aside class="signin-art" aria-hidden="true">
+        <div><span class="logo-mark" data-brand-logo><span class="ms">inventory_2</span></span><strong data-brand-name>ITACM</strong></div>
+        <svg viewBox="0 -56 440 370" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="screen-light" x2=".8" y2="1">
+              <stop stop-color="#d9ecff"/><stop offset="1" stop-color="#9eaaff"/>
+            </linearGradient>
+            <linearGradient id="deck-light" x2="1" y2=".1">
+              <stop stop-color="#afb9fa"/><stop offset="1" stop-color="#f4f7ff"/>
+            </linearGradient>
+          </defs>
+          <g stroke="#aabaff" stroke-width="1.4" opacity=".72">
+            <path d="M40 130 222 25l182 105v63L221 299 40 193Z" stroke-dasharray="4 6"/>
+            <path d="M40 130v63l180 106 184-106v-63M40 130l180 105 184-105"/>
+            <path d="M40 193l180-104 184 104"/>
+          </g>
+          <g fill="#a9ffea" stroke="#5265ba" stroke-width="4">
+            <circle cx="40" cy="130" r="7"/><circle cx="404" cy="193" r="7"/><circle cx="220" cy="299" r="7"/>
+          </g>
+          <path fill="#162656" opacity=".45" d="m82 185 166-93 121 76-163 100Z"/>
+          <path fill="#8191e7" d="m85 158 170-88 104 72v9q0 4-6 8l-144 85q-8 5-17 0L90 183q-5-3-5-8Z"/>
+          <path fill="url(#deck-light)" d="m85 166 154-89 120 65-155 94q-6 3-11-1L87 172Z"/>
+          <path fill="#6a76d6" d="m100 166 140-81 64 36-138 83Z"/>
+          <path fill="#8b97ed" d="m185 209 49-29 21 12-49 29Z"/>
+          <g transform="matrix(1 -.58 0 1 84 49)">
+            <rect x="-5" y="-2" width="166" height="119" rx="7" fill="#8492ef"/>
+            <rect width="166" height="119" rx="7" fill="url(#screen-light)"/>
+            <rect x="6" y="6" width="154" height="106" rx="5" fill="#202e68"/>
+            <g fill="#899fff"><rect x="17" y="19" width="41" height="5" rx="2"/><rect x="17" y="33" width="27" height="4" rx="2"/></g>
+            <g stroke-width="9"><circle cx="49" cy="71" r="21" stroke="#737cfc"/><path d="M49 50a21 21 0 0 1 20 27" stroke="#6ee6dd"/></g>
+            <path stroke="#e3ecff" stroke-width="5" stroke-linecap="round" d="M90 54h42m-42 16h33m-33 16h20"/>
+          </g>
+          <g transform="matrix(1 .57 0 1 286 29)">
+            <rect x="5" y="-4" width="72" height="74" rx="13" fill="#acbeff"/>
+            <rect width="72" height="74" rx="13" fill="#eeefff"/>
+            <path d="M36 16 55 23v13q0 15-19 24-19-9-19-24V23Z" fill="#514ede"/>
+            <path d="m27 37 6 6 12-13" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <p data-i18n="login.leadSub"></p>
+      </aside>
     <div class="login-card">
       <div class="login-logo">
         <span class="logo-mark" data-brand-logo><span class="ms">inventory_2</span></span>
@@ -249,9 +294,11 @@
     </div>
   </div>
 
+  </div>
+
   <!-- ============ APP SHELL ============ -->
   <div id="app" class="app hidden">
-    <aside class="sidebar">
+    <aside class="sidebar" id="sidebar">
       <div class="sidebar-logo">
         <span class="logo-mark" data-brand-logo><span class="ms">inventory_2</span></span>
         <div>
@@ -262,6 +309,7 @@
       <div class="sidebar-cta">
         <button class="btn btn-primary btn-block" id="sidebar-new-asset"><span class="ms">add</span> <span data-i18n="common.newAsset">New Asset</span></button>
       </div>
+      <div id="nav-filter"></div>
       <nav id="nav" class="sidebar-nav"></nav>
       <div class="sidebar-user">
         <span class="avatar" id="user-avatar"></span>
@@ -276,7 +324,7 @@
 
     <main class="main">
       <header class="topbar">
-        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-label="Menu" title="Menu">
+        <button type="button" class="icon-btn menu-toggle" id="menu-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" title="Menu">
           <span class="ms">menu</span>
         </button>
         <div class="topbar-search">
@@ -284,6 +332,10 @@
           <input type="search" id="global-search" data-i18n-ph="topbar.search" placeholder="Search assets, employees, or tags (Cmd+K)">
         </div>
         <div class="topbar-actions">
+          <button type="button" class="icon-btn" id="btn-display" data-i18n-title="ws.display"><span class="ms">contrast</span></button>
+          <button type="button" class="icon-btn" id="btn-density"  aria-pressed="false" data-i18n-title="nav.compact">
+            <span class="ms" aria-hidden="true">density_small</span>
+          </button>
           <button type="button" class="icon-btn topbar-search-btn" id="btn-global-search" data-i18n-title="common.search" title="Search" aria-label="Search">
             <span class="ms">search</span>
           </button>
@@ -293,7 +345,7 @@
           <button class="icon-btn" id="btn-notifications" data-i18n-title="common.notifications" title="Notifications"><span class="ms">notifications</span></button>
           <button class="icon-btn" id="btn-help" data-i18n-title="common.help" title="Help"><span class="ms">help</span></button>
           <button class="icon-btn" id="btn-settings" data-i18n-title="common.settings" title="Settings"><span class="ms">settings</span></button>
-          <span class="avatar avatar-top" id="topbar-avatar" style="cursor:pointer" title="My profile"></span>
+          <button type="button" class="avatar avatar-top" id="topbar-avatar" data-i18n-title="nav.profile"></button>
         </div>
       </header>
       <div id="page-tip" class="page-tip hidden" role="status"></div>
@@ -311,44 +363,47 @@
   <div id="toast-root" class="toast-root"></div>
   <div id="print-root" class="print-root"></div>
 
-  <script src="/js/api.js?v=1.0.15"></script>
-  <script src="/js/i18n.js?v=1.3.183"></script>
+  <script src="/js/api.js?v=1.0.16"></script>
+  <script src="/js/i18n.js?v=1.12.1"></script>
   <script src="/js/money.js?v=1.0.6"></script>
-  <script src="/js/ui.js?v=1.3.25"></script>
+  <script src="/js/ui.js?v=1.3.28"></script>
   <script src="/js/barcode.js?v=1.0.6"></script>
-  <script src="/js/views/core.js?v=1.0.7"></script>
-  <script src="/js/views/dashboard.js?v=1.3.23"></script>
-  <script src="/js/views/my-zimmet.js?v=1.3.25"></script>
-  <script src="/js/views/hr.js?v=1.3.25"></script>
-  <script src="/js/views/assets.js?v=1.3.38"></script>
-  <script src="/js/views/network-viz.js?v=1.0.10"></script>
-  <script src="/js/views/network.js?v=1.0.15"></script>
-  <script src="/js/views/employees.js?v=1.0.39"></script>
-  <script src="/js/views/zimmet-import.js?v=1.0.6"></script>
-  <script src="/js/views/org.js?v=1.0.10"></script>
-  <script src="/js/views/onboarding.js?v=1.3.21"></script>
-  <script src="/js/views/handover.js?v=1.0.17"></script>
-  <script src="/js/views/maintenance.js?v=1.0.12"></script>
-  <script src="/js/views/tickets.js?v=1.0.80"></script>
-  <script src="/js/views/approvals.js?v=1.0.4"></script>
-  <script src="/js/views/problems.js?v=1.0.4"></script>
-  <script src="/js/views/changes.js?v=1.0.3"></script>
-  <script src="/js/views/kb.js?v=1.0.5"></script>
-  <script src="/js/views/my-kb.js?v=1.0.1"></script>
-  <script src="/js/views/my-tickets.js?v=1.0.23"></script>
-  <script src="/js/views/notifications.js?v=1.0.0"></script>
-  <script src="/js/views/sd-onboarding.js?v=1.0.4"></script>
-  <script src="/js/views/licenses.js?v=1.0.21"></script>
-  <script src="/js/views/consumables.js?v=1.0.13"></script>
-  <script src="/js/views/users.js?v=1.3.23"></script>
-  <script src="/js/views/catalog-reports.js?v=1.3.33"></script>
-  <script src="/js/views/stockcount.js?v=1.0.10"></script>
-  <script src="/js/views/lines-import.js?v=1.0.17"></script>
-  <script src="/js/views/providers.js?v=1.0.23"></script>
-  <script src="/js/views/audit.js?v=1.0.10"></script>
-  <script src="/js/views/integrations.js?v=1.0.42"></script>
-  <script src="/js/views/assistant.js?v=1.3.25"></script>
-  <script src="/js/app.js?v=1.2.57"></script>
-  <script src="/js/mobile-shell.js?v=1.3.20"></script>
+  <script src="/js/views/core.js?v=1.12.1"></script>
+  <script src="/js/views/dashboard.js?v=1.12.1"></script>
+  <script src="/js/views/my-zimmet.js?v=1.12.1"></script>
+  <script src="/js/views/hr.js?v=1.12.1"></script>
+  <script src="/js/batch-actions.js?v=1.0.0"></script>
+  <script src="/js/views/assets.js?v=1.12.1"></script>
+  <script src="/js/views/network-viz.js?v=1.12.1"></script>
+  <script src="/js/views/network.js?v=1.12.1"></script>
+  <script src="/js/views/employees.js?v=1.12.1"></script>
+  <script src="/js/views/zimmet-import.js?v=1.12.1"></script>
+  <script src="/js/views/org.js?v=1.12.1"></script>
+  <script src="/js/views/onboarding.js?v=1.12.1"></script>
+  <script src="/js/handover-pages.js?v=1"></script>
+  <script src="/js/views/handover.js?v=1.12.3"></script>
+  <script src="/js/views/maintenance.js?v=1.12.1"></script>
+  <script src="/js/views/tickets.js?v=1.12.2"></script>
+  <script src="/js/views/approvals.js?v=1.12.1"></script>
+  <script src="/js/views/problems.js?v=1.12.1"></script>
+  <script src="/js/views/changes.js?v=1.12.1"></script>
+  <script src="/js/views/kb.js?v=1.12.1"></script>
+  <script src="/js/views/my-kb.js?v=1.12.1"></script>
+  <script src="/js/views/my-tickets.js?v=1.12.2"></script>
+  <script src="/js/views/notifications.js?v=1.12.1"></script>
+  <script src="/js/views/sd-onboarding.js?v=1.12.1"></script>
+  <script src="/js/views/licenses.js?v=1.12.1"></script>
+  <script src="/js/views/consumables.js?v=1.12.1"></script>
+  <script src="/js/views/users.js?v=1.12.1"></script>
+  <script src="/js/views/catalog-reports.js?v=1.12.1"></script>
+  <script src="/js/views/stockcount.js?v=1.12.1"></script>
+  <script src="/js/views/lines-import.js?v=1.12.1"></script>
+  <script src="/js/views/providers.js?v=1.12.1"></script>
+  <script src="/js/views/audit.js?v=1.12.1"></script>
+  <script src="/js/views/integrations.js?v=1.12.1"></script>
+  <script src="/js/views/assistant.js?v=1.12.1"></script>
+  <script src="/js/workspace.js?v=1.0.2"></script>
+  <script src="/js/app.js?v=1.12.1"></script>
+  <script src="/js/mobile-shell.js?v=1.3.21"></script>
 </body>
 </html>

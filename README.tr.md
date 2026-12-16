@@ -2,14 +2,14 @@
 
 # 🖥️ ITACM — IT Asset Control Pro
 
-### Kendi sunucunuzda çalışan, her şeyi içeren BT envanter yönetimi.
+### Kendi sunucunuzda BT envanteri ve servis masası
 
-Donanım ve ağ envanteri · yazdırılabilir PDF tutanaklı personel zimmetleri · yazılım lisansları · hat/SIM yönetimi · tedarikçi & sözleşmeler · onarım takibi · fiziksel sayım · tek kurulumda **birden fazla tüzel kişilik** · **ITIL uyumlu servis masası** (kayıtlar, talepler, onaylar, SLA) · doğal dil AI asistanı · tam denetim kaydı — hepsi tamamen kendi altyapınızda çalışan, mobil uyumlu dahili bir web arayüzünde.
+Bir cihazın kaydından çalışana teslimine, destek talebinden sözleşme yenilemesine kadar tüm süreci aynı uygulamada takip edin.
 
 <br />
 
 [![Lisans: MIT](https://img.shields.io/badge/Lisans-MIT-22c55e.svg?style=flat-square)](LICENSE)
-[![Node](https://img.shields.io/badge/Node-%E2%89%A522-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node](https://img.shields.io/badge/Node-%E2%89%A522.13-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![Self-hosted](https://img.shields.io/badge/Kendi--sunucunuzda-100%25-0ea5e9?style=flat-square)](#-hızlı-başlangıç--docker-compose)
@@ -28,7 +28,9 @@ Donanım ve ağ envanteri · yazdırılabilir PDF tutanaklı personel zimmetleri
 
 <br />
 
-![Panel](docs/screenshots/dashboard.png)
+[![Türkçe tanıtım videosunu izle](docs/media/cover-tr.jpg)](docs/media/itacm-tr.mp4)
+
+[**Türkçe tanıtım videosunu izle**](https://github.com/enesyaks/ITACM/releases/download/v1.12.0/itacm-tr.mp4) · 36 saniye · MP4 · Demo verileri
 
 </div>
 
@@ -68,31 +70,28 @@ Donanım ve ağ envanteri · yazdırılabilir PDF tutanaklı personel zimmetleri
 
 ## 📸 Ekran görüntüleri
 
+![Panel özeti](docs/screenshots/tr/dashboard.png)
+
+| **Donanım envanteri** | **Ürün kataloğu** |
+|:--:|:--:|
+| ![Donanım envanteri](docs/screenshots/tr/assets.png) | ![Ürün kataloğu](docs/screenshots/tr/catalog.png) |
+| **Ağ topolojisi** | **Sağlayıcılar ve sözleşmeler** |
+| ![Ağ topolojisi](docs/screenshots/tr/topology.png) | ![Sağlayıcılar ve sözleşmeler](docs/screenshots/tr/providers.png) |
+| **Servis masası panosu** | **Talep ayrıntıları** |
+| ![Servis masası panosu](docs/screenshots/tr/board.png) | ![Talep ayrıntıları](docs/screenshots/tr/ticket.png) |
+| **Özel rapor oluşturma** | **Barkod etiketi önizlemesi** |
+| ![Özel rapor oluşturma](docs/screenshots/tr/builder.png) | ![Barkod etiketi önizlemesi](docs/screenshots/tr/labels.png) |
+
+### Zimmet belgesi ve mobil ekranlar
+
 <div align="center">
 
-| Ağ & Sunucu topolojisi | Tedarikçi & Sözleşmeler |
-|:--:|:--:|
-| ![Ağ topolojisi](docs/screenshots/network-topology.png) | ![Tedarikçiler](docs/screenshots/providers.png) |
-| **Hatlar (SIM/Numara)** | **Fiziksel Sayım** |
-| ![Hatlar](docs/screenshots/mobile-lines.png) | ![Sayım](docs/screenshots/stock-count.png) |
-| **Personel detayı — cihaz, lisans, hat** | **Sistem Denetim Kaydı** |
-| ![Personel detayı](docs/screenshots/employee-detail.png) | ![Denetim kaydı](docs/screenshots/audit-log.png) |
-| **Yazdırılabilir zimmet tutanağı** | **Raporlar & oluşturucu** |
-| ![Yazdırma önizleme](docs/screenshots/print-preview.png) | ![Raporlar](docs/screenshots/reports.png) |
-| **Donanım envanteri** | **Ürün Kataloğu — model-bazlı EOL yaşam döngüsü** |
-| ![Donanım envanteri](docs/screenshots/hardware.png) | ![Ürün Kataloğu](docs/screenshots/catalog.png) |
-
-<br />
-
-<img src="docs/screenshots/mobile-dashboard.png" width="30%" alt="Mobil panel" />
-&nbsp;&nbsp;
-<img src="docs/screenshots/mobile-lines-phone.png" width="30%" alt="Telefonda hatlar" />
-
-<sub>Alt navigasyon ve ortada QR-tarama düğmesi olan duyarlı arayüz.</sub>
+<a href="docs/screenshots/tr/receipt.png"><img src="docs/screenshots/tr/receipt.png" width="29%" alt="Zimmet belgesi, 1–13. cihazlar" /></a>
+<a href="docs/screenshots/tr/receipt2.png"><img src="docs/screenshots/tr/receipt2.png" width="29%" alt="Zimmet belgesi, 14–21. cihazlar ve iade" /></a>
+<a href="docs/screenshots/tr/assets-phone.png"><img src="docs/screenshots/tr/assets-phone.png" width="19%" alt="Mobil envanter" /></a>
+<a href="docs/screenshots/tr/tickets-phone.png"><img src="docs/screenshots/tr/tickets-phone.png" width="19%" alt="Mobil servis masası" /></a>
 
 </div>
-
-> Diğer ekranlar (zimmet sepeti, ağ haritası, giriş) [`docs/screenshots/`](docs/screenshots) altında.
 
 ---
 
@@ -105,20 +104,25 @@ Donanım ve ağ envanteri · yazdırılabilir PDF tutanaklı personel zimmetleri
 ### 🎫 Servis Masası (ITIL uyumlu)
 Envanterinizin yanında yaşayan eksiksiz bir ITSM paketi. **Kayıtlar (incident) ve talepler** — **Etki × Aciliyet** ile türetilen öncelik, 7/24 çalışan **SLA** yanıt/çözüm sayaçları (*beklemede* durumunda duraklatma ve ihlal işareti), **Jira tarzı iş akışı editörü** (özel durum geçişleri + *çözülenleri otomatik kapat*), kayıt açılır açılmaz triyajı yapan **otomasyon kuralları** — *konu "toner" içeriyor ve e-postadan geldiyse kategoriyi ata, önceliği düşür, baskı ekibine ver* — kuralı kaydetmeden deneyen test paneli ve kural başına eşleşme sayacı ile, hazır yanıtlar ve kapanışta **CSAT** anketi. **Talep şablonları** self-service **Portal**'ı besler — personelin zimmetini gördüğü aynı giriş — **çok adımlı onay zincirleri** (yönetici → BT ekibi → son onay), vekâlet, hatırlatma ve eskalasyon ile. Org şemasının doğru cevabı vermediği durumlarda — yöneticinin izinli olduğu bir hafta, raporlama hattı dışındaki bir bütçe sahibi — tek bir kayıt **adıyla seçilen bir onaylayıcıya** da gönderilebilir; kimse kaydı kendi kendine onaylatamaz. Yorum ve eklerde **üç seviyeli görünürlük** — *herkese açık*, *yalnızca onaycı*, *yalnızca BT* — fiyat araştırması ve satınalma detaylarını talep sahibinden gizler, onaycıya ise gerekeni gösterir. Ayrıca **Problem** ve **Değişiklik** yönetimi, portal yönlendirmeli **Bilgi Bankası**, geçmiş kayıtların nasıl çözüldüğünü gösteren **"benzer eski kayıtlar"** paneli ve **çift yönlü e-postadan kayıt açma**: gelen posta **DMARC doğrulamalı** gönderici eşlemesiyle kayda dönüşür, personelin yanıtı düzenlenebilir bir *Servis masası — yanıt* şablonuyla ve konuda `[REQ-1234]` taşıyarak geri gider, talep sahibinin cevabı da ekleriyle birlikte kayda herkese açık yorum olarak düşer. Posta kutusu parolayla ya da **Microsoft 365 / Google'a oturum açarak (OAuth2)** bağlanır. **VIP talep sahipleri** — çalışan kartındaki bir işaret — sabitlenmiş bir öncelik yerine yükseltilmiş **aciliyetle** kayıt açar; böylece operatörün kendi Etki × Aciliyet seçimi hiçbir zaman ezilmez.
 
+**Bana ata** düğmesiyle yetkiniz olan açık bir kaydı doğrudan üstlenin. Talep detayında güncel onay adımını ve kararı beklenen kişileri görün. Paralel adımlarda tek onayın yeterli olup olmadığı da gösterilir.
+
+### 🔔 Bildirimler ve e-posta
+Çalışanlar portalda taleplerinin ilerleyişini izleyebilir, yanıt yazabilir ve dosya ekleyebilir. Talebi açan kişi ve atanan ekip üyesi ilgili güncellemeleri alır. İK, işe giriş ve işten ayrılış için ayrı e-posta alıcıları tanımlayabilir.
+
 ### 🖥 Dahili, mobil uyumlu web arayüzü
 Backend'in kendisi sunar — build adımı yok, katı same-origin CSP. 20+ modül, global arama (Cmd/Ctrl+K), QR kodlar, koyu tema uyumu, **kullanıcıya özel özelleştirilebilir tablo sütunları** (göster/gizle + sürükle-sırala, tarayıcıda kalıcı) ve mobil alt menü + kamera tarayıcılı duyarlı kabuk. Sadece `http://localhost:8000` adresini açın.
 
 ### 🤝 Atomik zimmet sepeti
 Birden çok cihazı tek "ya hep ya hiç" işlemle bir personele atayın; yazdırılabilir Zimmet Tutanağı üretir. Satır kilitleri çift atamayı imkânsız kılar; yeniden yazdırmada orijinal teslim edenin adı korunur.
 
-### 🎨 Özelleştirilebilir zimmet tasarımları
-Yazdırılan/PDF formda hangi bölüm, sütun, başlık ve etiketlerin görüneceğini canlı önizlemeyle seçin; birden çok görsel tema (`terminal`, `classic`, `corporate`, `slate`).
+### 🎨 Zimmet belgesi tasarımı
+Çalışan bilgilerini, cihazları ve mobil hatları A4 biçiminde önizleyin. Uzun listelerde belge numarası aynı kalır, cihaz sırası sonraki sayfada devam eder. Her sayfada iki imza alanı bulunur. İade bölümü son sayfada yer alır. Şablon düzenleyicisinde başlıkları, sütunları, iade bölümünü ve dört renk temasını önizleyin.
 
 ### 🌐 Ağ & Sunucu envanteri
 Altyapı cihazları (switch, firewall, router, sunucu, depolama) kişisel zimmetin **dışında** tutulur — bunun yerine **lokasyon + sorumlu kişi** atanır. Etkileşimli **bağımlılık topolojisi** (lokasyon bazlı grafikler, uplink'ler, siteler arası ebeveynler) ve **kabinet** U-haritaları.
 
-### 🏢 Tedarikçi & Sözleşmeler
-Tedarikçiler / ISS / MSP'ler; iletişim, hesap numarası ve destek hatlarıyla birer kayıt. Yenileme tarihi, maliyet, faturalama döngüsü ve iç sahibiyle **sözleşme** ekleyin; 60 günlük yenileme uyarıları ve tedarikçi bazlı belge saklama.
+### 🏢 Sağlayıcılar ve sözleşmeler
+Sağlayıcıya ait destek bilgilerini, belgeleri, sözleşme sorumlusunu ve maliyetleri birlikte izleyin. Önümüzdeki 60 gün içinde yenilenecek sözleşmeleri filtreleyin ve ihbar süresini kontrol edin.
 
 ### 📱 Hat / SIM yönetimi
 Kurumsal SIM kartlar ve telefon numaraları birer envanter kalemi: operatör, tarife, ICCID, aylık maliyet. Geçmişiyle birlikte ata / geri al — hatlar personel profilinde ve zimmet formlarında görünür.
@@ -133,7 +137,7 @@ Yeni çalışanın setini planlayın (cihaz + hat rezerve edin), sonra tek zimme
 Eski imzalı zimmet tutanaklarınız otomatik dağıtılır. Bir ya da yirmi PDF atın — bir dosyada birden çok tutanak olabilir — sunucu **tutanakları tek tek ayırır**, zimmetlenen kişinin adını okur, çalışanla eşler ve her tutanağı o profile ekler. **12 arayüz dilinin hepsinde** çalışır: form başlıkları ve "teslim alan" etiketleri dile göre tanınır, isimler Latin, Kiril, Arap ve CJK alfabelerinde eşleşir (aksana da toleranslı: taramadan `Ayse Yilmaz` okunsa bile `Ayşe Yılmaz`'ı bulur). Siz onaylamadan hiçbir şey yazılmaz: her tutanak **otomatik eşleşti / belirsiz / eşleşme yok** olarak gösterilir, tek tük olanı aranabilir bir seçiciyle düzeltirsiniz. **Taranmış** tutanaklar — içinde okunacak metin olmayan görüntüler — isteğe bağlı **OCR** ile okunur (Türkçe + İngilizce, cihaz üzerinde, hiçbir veri dışarı çıkmaz); **Ayarlar → Entegrasyonlar**'dan açılır. İptal edilen ya da yarıda bırakılan gruplar kendiliğinden temizlenir ve içe aktarım, tekil belge yüklemeyle aynı departman kapsamıyla sınırlıdır — yani elle yükleyemeyeceğiniz bir profile buradan da yazamaz.
 
 ### 📄 Lisanslar · 🏷 etiketler · 💱 para birimi
-Atomik al/bırak ve 30 günlük süre uyarılı koltuk havuzları. Taranabilir **Code 128** etiketler yazdırın (boyut/alan/kopya ayarlanabilir). Maliyetler için uygulama genelinde **görüntüleme para birimi** seçin. Uyarı digest'i (biten lisanslar, düşük stok, EOL, işe alım) SMTP ile **günlük veya haftalık otomatik** gönderilebilir — **Integrations → SMTP & alert digest** (Auto-send: Kapalı / Günlük / Haftalık).
+Atomik al/bırak ve 30 günlük süre uyarılı koltuk havuzları. Taranabilir **Code 128** etiketler yazdırın (boyut, alanlar ve kopya sayısı ayarlanabilir, baskı öncesinde önizlenebilir). Maliyetler için uygulama genelinde **görüntüleme para birimi** seçin. Uyarı digest'i (biten lisanslar, düşük stok, EOL, işe alım) SMTP ile **günlük veya haftalık otomatik** gönderilebilir — **Integrations → SMTP & alert digest** (Auto-send: Kapalı / Günlük / Haftalık).
 </td>
 <td width="50%" valign="top">
 
@@ -169,7 +173,7 @@ Bir sayım oturumu açın ve **giriş yapmış herhangi bir cihazdan** tarayın 
 
 > 🚀 **İlk çalıştırma sihirbazı** şirket adınızı, logonuzu ve Owner hesabınızı ayarlar; marka arayüze ve her yazdırılan tutanağa yansır.
 > 🧪 **Demo veri seti** — Docker Compose’ta Postgres varsayılan olarak host’a açılmaz; seed’i **API container içinde** çalıştırın:
-> `docker compose exec api npm run seed:all -- --reset` (demo + infra + providers). Ölçek: `SEED_EMPLOYEES=200`. Demo IT/Portal şifresi: `Demo123!`.
+> `docker compose exec api npm run seed:all -- --reset` (personel, altyapı, sağlayıcılar ve talepler). Ölçek: `SEED_EMPLOYEES=200`. Demo IT/Portal şifresi: `Demo123!`.
 
 ---
 
@@ -179,6 +183,7 @@ Kenar menü, özellik setiyle bire bir eşleşir; üstünde her ekranda duran bi
 
 | Modül | Ne yapar |
 |---|---|
+| **Çalışan portalı** | Talep oluşturma, bekleyen onayları izleme, dosya paylaşımı, bildirimler ve değerlendirme |
 | **AI Asistanı** | Envanter üzerinde doğal dil sorguları — yüzen başlatıcı (⌘/Ctrl+J), sağlayıcıdan bağımsız, korumalı salt-okunur. Varsayılan kapalı (Entegrasyonlar → AI) |
 | **Panel** | KPI'lar, dikkat gerektirenler (lisans, düşük stok, EOL), cihaz dağılımı, son hareketler |
 | **Donanım** | Tam cihaz envanteri — QR kodlar, toplu işlemler, maliyet/garanti, yaşam döngüsü, global arama |
@@ -220,7 +225,7 @@ Uygulamanın tamamı duyarlıdır — ayrı bir mobil build yok:
 
 | Katman | Teknoloji |
 |---|---|
-| **Çalışma zamanı** | Node.js ≥ 22, Express 5 |
+| **Çalışma zamanı** | Node.js ≥ 22.13, Express 5 |
 | **Veritabanı** | PostgreSQL 16 — idempotent `schema.sql` + izlenen sürümlü migration'lar, açılışta uygulanır |
 | **Kimlik doğrulama** | JWT (HS256, algoritma sabitlenmiş) + bcrypt (maliyet 12), her istekte yeniden denetlenen rol middleware'i |
 | **Arayüz** | Backend'in sunduğu vanilla JS SPA — **build adımı yok**, ekran başına modüllere bölünmüş |
@@ -488,6 +493,7 @@ docker compose exec api npm run seed:all -- --reset              # ~100 personel
 docker compose exec -e SEED_EMPLOYEES=100 api npm run seed:demo -- --reset
 docker compose exec api npm run seed:infra                       # ağ/sunucu cihazları + topoloji
 docker compose exec api npm run seed:providers                   # tedarikçi + sözleşmeler
+docker compose exec api npm run seed:tickets                     # servis masası talepleri
 ```
 
 ---

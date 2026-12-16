@@ -132,18 +132,6 @@ const DEFAULT_SPEC_OPTIONS = {
   storage: ['256GB SSD', '512GB SSD', '1TB SSD', '2TB SSD'],
 };
 
-/** Default company departments — shown in the employee form and managed from
- *  the Product Catalog screen. */
-const DEFAULT_DEPARTMENTS = [
-  'Bilgi Teknolojileri',
-  'Yazılım Geliştirme',
-  'Finans',
-  'İnsan Kaynakları',
-  'Satış',
-  'Pazarlama',
-  'Operasyon',
-];
-
 /** Provider types (ISP, MSP…) — Product Catalog → Providers & Contracts forms. */
 const DEFAULT_PROVIDER_CATEGORIES = [
   'ISP', 'Telco', 'Cloud', 'Hardware', 'Software', 'MSP', 'Support', 'Security', 'Other',
@@ -222,7 +210,6 @@ module.exports = {
   DEFAULT_HANDOVER_TEMPLATES,
   MAX_HANDOVER_TEMPLATES,
   DEFAULT_LABEL_CONFIG,
-  DEFAULT_DEPARTMENTS,
   DEFAULT_PROVIDER_CATEGORIES,
   DEFAULT_CONTRACT_CATEGORIES,
   DEFAULT_CURRENCY,

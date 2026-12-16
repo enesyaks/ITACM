@@ -21,7 +21,7 @@ function day(v, fallback) {
 function range({ from, to } = {}) {
   const toD = day(to, new Date().toISOString().slice(0, 10));
   const fromD = day(from, new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10));
-  return { fromD, toD, params: [fromD, `${toD} 23:59:59`] };
+  return { fromD, toD, params: [fromD, `${toD} 23:59:59.999999`] };
 }
 
 const pct = (met, measurable) => (Number(measurable)
@@ -235,4 +235,4 @@ async function advancedReport({ from, to, sections = {} } = {}) {
   return out;
 }
 
-module.exports = { advancedReport };
+module.exports = { advancedReport, reportRange: range };

@@ -8,7 +8,7 @@ const {
 } = require('./assetSerial');
 const { HttpError } = require('../../utils/httpError');
 const { normalizeSale, formatSaleSummary, appendSaleToNotes } = require('../../utils/saleNote');
-const { resolveLifecycles, depreciationFor } = require('../../utils/depreciation');
+const { resolveLifecycles, depreciationFor, lifecycleProgress } = require('../../utils/depreciation');
 
 /** Merged category-lifecycle map (defaults + instance overrides), loaded once per read. */
 async function loadLifecycles() {
@@ -194,6 +194,7 @@ function mapAssetRow(row, lifecycles) {
     category: a.category,
     salvage: a.salvageValue,
   }, lifecycles);
+  a.lifecycle = lifecycleProgress(a.purchaseDate, dep.lifeMonths);
   a.bookValue = dep.bookValue;
   a.depreciated = dep.depreciated;
   a.depreciationPct = dep.depreciationPct;
@@ -966,7 +967,7 @@ async function listAssets({
   const [{ rows }, lifecycles] = await Promise.all([
     query(
       `${ASSET_SELECT} ${whereSql}
-       ORDER BY ${orderSql} LIMIT $${params.length - 1} OFFSET $${params.length}`,
+       ORDER BY ${orderSql}, a.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
       params
     ),
     loadLifecycles(),

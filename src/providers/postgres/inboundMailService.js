@@ -659,19 +659,11 @@ async function appendEmailReply(ticket, parsed, { fromName, fromAddr, bodyText, 
   // deliberately left alone — only the ticket's activity time moves.
   await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [ticket.id]);
 
-  // Tell the assignee their requester replied (best-effort, never throws).
-  if (ticket.assignee_user_id) {
-    try {
-      const { rows } = await query('SELECT email FROM users WHERE id = $1', [ticket.assignee_user_id]);
-      const to = rows[0] && rows[0].email;
-      if (to) {
-        require('./notificationService').sendTicketNotification({
-          to, ticketNumber: ticket.number, subject: '', event: 'the requester replied',
-          actorName: fromName || fromAddr || 'The requester', snippet: body.slice(0, 200),
-        }).catch(() => {});
-      }
-    } catch { /* ignore */ }
-  }
+  // Use the same assignment lookup, self-notification rules and record links
+  // as the employee portal. Never send an acknowledgement for a reply.
+  require('./ticketService').notifyInboundReply({
+    id: ticket.id, actorName: fromName || fromAddr, actorEmail: fromAddr, body,
+  });
   return { action: 'appended', ticketId: ticket.id, number: ticket.number, attached };
 }
 

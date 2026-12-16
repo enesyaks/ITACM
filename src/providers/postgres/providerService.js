@@ -71,8 +71,18 @@ function requireCategory(raw, label = 'category') {
 function parseDate(v) {
   if (v == null || v === '') return null;
   const s = String(v).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw HttpError.badRequest(`Invalid date: ${v}`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || s.startsWith('0000') || !Number.isFinite(Date.parse(s)) || new Date(s).toISOString().slice(0,10) !== s) throw HttpError.badRequest(`Invalid date: ${v}`);
   return s;
+}
+
+function validateTerms(body, current = {}) {
+  const start = body.startDate === undefined ? toDateString(current.startDate) : parseDate(body.startDate);
+  const end = body.endDate === undefined ? toDateString(current.endDate) : parseDate(body.endDate);
+  if (start && end && start > end) throw HttpError.badRequest('End date must not precede start date');
+  const days = body.noticeDays;
+  if (days != null && days !== '' && (!/^\d+$/.test(String(days)) || Number(days) > 2147483647)) {
+    throw HttpError.badRequest('Notice period must be a non-negative whole number of days');
+  }
 }
 
 function parseMoney(v) {
@@ -252,9 +262,9 @@ function mapContract(row) {
     category: row.category,
     status: row.status,
     visibility: row.visibility || 'Public',
-    startDate: row.start_date,
-    endDate: row.end_date,
-    renewalDate: row.renewal_date,
+    startDate: toDateString(row.start_date),
+    endDate: toDateString(row.end_date),
+    renewalDate: toDateString(row.renewal_date),
     noticeDays: row.notice_days,
     autoRenew: !!row.auto_renew,
     costAmount: row.cost_amount != null ? Number(row.cost_amount) : null,
@@ -308,7 +318,7 @@ async function listProviders({ status, category, search, user } = {}) {
   const sql = `
     SELECT p.*,
       (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id${vis}) AS contract_count,
-      (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id AND c.status = 'Active'${vis}) AS active_contract_count,
+      (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id AND c.status = 'Active' AND (c.end_date IS NULL OR c.end_date >= CURRENT_DATE)${vis}) AS active_contract_count,
       (SELECT COUNT(*)::int FROM provider_documents d WHERE d.provider_id = p.id) AS document_count
     FROM providers p
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
@@ -326,7 +336,7 @@ async function getProvider(id, { user } = {}) {
   const { rows } = await query(
     `SELECT p.*,
       (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id${vis}) AS contract_count,
-      (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id AND c.status = 'Active'${vis}) AS active_contract_count,
+      (SELECT COUNT(*)::int FROM contracts c WHERE c.provider_id = p.id AND c.status = 'Active' AND (c.end_date IS NULL OR c.end_date >= CURRENT_DATE)${vis}) AS active_contract_count,
       (SELECT COUNT(*)::int FROM provider_documents d WHERE d.provider_id = p.id) AS document_count
      FROM providers p WHERE p.id = $1`,
     [id]
@@ -455,7 +465,7 @@ async function listContracts({ status, providerId, ownerEmployeeId, search, expi
   const params = [];
   if (status && CONTRACT_STATUSES.has(status)) {
     params.push(status);
-    where.push(`c.status = $${params.length}`);
+    where.push(`(CASE WHEN c.status='Active' AND c.end_date < CURRENT_DATE THEN 'Expired' ELSE c.status END) = $${params.length}`);
   }
   if (providerId) {
     if (!isUuid(providerId)) throw HttpError.badRequest('Invalid providerId');
@@ -485,7 +495,7 @@ async function listContracts({ status, providerId, ownerEmployeeId, search, expi
     where.push(`c.end_date IS NOT NULL
       AND c.end_date >= CURRENT_DATE
       AND c.end_date <= CURRENT_DATE + ($${params.length}::int * INTERVAL '1 day')
-      AND c.status IN ('Active', 'Draft')`);
+      AND c.status = 'Active'`);
   }
   const canViewConf = user ? await checkPermission(user, 'contract', 'view_confidential') : false;
   if (!canViewConf) {
@@ -535,6 +545,7 @@ async function resolveContractCompanyId(companyId) {
 }
 
 async function createContract(body = {}, { user } = {}) {
+  validateTerms(body);
   const title = trimOrNull(body.title, 300);
   if (!title) throw HttpError.badRequest('title is required');
   if (!body.providerId || !isUuid(body.providerId)) {
@@ -592,6 +603,7 @@ async function createContract(body = {}, { user } = {}) {
 
 async function updateContract(id, body = {}, { user } = {}) {
   const cur = await getContract(id, { user });
+  validateTerms(body, cur);
   const title = body.title !== undefined ? trimOrNull(body.title, 300) : cur.title;
   if (!title) throw HttpError.badRequest('title is required');
 
@@ -682,11 +694,11 @@ async function summary({ user } = {}) {
       FROM providers`),
     query(`SELECT
       COUNT(*)::int AS total,
-      COUNT(*) FILTER (WHERE status = 'Active')::int AS active,
-      COUNT(*) FILTER (WHERE status = 'Expired')::int AS expired
+      COUNT(*) FILTER (WHERE status = 'Active' AND (end_date IS NULL OR end_date >= CURRENT_DATE))::int AS active,
+      COUNT(*) FILTER (WHERE status = 'Expired' OR (status = 'Active' AND end_date < CURRENT_DATE))::int AS expired
       FROM contracts WHERE true${visClause}`),
     query(`SELECT COUNT(*)::int AS n FROM contracts
-      WHERE status IN ('Active', 'Draft')
+      WHERE status = 'Active'
         AND end_date IS NOT NULL
         AND end_date >= CURRENT_DATE
         AND end_date <= CURRENT_DATE + INTERVAL '60 days'${visClause}`),

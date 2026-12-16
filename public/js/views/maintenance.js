@@ -15,8 +15,11 @@ Views.maintenance = async function (el, params = {}) {
   const openOnly = params.open !== 'false';
   const canEdit = Auth.canIam('maintenance', 'update') || Auth.canIam('maintenance', 'manage');
   const canViewCosts = Auth.canIam('maintenance', 'view_confidential') || Auth.can('canViewMaintenanceCosts');
+  const term=el.querySelector('#mnt-find')?.value;
+  const generation=el.dataset.navGen;
   const logs = await api('/maintenance' + (openOnly ? '?open=true' : ''));
 
+  if (generation!==el.dataset.navGen)return;
   const DAY = 86400000;
   const daysBetween = (a, b) => Math.max(0, Math.round((new Date(b) - new Date(a)) / DAY));
   const daysOut = (m) => daysBetween(m.sentDate, m.returnDate || Date.now());
@@ -25,7 +28,7 @@ Views.maintenance = async function (el, params = {}) {
 
   const openRow = (m) => {
     const days = daysOut(m);
-    return `<div class="mnt-row" data-find=""${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
+    return `<div class="mnt-row" data-find="${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
       <span class="mnt-age"><b>${days}</b><i>${esc(t('mnt.daysUnit'))}</i></span>
       <span class="mnt-main">
         <span class="mnt-issue">${esc(m.issueDescription || '—')}</span>
@@ -108,6 +111,7 @@ Views.maintenance = async function (el, params = {}) {
     if (none) none.hidden = hits > 0;
   });
 
+  if(term && find){find.value=term;find.dispatchEvent(new Event('input'));}
   $('#mn-filter', el).addEventListener('change', (e) => Views.maintenance(el, { open: e.target.value }));
   bindView(el, (e) => {
     const nb = e.target.closest('[data-notes]');

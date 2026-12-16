@@ -19,6 +19,9 @@ router.use(authenticate, requireTicketing);
 router.get('/', requirePermission('ticket', 'read'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await requestTemplateService.listTemplates() });
 }));
+router.put('/', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req,res)=>{
+  res.json({success:true,data:await requestTemplateService.saveEditor(req.body||{})});
+}));
 router.post('/', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: await requestTemplateService.createTemplate(req.body || {}) });
 }));

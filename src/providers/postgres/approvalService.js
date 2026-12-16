@@ -9,7 +9,7 @@
  *   { asset_sale: ['manager', 'department'], license_assign: ['manager'] }
  * Levels are resolved through orgService.resolveApprover(). If no approver can be
  * resolved (org chart not filled in), the request is NOT created and the action
- * proceeds — a half-configured hierarchy must never silently block real work.
+ * proceeds for non-ticket operations. Mandatory ticket steps wait for assignment.
  */
 const { query } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
@@ -28,11 +28,12 @@ const TYPE_LABELS = {
   asset_scrap: 'Asset scrap',
   license_assign: 'Software / license assignment',
   ticket_request: 'Service request',
+  purchase_request: 'Purchase request',
 };
 
 /** Read the (normalized) approval config from settings. */
 async function getConfig() {
-  const s = await settingsService.getSettings().catch(() => ({}));
+  const s = await settingsService.getSettings();
   const raw = s.approvals || {};
   const clampDays = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.min(Number(v), 90) : 0);
   return {
@@ -120,7 +121,7 @@ async function resolveRoleApprovers(token, requesterEmployeeId) {
   const { rows } = await query(
     `SELECT DISTINCT e.id, e.full_name FROM employees e
        JOIN users u ON lower(u.email) = lower(e.email)
-      WHERE e.status = 'Active' AND u.role = ANY($1) AND e.id <> $2
+      WHERE e.status = 'Active' AND u.role = ANY($1) AND u.status='Active' AND e.id <> $2
       ORDER BY e.full_name`,
     [roles, requesterEmployeeId]
   );
@@ -138,7 +139,7 @@ async function resolveLevelMulti(requesterEmployeeId, lvl) {
 
 /** Resolve a step's levels to distinct approvers (order preserved, deduped).
  *  A step that includes a role token is inherently multi-approver / mode 'any'. */
-async function resolveStepApprovers(requesterEmployeeId, element) {
+async function resolveStepApprovers(requesterEmployeeId, element, strict = false) {
   const step = normalizeStep(element);
   const out = [];
   const seen = new Set();
@@ -146,6 +147,7 @@ async function resolveStepApprovers(requesterEmployeeId, element) {
   for (const lvl of step.orgLevels) {
     if (String(lvl).startsWith('role:')) hasRole = true;
     const list = await resolveLevelMulti(requesterEmployeeId, lvl);
+    if (strict && !list.length && step.mode === 'all') return { approvers: [], mode: 'all' };
     for (const a of list) if (a && !seen.has(a.id)) { seen.add(a.id); out.push(a); }
   }
   // Any member of a team step can approve on the team's behalf.
@@ -157,9 +159,9 @@ async function resolveStepApprovers(requesterEmployeeId, element) {
  * approver_employee_id (step_state cleared), multiple to step_state/step_mode.
  * Returns false when the step can't be resolved (advance should finalize).
  */
-async function setupStep(requestId, requesterEmployeeId, levels, index) {
+async function setupStep(requestId, requesterEmployeeId, levels, index, strict = false) {
   if (index >= levels.length) return false;
-  const { approvers, mode } = await resolveStepApprovers(requesterEmployeeId, levels[index]);
+  const { approvers, mode } = await resolveStepApprovers(requesterEmployeeId, levels[index], strict);
   if (!approvers.length) return false;
   if (approvers.length === 1) {
     await query(
@@ -191,28 +193,25 @@ async function previewChain(requesterEmployeeId, levels) {
  * Open an approval request for an action, if policy requires one.
  * @returns {Promise<{required:false} | {required:true, request:object}>}
  */
-async function createRequest({ type, requesterEmployeeId, requesterName, payload = {}, resourceRef = null, summary = null, levels: explicitLevels = null }) {
+async function createRequest({ type, requesterEmployeeId, requesterName, payload = {}, resourceRef = null, summary = null, levels: explicitLevels = null, hold = false, prepare = false }) {
   const config = await getConfig();
   if (!config.enabled) return { required: false };
   const levels = (Array.isArray(explicitLevels) && explicitLevels.length) ? explicitLevels : levelsFor(config, type);
   if (!levels) return { required: false };
   if (!isUuid(requesterEmployeeId)) return { required: false }; // no requester → cannot route
 
-  // Find the first step that resolves to an approver. Earlier steps that can't be
-  // resolved (a half-configured org chart) are skipped so they don't block the
-  // request — but a later resolvable step (e.g. a fixed finance approver) is NOT
-  // skipped along with them. Only when NO step resolves does the action proceed
-  // with no approval.
+  // A held ticket keeps every required step. Other workflows seek the first available step.
   let firstIndex = -1; let firstStep = null;
   for (let i = 0; i < levels.length; i += 1) {
-    const step = await resolveStepApprovers(requesterEmployeeId, levels[i]);
-    if (step.approvers.length) { firstIndex = i; firstStep = step; break; }
+    const step = await resolveStepApprovers(requesterEmployeeId, levels[i], hold);
+    if (hold || step.approvers.length) { firstIndex = i; firstStep = step; break; }
   }
   if (firstIndex < 0 || !firstStep) return { required: false };
   const single = firstStep.approvers.length === 1 ? firstStep.approvers[0] : null;
-  const stepState = single ? null : JSON.stringify(firstStep.approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' })));
+  const stepState = single || !firstStep.approvers.length ? null : JSON.stringify(firstStep.approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' })));
 
-  const { rows } = await query(
+  const insert = async (run) => {
+    const { rows } = await run(
     `INSERT INTO approval_requests
        (type, requester_employee_id, requester_name, approver_employee_id, approver_name,
         levels, current_level, payload, resource_ref, summary, step_state, step_mode)
@@ -222,7 +221,10 @@ async function createRequest({ type, requesterEmployeeId, requesterName, payload
       JSON.stringify(levels), JSON.stringify(payload), resourceRef,
       summary || TYPE_LABELS[type] || type, stepState, single ? null : firstStep.mode, firstIndex]
   );
-  const request = mapRow(rows[0]);
+    return mapRow(rows[0]);
+  };
+  if (prepare) return { required: true, insert };
+  const request = await insert(query);
   notify(request).catch(() => {});
   return { required: true, request };
 }
@@ -324,6 +326,9 @@ async function appendHistory(id, entry) {
 async function decide(id, { decision, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
   const req = await getRequest(id);
   if (req.status !== 'pending') throw HttpError.badRequest('This request has already been decided');
+  if (req.type === 'ticket_request' && !req.approverEmployeeId && !req.stepState?.length) {
+    throw HttpError.badRequest('Assign an approver before deciding this ticket');
+  }
   // The current step is either single (approver_employee_id) or parallel (step_state).
   const parallel = Array.isArray(req.stepState) && req.stepState.length > 0;
   const myEntry = parallel ? req.stepState.find((e) => e.employeeId === deciderEmployeeId && e.status === 'pending') : null;
@@ -371,7 +376,14 @@ async function advance(req, { note = '', deciderName = '' } = {}) {
   // mandatory step (a fixed finance approver) would be silently bypassed and the
   // action auto-approved. Only when no remaining step resolves do we finalize.
   for (let nextIndex = req.currentLevel + 1; nextIndex < levels.length; nextIndex += 1) {
-    const ok = await setupStep(req.id, req.requesterEmployeeId, levels, nextIndex);
+    const ok = await setupStep(req.id, req.requesterEmployeeId, levels, nextIndex, req.type === 'ticket_request');
+    if (!ok && req.type === 'ticket_request') {
+      await query(`UPDATE approval_requests SET current_level=$2, approver_employee_id=NULL,
+        approver_name=NULL, step_state=NULL, step_mode=NULL WHERE id=$1 AND status='pending'`, [req.id, nextIndex]);
+      const waiting = await getRequest(req.id);
+      await announceStep(waiting);
+      return waiting;
+    }
     if (ok) {
       const advanced = await getRequest(req.id);
       notify(advanced).catch(() => {});
@@ -429,7 +441,7 @@ async function sweepReminders() {
   if (!config.enabled || !config.reminderDays) return 0;
   const { rows } = await query(
     `SELECT * FROM approval_requests
-      WHERE status = 'pending'
+      WHERE status = 'pending' AND (approver_employee_id IS NOT NULL OR step_state IS NOT NULL)
         AND now() - COALESCE(last_reminded_at, created_at) >= ($1 || ' days')::interval`,
     [String(config.reminderDays)]
   );
@@ -531,6 +543,67 @@ async function dispatchReject(req, { deciderName }) {
 }
 
 /** Fire-and-forget notification to the current approver — email + in-app. */
+// An unresolved ticket step retains its position and the remaining template.
+async function announceStep(req) {
+  if (req.approverEmployeeId || req.stepState?.length) {
+    notify(req).catch(() => {});
+    return;
+  }
+  const id = req.payload.ticketId;
+  await query(`INSERT INTO notifications(user_id,type,title,body,link)
+    SELECT id,'approval_waiting',$1,$2,$3 FROM users WHERE role IN ('Owner','Admin') AND status <> 'Disabled'`,
+    [req.resourceRef + ' · ' + ((await settingsService.getSettings()).language === 'tr' ? 'Onaylayıcı bekleniyor' : 'Awaiting approver'),
+      req.summary, '#/tickets?open=' + id]).catch((e) => console.warn('[approval] notification:', e.message));
+}
+
+async function routeWaitingTicket(ticketId, override = null, exclude = null) {
+  const { rows: [row] } = await query(`SELECT ar.* FROM tickets t JOIN approval_requests ar ON ar.id=t.approval_request_id
+    WHERE t.id=$1 AND ar.status='pending' AND ar.approver_employee_id IS NULL AND ar.step_state IS NULL
+      AND t.status NOT IN ('cancelled','resolved','closed')`, [ticketId]);
+  if (!row) return false;
+  const step = row.levels[row.current_level];
+  let target = step;
+  if (override) {
+    const replacement = await resolveLevel(row.requester_employee_id, override);
+    if (!replacement || replacement.id === exclude) return false;
+    target = override;
+    // Replace only the missing slot of an all-of step, preserving other required signers.
+    if (step?.mode === 'all') {
+      const levels = [];
+      let missing = 0;
+      for (const level of step.levels) {
+        const eligible = await resolveLevelMulti(row.requester_employee_id, level);
+        if (eligible.some(a => a.id === replacement.id)) return false;
+        if (!eligible.length) missing += 1;
+        levels.push(eligible.length ? level : override);
+      }
+      if (missing !== 1) return false;
+      target = { levels, mode: 'all' };
+    }
+  }
+  const { approvers, mode } = await resolveStepApprovers(row.requester_employee_id, target, true);
+  if (!approvers.length) return false;
+  const single = approvers.length === 1 ? approvers[0] : null;
+  const parallel = single ? null : JSON.stringify(approvers.map(a => ({employeeId:a.id,name:a.fullName,status:'pending'})));
+  const updated = await query(`UPDATE approval_requests ar SET approver_employee_id=$2, approver_name=$3,
+    step_state=$4, step_mode=$5, last_reminded_at=now(), escalated_at=now()
+    WHERE id=$1 AND current_level=$6 AND status='pending' AND approver_employee_id IS NULL AND step_state IS NULL
+      AND EXISTS (SELECT 1 FROM tickets WHERE approval_request_id=ar.id AND status NOT IN ('cancelled','resolved','closed'))
+    RETURNING *`, [row.id,single?.id || null,single?.fullName || null,parallel,single ? null : mode,row.current_level]);
+  if (!updated.rowCount) return false;
+  notify(mapRow(updated.rows[0])).catch(() => {});
+  return true;
+}
+
+async function retryWaitingTickets() {
+  const { rows } = await query(`SELECT t.id FROM tickets t JOIN approval_requests ar ON ar.id=t.approval_request_id
+    WHERE ar.type='ticket_request' AND ar.status='pending' AND ar.approver_employee_id IS NULL
+      AND ar.step_state IS NULL AND t.status NOT IN ('cancelled','resolved','closed')`);
+  for (const { id } of rows) {
+    if (await routeWaitingTicket(id)) await require('./ticketService').recordRoutedStep(id);
+  }
+}
+
 async function notify(request) {
   const providers = require('./index');
   try {
@@ -583,7 +656,7 @@ module.exports = {
   DEFAULT_POLICY,
   getConfig,
   isEnabled,
-  createRequest,
+  createRequest, announceStep, routeWaitingTicket, retryWaitingTickets,
   previewChain,
   getRequest, approverContext, approverDoc,
   listPending,

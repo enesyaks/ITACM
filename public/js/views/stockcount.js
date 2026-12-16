@@ -1,9 +1,10 @@
 
-Views.reports = async function (el) {
+Views.reports = async function (el, initialTab = 'ready') {
   if (!Auth.canIam('report', 'read') && !Auth.canIam('report', 'export')) {
     el.innerHTML = `<div class="card card-pad"><p class="cell-sub">Reports requires <strong>report:read</strong>.</p></div>`;
     return;
   }
+  const generation=el.dataset.navGen;
   const canExport = Auth.canIam('report', 'export');
   const canMaintList = iamCanList('maintenance');
   const canAssetList = iamCanList('asset');
@@ -22,10 +23,12 @@ Views.reports = async function (el) {
   const FEATURED = new Set(['inventory', 'eol', 'in-stock', 'assignments', 'open-repairs', 'expiring-licenses', 'low-stock']);
 
   const [assetsRes, maintenance] = await Promise.all([
-    canAssetList ? api(repQ('/assets?limit=2000')).catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
-    canMaintList ? api('/maintenance?limit=2000').catch(() => []) : Promise.resolve([]),
+    canAssetList ? reportAssets() : Promise.resolve({ items: [] }),
+    canMaintList ? reportMaintenance() : Promise.resolve([]),
   ]);
+  if(generation!==el.dataset.navGen)return;
   const assets = assetsRes.items || [];
+  const sourceIcons = {assets:'devices',employees:'group',maintenance:'build',licenses:'key',software:'apps',consumables:'inventory_2',handovers:'assignment'};
   const state = { range: 30, tab: 'ready', group: 'all', q: '' };
   const toDate = (v) => new Date(v && v._seconds ? v._seconds * 1000 : v);
   const MONTH_MS = 30.44 * 86400000;
@@ -33,22 +36,22 @@ Views.reports = async function (el) {
   function computeKpis() {
     const now = Date.now();
     const rangeMs = state.range ? state.range * 86400000 : Infinity;
-    const inRange = (d) => d && (now - toDate(d).getTime()) <= rangeMs;
-    const active = assets.filter((x) => x.status !== 'Scrap');
+    const inRange = d => {
+      const age=d ? now-toDate(d).getTime() : NaN;
+      return age>=0 && age<=rangeMs;
+    };
+    const active = assets.filter((x) => x.status !== 'Scrap' && x.status !== 'Sold');
     const purchased = assets.filter((x) => x.purchaseDate && inRange(x.purchaseDate));
-    const lc = AppConfig.lifecycles || {};
-    const withPd = active.filter((x) => x.purchaseDate);
+    const tracked = active.map(lifecycleInfo).filter((life) => !life.excluded);
+    const withPd = active.filter((x) => x.purchaseDate && toDate(x.purchaseDate).getTime()<=now);
     const avgAge = withPd.length
       ? Math.round(withPd.reduce((s, x) => s + (now - toDate(x.purchaseDate).getTime()), 0) / withPd.length / MONTH_MS) : 0;
-    const avgLifecycle = active.length
-      ? Math.round(active.reduce((s, x) => s + (lc[x.category] || lc.Other || 48), 0) / active.length) : 0;
+    const avgLifecycle = tracked.length
+      ? Math.round(tracked.reduce((sum, life) => sum + life.months, 0) / tracked.length) : 0;
     const maintInRange = (maintenance || []).filter((m) => inRange(m.sentDate));
     const spend = maintInRange.reduce((s, m) => s + Number(m.cost || 0), 0);
     const openRepairs = (maintenance || []).filter((m) => !m.returnDate).length;
-    const eolSoon = active.filter((x) => {
-      const l = lifecycleInfo(x);
-      return l.eol && l.pct >= 90;
-    }).length;
+    const eolSoon = tracked.filter((life) => life.eol && life.pct >= 90).length;
     return {
       totalActive: active.length,
       purchased: purchased.length,
@@ -84,11 +87,11 @@ Views.reports = async function (el) {
     <div id="rep-kpis" class="rep-kpi-row"></div>
 
     <div class="rep-tabs" role="tablist">
-      <button type="button" class="rep-tab on" data-rep-tab="ready" role="tab">
+      <button type="button" class="rep-tab on" data-rep-tab="ready" role="tab" aria-selected="true" aria-controls="rep-panel-ready">
         <span class="ms">folder_open</span> ${esc(t('rep.readyReports'))}
         <em>${presetReports.length}</em>
       </button>
-      <button type="button" class="rep-tab" data-rep-tab="custom" role="tab">
+      <button type="button" class="rep-tab" data-rep-tab="custom" role="tab" aria-selected="false" aria-controls="rep-panel-custom">
         <span class="ms">tune</span> ${esc(t('rep.buildYourOwn'))}
       </button>
     </div>
@@ -120,18 +123,21 @@ Views.reports = async function (el) {
             <div class="rep-source-grid" id="crb-sources">
               ${customSourceKeys.map((k, i) => `
                 <button type="button" class="rep-source-card${i === 0 ? ' on' : ''}" data-source="${esc(k)}">
+                  <i class="ms" aria-hidden="true">${sourceIcons[k] || 'table_view'}</i>
                   <strong>${esc(t('crb.src.' + k) || CUSTOM_SOURCES[k].label)}</strong>
                   <span>${esc((t('crb.nColumns') || '{n} columns').replace('{n}', CUSTOM_SOURCES[k].columns.length))}</span>
                 </button>`).join('')}
             </div>
-            <input type="hidden" id="crb-source" value="${esc(customSourceKeys[0] || '')}">
+            <select id="crb-source" aria-label="${esc(t('crb.chooseSource'))}">
+              ${customSourceKeys.map(k => `<option value="${esc(k)}">${esc(t('crb.src.'+k))} (${CUSTOM_SOURCES[k].columns.length})</option>`).join('')}
+            </select>
           </div>
           <div class="rep-builder-step">
             <div class="rep-builder-step-label"><span>2</span> ${esc(t('crb.filters'))} <em>${esc(t('crb.optional'))}</em></div>
             <div id="crb-filters" class="rep-builder-filters"></div>
           </div>
           <div class="rep-builder-step">
-            <div class="rep-builder-step-label"><span>3</span> ${esc(t('crb.columns'))}
+            <div class="rep-builder-step-label"><span>3</span> ${esc(t('crb.columns'))} <output id="crb-count"></output>
               <button type="button" class="btn btn-outline btn-sm" id="crb-all">${esc(t('rep.filterAll'))}</button>
               <button type="button" class="btn btn-outline btn-sm" id="crb-none">${esc(t('crb.none'))}</button>
             </div>
@@ -180,7 +186,7 @@ Views.reports = async function (el) {
       if (state.group === 'featured' && !FEATURED.has(r.id)) return false;
       if (state.group !== 'all' && state.group !== 'featured' && r.group !== state.group) return false;
       if (!q) return true;
-      return `${r.title} ${r.desc} ${r.group}`.toLowerCase().includes(q);
+      return normalizeReportText(`${r.title} ${r.desc} ${r.group} ${t('rep.'+r.id+'.t')} ${t('rep.'+r.id+'.d')}`).includes(normalizeReportText(q));
     });
   }
 
@@ -189,7 +195,7 @@ Views.reports = async function (el) {
     if (!grid) return;
     const list = filteredPresets();
     if (!list.length) {
-      grid.innerHTML = `<div class="rep-empty cell-sub">No reports match this filter.</div>`;
+      grid.innerHTML = `<div class="rep-empty cell-sub">${esc(t('common.noResults'))}</div>`;
       return;
     }
     // Featured first when showing all
@@ -208,11 +214,110 @@ Views.reports = async function (el) {
       </button>`).join('');
   }
 
+  function normalizeReportText(text) {
+    return String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
+  }
+  let revision = 0;
+  const result = $('#report-result',el);
+  function invalidateReport() {
+    revision++;
+    result.replaceChildren();
+    const count = el.querySelectorAll('#crb-cols input:checked').length;
+    const total = el.querySelectorAll('#crb-cols input').length;
+    if (total) {
+      $('#crb-count',el).textContent = count + ' / ' + total;
+      $('#crb-generate',el).disabled = !count;
+    }
+  }
   function setTab(tab) {
+    if (tab === state.tab) return;
+    invalidateReport();
+    $('#rep-kpis',el).hidden = tab==='custom';
+    $('#rep-range',el).hidden = tab==='custom';
+    el.querySelectorAll('[data-rep-tab]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.repTab===tab)));
     state.tab = tab;
+    if(location.hash.split('?')[0]==='#/reports'){
+      const query=new URLSearchParams(location.hash.split('?')[1]);
+      if(tab==='custom')query.set('tab',tab);else query.delete('tab');
+      history.replaceState(history.state,'','#/reports'+(query.size?'?'+query:''));
+    }
     el.querySelectorAll('.rep-tab').forEach((b) => b.classList.toggle('on', b.dataset.repTab === tab));
     $('#rep-panel-ready', el).classList.toggle('hidden', tab !== 'ready');
     $('#rep-panel-custom', el).classList.toggle('hidden', tab !== 'custom');
+  }
+
+  function localized(key,fallback) {
+    const value = t(key);
+    return value && value !== key ? value : fallback;
+  }
+  const colLabel = (key,label) => localized('crb.col.'+key,repCol(label));
+  function filtLabel(f) {
+    const aliases = {cpu:'CPU',ram:'RAM',storage:t('crb.col.storage'), assignment:t('crb.assignment'),
+      department:t('hr.department'),holders:t('rep.col.assetsHeld'),state:t('common.status'),
+      expiring:t('ops.license'),low:t('con.colStock'), from:t('tk.reportFrom'),to:t('tk.reportTo')};
+    return aliases[f.key] || localized('crb.filt.'+f.key,f.label);
+  }
+
+  function peoplePicker(host) {
+    if(!host)return;
+    const people = new Map();
+    for(const asset of assets) {
+      const emp=asset.currentEmployee;
+      if(!emp?.id)continue;
+      const id=String(emp.id);
+      if(!people.has(id))people.set(id,{id,name:emp.fullName || id,tags:[]});
+      people.get(id).tags.push(asset.assetTag);
+    }
+    const options=[...people.values()].sort((a,b)=>a.name.localeCompare(b.name,i18nLang()));
+    const selection = new Set();
+    const input = host.querySelector('input[type=search]');
+    const list = host.querySelector('.person-options');
+    const chips = host.querySelector('.person-selection');
+    const assignment = el.querySelector('[data-filter=assignment]');
+    const clear = host.querySelector('[data-person-clear]');
+    const count = host.querySelector('output');
+    let limit=30, autoAssigned=false;
+    function draw() {
+      const q=normalizeReportText(input.value.trim());
+      const matches=options.filter(p=>!q||normalizeReportText([p.name,...p.tags].join(' ')).includes(q));
+      count.textContent=t('crb.nSelected').replace('{n}',selection.size);
+      clear.hidden=!selection.size;
+      chips.innerHTML=[...selection].map(id=>`<button type="button" data-remove="${esc(id)}">
+        ${esc(people.get(id).name)}<span class="ms" aria-hidden="true">close</span></button>`).join('');
+      list.innerHTML=matches.slice(0,limit).map(p=>`<label class="person-option">
+        <input type="checkbox" value="${esc(p.id)}" ${selection.has(p.id)?'checked':''}>
+        <span><strong>${esc(p.name)}</strong><small>${esc(p.tags.slice(0,2).join(' · '))}${p.tags.length>2?' +'+(p.tags.length-2):''}</small></span>
+      </label>`).join('') || `<p class="cell-sub">${esc(t(options.length?'common.noResults':'crb.noAssignedEmp'))}</p>`;
+      if(matches.length>limit)list.insertAdjacentHTML('beforeend',`<button type="button" class="btn btn-outline btn-sm" data-more>${esc(t('common.next'))} · ${limit}/${matches.length}</button>`);
+    }
+    function sync() {
+      if (selection.size && assignment && !assignment.value) {
+        autoAssigned = true;
+        assignment.value = 'assigned';
+      } else if (!selection.size && autoAssigned) {
+        assignment.value = '';
+        autoAssigned = false;
+      }
+      host.selectedIds=[...selection];
+      invalidateReport();
+      draw();
+    }
+    list.onchange=e=>{
+      const box=e.target;
+      box.checked ? selection.add(box.value) : selection.delete(box.value);
+      sync();
+      [...list.querySelectorAll('input')].find(c=>c.value===box.value)?.focus({preventScroll:true});
+    };
+    list.onclick=e=>{ if(e.target.closest('[data-more]')){limit+=30;draw();list.querySelectorAll('input')[limit-30]?.focus();} };
+    input.oninput=()=>{limit=30;list.scrollTop=0;draw();};
+    chips.onclick=e=>{const button=e.target.closest('[data-remove]');if(button){selection.delete(button.dataset.remove);sync();input.focus();}};
+    clear.onclick=()=>{selection.clear();sync();input.focus();};
+    assignment?.addEventListener('change',()=>{
+      autoAssigned = false;
+      if(assignment.value!=='assigned'){selection.clear();sync();}
+      host.hidden=assignment.value==='unassigned';
+    });
+    draw();
   }
 
   function renderBuilder() {
@@ -222,17 +327,19 @@ Views.reports = async function (el) {
     if (!def) return;
     el.querySelectorAll('.rep-source-card').forEach((b) =>
       b.classList.toggle('on', b.dataset.source === srcSel.value));
-    const colLabel = (k, fallback) => t('crb.col.' + k) || fallback;
-    const filtLabel = (f) => t('crb.filt.' + f.key) || f.label;
+
+
     // Localize a select-option label: '' → All, known specials → keys, else raw value.
     const optLabel = (o) => {
       if (typeof o === 'object') {
         const map = { 'All': 'rep.filterAll', 'Assigned': 'crb.assigned', 'Unassigned': 'crb.unassigned',
-          'Lifecycle: all': 'crb.opt.lifecycleAll', 'Past EOL (replace)': 'crb.opt.pastEol', 'Within lifecycle': 'crb.opt.withinLifecycle' };
+          'Holds assets':'crb.hasAssets', 'Holds none':'crb.noAssets', 'Low stock only':'crb.lowOnly',
+          'Healthy only':'crb.healthyOnly', 'Lifecycle: all': 'crb.opt.lifecycleAll', 'Past EOL (replace)': 'crb.opt.pastEol', 'Within lifecycle': 'crb.opt.withinLifecycle' };
         return map[o.label] ? t(map[o.label]) : o.label;
       }
-      return o === '' ? t('rep.filterAll') : o;
+      return o === '' ? t('rep.filterAll') : statusLabel(o);
     };
+    el.querySelectorAll('.rep-source-card').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.source===srcSel.value)));
     $('#crb-cols', el).innerHTML = def.columns.map(([k, label]) => `
       <label class="rep-col-chip">
         <input type="checkbox" value="${esc(k)}" checked>
@@ -241,20 +348,23 @@ Views.reports = async function (el) {
     $('#crb-filters', el).innerHTML = def.filters.length
       ? def.filters.map((f) => {
         if (f.type === 'employeeMulti') {
-          const emps = [...new Map(assets.filter((a) => a.currentEmployee)
-            .map((a) => [String(a.currentEmployee.id), a.currentEmployee.fullName])).entries()]
-            .sort((a, b) => a[1].localeCompare(b[1]));
-          return `<div class="form-field" style="grid-column:1/-1"><label>${esc(t('crb.assignedTo'))}</label>
-            <div class="rep-emp-multi" data-filter-group="${esc(f.key)}" style="display:flex;flex-wrap:wrap;gap:6px;max-height:120px;overflow:auto;border:1px solid var(--outline-variant);border-radius:10px;padding:8px">
-              ${emps.length
-                ? emps.map(([id, name]) => `<label class="rep-col-chip"><input type="checkbox" value="${esc(id)}"><span>${esc(name)}</span></label>`).join('')
-                : `<span class="cell-sub">${esc(t('crb.noAssignedEmp'))}</span>`}
-            </div></div>`;
+          return `<section class="people-picker" data-filter-group="${esc(f.key)}">
+            <div class="person-heading"><strong>${esc(t('crb.assignedTo'))}</strong><output aria-live="polite"></output>
+              <button class="btn btn-outline btn-sm" type="button" data-person-clear>${esc(t('common.clear'))}</button></div>
+            <label class="catalog-query"><span class="ms">search</span><input type="search" autocomplete="off"
+              placeholder="${esc(t('crb.searchPeople'))}" aria-label="${esc(t('crb.searchPeople'))}"></label>
+            <div class="person-selection"></div><div class="person-options"></div>
+          </section>`;
         }
         if (f.type === 'select') {
+          let options = f.options;
+          if (srcSel.value === 'assets' && ['cpu','ram','storage','category','location'].includes(f.key)) {
+            const actual = assets.map(a => a.specs?.[f.key] ?? a[f.key]).filter(v => typeof v === 'string' && v);
+            options = [...new Set([...options, ...actual])];
+          }
           return `<div class="form-field"><label>${esc(filtLabel(f))}</label>
-            <select data-filter="${esc(f.key)}">
-              ${f.options.map((o) => {
+            <select aria-label="${esc(filtLabel(f))}" data-filter="${esc(f.key)}">
+              ${options.map((o) => {
                 const v = typeof o === 'object' ? o.value : o;
                 return `<option value="${esc(v)}">${esc(optLabel(o))}</option>`;
               }).join('')}
@@ -264,6 +374,8 @@ Views.reports = async function (el) {
           <input type="${esc(f.type)}" data-filter="${esc(f.key)}" placeholder="${esc(filtLabel(f))}"></div>`;
       }).join('')
       : `<div class="cell-sub">${esc(t('crb.noFilters'))}</div>`;
+    peoplePicker(el.querySelector('.people-picker'));
+    invalidateReport();
   }
 
   $('#rep-range', el).addEventListener('change', (e) => {
@@ -274,7 +386,7 @@ Views.reports = async function (el) {
   // both reflect the selected company rather than only the next report run.
   $('#rep-company', el)?.addEventListener('change', (e) => {
     setReportCompany(e.target.value);
-    Views.reports(el);
+    Views.reports(el, state.tab);
   });
   el.querySelectorAll('[data-rep-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.repTab)));
   $('#rep-q', el)?.addEventListener('input', (e) => { state.q = e.target.value; renderPresets(); });
@@ -285,14 +397,21 @@ Views.reports = async function (el) {
   }));
 
   el.querySelectorAll('.rep-source-card').forEach((b) => b.addEventListener('click', () => {
+    if ($('#crb-source', el).value === b.dataset.source) return;
     $('#crb-source', el).value = b.dataset.source;
     renderBuilder();
   }));
+  $('#rep-panel-custom',el).addEventListener('input',e=>{
+    if(!e.target.closest('.people-picker')) invalidateReport();
+  });
+  $('#crb-source', el)?.addEventListener('change', renderBuilder);
   $('#crb-all', el)?.addEventListener('click', () => {
     el.querySelectorAll('#crb-cols input').forEach((c) => { c.checked = true; });
+    invalidateReport();
   });
   $('#crb-none', el)?.addEventListener('click', () => {
     el.querySelectorAll('#crb-cols input').forEach((c) => { c.checked = false; });
+    invalidateReport();
   });
 
   $('#crb-generate', el)?.addEventListener('click', async () => {
@@ -300,10 +419,14 @@ Views.reports = async function (el) {
     const def = CUSTOM_SOURCES[srcSel.value];
     const slot = $('#report-result', el);
     const srcLabel = t('crb.src.' + srcSel.value) || def.label;
-    const filtLabel = (f) => t('crb.filt.' + f.key) || f.label;
+
+    const version = ++revision;
     slot.innerHTML = `<div class="table-empty">${esc(t('crb.generating'))}</div>`;
     try {
+      const from=el.querySelector('[data-filter=from]'), to=el.querySelector('[data-filter=to]');
+      if(from?.value && to?.value && from.value > to.value)throw new Error(t('crb.dateOrder'));
       let rows = await def.fetch();
+      if(version!==revision || !slot.isConnected)return;
       const activeFilters = [];
       // Single-value filters (select / date).
       el.querySelectorAll('#crb-filters [data-filter]').forEach((inp) => {
@@ -311,11 +434,11 @@ Views.reports = async function (el) {
         if (v === '' || v == null) return;
         const f = def.filters.find((x) => x.key === inp.dataset.filter);
         rows = rows.filter((r) => f.apply(r, v));
-        activeFilters.push(`${filtLabel(f)}: ${v}`);
+        activeFilters.push(`${filtLabel(f)}: ${inp.selectedOptions?.[0]?.textContent || v}`);
       });
       // Multi-select filters (employee etc.): apply an array of checked values.
       el.querySelectorAll('#crb-filters [data-filter-group]').forEach((group) => {
-        const ids = [...group.querySelectorAll('input:checked')].map((c) => c.value);
+        const ids = group.selectedIds || [];
         if (!ids.length) return;
         const f = def.filters.find((x) => x.key === group.dataset.filterGroup);
         rows = rows.filter((r) => f.apply(r, ids));
@@ -325,12 +448,13 @@ Views.reports = async function (el) {
         el.querySelector(`#crb-cols input[value="${k}"]`)?.checked);
       if (selCols.length === 0) throw new Error(t('crb.selectCol'));
       showReportResult(slot, `${t('crb.custom')} — ${srcLabel}`, {
-        cols: selCols.map(([k, label]) => t('crb.col.' + k) || label),
+        cols: selCols.map(([k, label]) => colLabel(k,label)),
         rows: rows.map((r) => selCols.map(([, , get]) => get(r))),
         summary: `${rows.length} ${t('common.result') || 'rows'} • ${srcLabel}`
           + (activeFilters.length ? ` • ${activeFilters.join('; ')}` : ''),
       });
     } catch (err) {
+      if (version !== revision || !slot.isConnected) return;
       slot.innerHTML = `<div class="card card-pad"><div class="form-error">${esc(err.message)}</div></div>`;
     }
   });
@@ -340,10 +464,13 @@ Views.reports = async function (el) {
     const def = REPORT_DEFS.find((r) => r.id === card.dataset.report);
     if (!def) return;
     const slot = $('#report-result', el);
+    const version = ++revision;
     slot.innerHTML = `<div class="table-empty">${esc(t('crb.generating'))}</div>`;
     try {
-      showReportResult(slot, t('rep.' + def.id + '.t') || def.title, await buildReport(def.id));
+      const data=await buildReport(def.id);
+      if(version===revision && slot.isConnected)showReportResult(slot,localized('rep.'+def.id+'.t',def.title),data);
     } catch (err) {
+      if (version !== revision || !slot.isConnected) return;
       slot.innerHTML = `<div class="card card-pad"><div class="form-error">${esc(err.message)}</div></div>`;
     }
   });
@@ -351,6 +478,7 @@ Views.reports = async function (el) {
   renderKpis();
   renderPresets();
   renderBuilder();
+  if (initialTab === 'custom' || initialTab?.tab==='custom') setTab('custom');
 };
 
 /* ============================== STOCK COUNT ============================== */
@@ -371,7 +499,7 @@ function loadZXing() {
     s.onerror = () => reject(new Error('Could not load barcode scanner library'));
     document.head.appendChild(s);
   });
-  return loadZXing._p;
+  return loadZXing._p.catch(err=>{delete loadZXing._p;throw err;});
 }
 
 /** Hints tuned for ITACM labels (Code 128) + asset QR codes. */
@@ -493,11 +621,10 @@ function decodeFrameWithZXing(ZX, reader, canvas) {
  */
 async function decodeBarcodeFromFile(file) {
   const img = await imageFromFile(file);
-  const ZX = await loadZXing();
-
   // BarcodeDetector on the full (orientation-corrected) image first — fast on Chromium.
   const fromBd = await detectWithBarcodeDetector(img);
   if (fromBd) return fromBd;
+  const ZX=await loadZXing().catch(()=>null);
 
   const attempts = [
     { max: 1280, crop: 1 },
@@ -511,7 +638,7 @@ async function decodeBarcodeFromFile(file) {
     const canvas = canvasFromImage(img, a.max, a.crop);
     const bd = await detectWithBarcodeDetector(canvas);
     if (bd) return bd;
-    const zx = await decodeCanvasWithZXing(ZX, canvas);
+    const zx = ZX && await decodeCanvasWithZXing(ZX, canvas);
     if (zx) return zx;
   }
   return '';
