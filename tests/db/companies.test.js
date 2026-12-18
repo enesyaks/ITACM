@@ -140,6 +140,33 @@ test('companies', db.skipReason ? { skip: db.skipReason } : {}, async (t) => {
     );
   });
 
+  await t.test('company designs follow the employee and freeze on issue, including explicit overrides', async () => {
+    const settings = require('../../src/providers/postgres/settingsService');
+    const one = await companyService.createCompany({name:'Studio A'});
+    const two = await companyService.createCompany({name:'Studio B'});
+    const {handoverTemplates} = await settings.getSettings();
+    await settings.saveSettings({handoverTemplates,companyTemplates:[
+      {companyId:one.id,templateId:'a4-cards'}, {companyId:two.id,templateId:'a4-sidebar'},
+    ]});
+    async function issue(companyId,templateId) {
+      const emp=await db.makeEmployee({companyId});
+      const item=await db.makeAsset({companyId:two.id});
+      return handoverService.executeHandover({employeeId:emp.id,templateId,items:[{assetId:item.id}]},db.IT_USER);
+    }
+    const first=await issue(one.id);
+    assert.equal(first.templateId,'a4-cards');
+    assert.equal((await issue(two.id)).templateId,'a4-sidebar');
+    assert.equal((await issue(two.id,'a4-ledger')).templateId,'a4-ledger');
+    await settings.saveSettings({handoverTemplates,companyTemplates:[{companyId:one.id,templateId:null}]});
+    assert.equal((await issue(one.id)).templateId,handoverTemplates[0].id);
+    const frozen=await handoverService.getHandover(first.handoverId);
+    assert.equal(frozen.companySnapshot.receiptTemplate.design,'a4-cards');
+    await assert.rejects(settings.saveSettings({handoverTemplates,companyTemplates:[
+      {companyId:one.id,templateId:'a4-ledger'}, {companyId:require('crypto').randomUUID(),templateId:null},
+    ]}));
+    assert.equal((await companyService.getCompany(one.id)).handoverTemplateId,null);
+  });
+
   await t.test('the picker list never carries branding or tax details', async () => {
     // /options is the one company endpoint open to any signed-in user, because
     // every asset and employee form needs the picker. It must therefore stay

@@ -109,7 +109,7 @@ async function listCompanies({ includeInactive = true } = {}) {
 /** Slim list for pickers and the client bootstrap — no logo payloads. */
 async function listCompanyOptions() {
   const { rows } = await query(
-    `SELECT id, name, code, parent_id, is_default, active
+    `SELECT id, name, code, parent_id, is_default, active, handover_template_id
        FROM companies ORDER BY is_default DESC, lower(name)`
   );
   return mapRows(rows);
@@ -155,8 +155,17 @@ async function listCompaniesWithCounts() {
 
 /* --------------------------------- Writes ---------------------------------- */
 
+async function validateTemplate(data) {
+  if (!data.handover_template_id) return;
+  const settings = await require('./settingsService').getSettings();
+  if (!settings.handoverTemplates.some(t => t.id === data.handover_template_id)) {
+    throw HttpError.badRequest('Unknown handover template');
+  }
+}
+
 async function createCompany(input) {
   const data = sanitize(input);
+  await validateTemplate(data);
   return withTransaction(async (t) => {
     await assertNoCycle(t, null, data.parent_id || null);
     const isFirst = (await t.query('SELECT 1 FROM companies LIMIT 1')).rows.length === 0;
@@ -185,6 +194,7 @@ async function createCompany(input) {
 async function updateCompany(id, input) {
   if (!isUuid(id)) throw HttpError.badRequest('Invalid company id');
   const data = sanitize(input, { partial: true });
+  await validateTemplate(data);
   if (!Object.keys(data).length) return getCompany(id);
 
   return withTransaction(async (t) => {

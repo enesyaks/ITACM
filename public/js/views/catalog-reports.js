@@ -887,6 +887,11 @@ function companyFormModal(el, existing, companies) {
           <div class="ob-hint">${esc(t('co.logoHint'))}</div>`,
       },
       {
+        name:'handoverTemplateId', label:t('handover.template'), type:'select', full:true,
+        options:[{value:'',label:t('studio.default')},...(AppConfig.handoverTemplates||[]).map(tpl=>({value:tpl.id,label:StudioPreview.name(tpl)}))],
+        value:existing?.handoverTemplateId||'',
+      },
+      {
         name: 'handoverTerms', label: t('co.fTerms'), type: 'textarea', full: true,
         value: existing?.handoverTerms || '', placeholder: t('co.termsPh'),
       },
@@ -931,6 +936,7 @@ function companyFormModal(el, existing, companies) {
         phone: d.phone || null,
         address: d.address || null,
         handoverTerms: d.handoverTerms || null,
+        handoverTemplateId: d.handoverTemplateId || null,
       };
       if (pendingLogo !== undefined) body.logo = pendingLogo;
       if ('active' in d) body.active = !!d.active;

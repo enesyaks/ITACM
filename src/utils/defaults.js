@@ -95,6 +95,10 @@ const HANDOVER_DESIGNS = {
   },
 };
 
+const { designs: studioDesigns } = require('../../public/js/handover-studio');
+for (const design of studioDesigns) {
+  HANDOVER_DESIGNS[design.id] = { name: design.name, pdf: { ...HANDOVER_DESIGNS.terminal.pdf, accent: design.color } };
+}
 const HANDOVER_DESIGN_IDS = Object.keys(HANDOVER_DESIGNS);
 
 function resolveHandoverDesign(id) {
@@ -172,9 +176,10 @@ const DEFAULT_HANDOVER_TEMPLATES = HANDOVER_DESIGN_IDS.map((id) => ({
   name: HANDOVER_DESIGNS[id].name,
   ...DEFAULT_HANDOVER_TEMPLATE,
   design: id,
+  showReturnSection: id.startsWith('a4-'),
 }));
 
-const MAX_HANDOVER_TEMPLATES = 12;
+const MAX_HANDOVER_TEMPLATES = 32;
 
 /** Default barcode/asset-label design — sizes (mm) + which fields to print.
  *  Configured instance-wide from Settings → Barcode label. */

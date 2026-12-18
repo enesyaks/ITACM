@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.14.0] — 2026-12-18
+
+### Handover form designer
+
+- Choose from ten A4 designs for each company or use the workspace default.
+- Customize fields, headings, signature labels and the return section. Duplicate a shared template to tailor it for one company.
+- Preview four or 25 devices, browse pages and enlarge the form before saving.
+- Keep the selected design and the live preview in sync when switching templates or companies.
+- Use the employee’s company template for new handovers and retain the original design on issued forms.
+
 ## [1.13.0] — 2026-12-16
 
 ### Device and Employee 360°

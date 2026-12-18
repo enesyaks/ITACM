@@ -9,7 +9,10 @@ function handoverPages(groups, template, showOwnerCol) {
     const tagColumn = assets.length > 5 && !template.colMac && !showOwnerCol
       && assets.some(item => item.assetTag);
     // Reserve room for both signers on every page and the return block on the last.
-    const capacity = (tagColumn ? 14 : 12) - (mixed ? 2 : 0);
+    const studio = template.design?.startsWith('a4-');
+    const capacity = studio
+      ? (template.colMac || showOwnerCol || mixed ? 8 : 10)
+      : (tagColumn ? 14 : 12) - (mixed ? 2 : 0);
     const reserve = template.showReturnSection ? 4 : 0;
     const count = Math.max(1, Math.ceil((ordered.length + reserve) / capacity));
     let start = 0;
@@ -19,6 +22,7 @@ function handoverPages(groups, template, showOwnerCol) {
         : Math.ceil((ordered.length + reserve) * (index + 1) / count);
       const page = {
         groupIndex, last, tagColumn, items: ordered.slice(start, end),
+        itemTotal: ordered.length, itemOffset: start,
         assetOffset: Math.min(start, assets.length), assetTotal: assets.length,
         lineOffset: Math.max(0, start - assets.length), lineTotal: lines.length,
       };

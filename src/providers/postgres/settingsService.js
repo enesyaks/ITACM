@@ -128,6 +128,10 @@ function normalizeTemplates(templatesRaw, legacySingle) {
     seen.add(id);
     return { ...t, id };
   });
+  // Make the studio available to older installations without rewriting stored templates.
+  for (const preset of DEFAULT_HANDOVER_TEMPLATES) {
+    if (preset.id.startsWith('a4-') && !seen.has(preset.id)) list.push({ ...preset });
+  }
   return list.slice(0, MAX_HANDOVER_TEMPLATES);
 }
 
@@ -408,7 +412,7 @@ async function saveSettings({
   locations, defaultLocation, specOptions, documentStorage, handoverTemplate,
   handoverTemplates, defaultTemplateId, language, currency, labelConfig,
   providerCategories, contractCategories, assetTagPrefix, approvals, updateCheck, zimmetOcr,
-  ticketingEnabled,
+  ticketingEnabled, companyTemplates = [],
 }) {
   if (language !== undefined && language !== null && !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(String(language))) {
     throw HttpError.badRequest('language must be a short code like "en" or "tr"');
@@ -470,55 +474,71 @@ async function saveSettings({
 
   if (templatesToSave) defaultMirror = templatesToSave[0];
 
-  await query(
-    `UPDATE app_settings SET
-       company_name   = COALESCE($1, company_name),
-       company_logo   = CASE WHEN $2::text IS NOT NULL THEN $2 ELSE company_logo END,
-       onboarded      = COALESCE($3, onboarded),
-       handover_terms = CASE WHEN $4::text IS NOT NULL THEN $4 ELSE handover_terms END,
-       lifecycles     = CASE WHEN $5::jsonb IS NOT NULL THEN $5 ELSE lifecycles END,
-       locations      = CASE WHEN $6::jsonb IS NOT NULL THEN $6 ELSE locations END,
-       default_location = CASE WHEN $7::text IS NOT NULL THEN NULLIF($7, '__none__') ELSE default_location END,
-       spec_options   = CASE WHEN $8::jsonb IS NOT NULL THEN $8 ELSE spec_options END,
-       document_storage = CASE WHEN $9::jsonb IS NOT NULL THEN $9 ELSE document_storage END,
-       handover_template = CASE WHEN $10::jsonb IS NOT NULL THEN $10 ELSE handover_template END,
-       language       = CASE WHEN $11::text IS NOT NULL THEN $11 ELSE language END,
-       company_address = CASE WHEN $12::text IS NOT NULL THEN $12 ELSE company_address END,
-       handover_templates = CASE WHEN $13::jsonb IS NOT NULL THEN $13 ELSE handover_templates END,
-       label_config   = CASE WHEN $14::jsonb IS NOT NULL THEN $14 ELSE label_config END,
-       provider_categories = CASE WHEN $15::jsonb IS NOT NULL THEN $15 ELSE provider_categories END,
-       contract_categories = CASE WHEN $16::jsonb IS NOT NULL THEN $16 ELSE contract_categories END,
-       currency = CASE WHEN $17::text IS NOT NULL THEN $17 ELSE currency END,
-       asset_tag_prefix = CASE WHEN $18::text IS NOT NULL THEN $18 ELSE asset_tag_prefix END,
-       approvals = CASE WHEN $19::jsonb IS NOT NULL THEN $19 ELSE approvals END,
-       update_check = CASE WHEN $20::boolean IS NOT NULL THEN $20 ELSE update_check END,
-       zimmet_ocr = CASE WHEN $21::boolean IS NOT NULL THEN $21 ELSE zimmet_ocr END,
-       ticketing_enabled = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE ticketing_enabled END
-     WHERE id = 1`,
-    [companyName ?? null, companyLogo ?? null, onboarded ?? null, handoverTerms ?? null,
-     lifecyclesClean ? JSON.stringify(lifecyclesClean) : null,
-     locations ? JSON.stringify(locations.map((l) => String(l).trim()).filter(Boolean)) : null,
-     defaultLocation === null ? '__none__' : (defaultLocation ?? null),
-     specOptions ? JSON.stringify(specOptions) : null,
-     documentStorage ? JSON.stringify(documentStorage) : null,
-     defaultMirror ? JSON.stringify(defaultMirror) : null,
-     language ?? null,
-     companyAddress !== undefined ? String(companyAddress || '') : null,
-     templatesToSave ? JSON.stringify(templatesToSave) : null,
-     labelConfigClean ? JSON.stringify(labelConfigClean) : null,
-     providerCategories
-       ? JSON.stringify(providerCategories.map((d) => String(d).trim()).filter(Boolean))
-       : null,
-     contractCategories
-       ? JSON.stringify(contractCategories.map((d) => String(d).trim()).filter(Boolean))
-       : null,
-     currencyClean ?? null,
-     assetTagPrefixClean ?? null,
-     approvals !== undefined ? JSON.stringify(approvals) : null,
-     updateCheck === undefined ? null : !!updateCheck,
-     zimmetOcr === undefined ? null : !!zimmetOcr,
-     ticketingEnabled === undefined ? null : !!ticketingEnabled]
-  );
+  if (!Array.isArray(companyTemplates)) throw HttpError.badRequest('Expected company template assignments');
+  const ids = new Set((templatesToSave || []).map(t => t.id));
+  const { isUuid } = require('./rowMapper');
+  for (const entry of companyTemplates) {
+    if (!entry || !isUuid(entry.companyId) || (entry.templateId !== null && !ids.has(entry.templateId))) {
+      throw HttpError.badRequest('Invalid company or template');
+    }
+  }
+  await withTransaction(async client => {
+    await client.query(
+      `UPDATE app_settings SET
+         company_name   = COALESCE($1, company_name),
+         company_logo   = CASE WHEN $2::text IS NOT NULL THEN $2 ELSE company_logo END,
+         onboarded      = COALESCE($3, onboarded),
+         handover_terms = CASE WHEN $4::text IS NOT NULL THEN $4 ELSE handover_terms END,
+         lifecycles     = CASE WHEN $5::jsonb IS NOT NULL THEN $5 ELSE lifecycles END,
+         locations      = CASE WHEN $6::jsonb IS NOT NULL THEN $6 ELSE locations END,
+         default_location = CASE WHEN $7::text IS NOT NULL THEN NULLIF($7, '__none__') ELSE default_location END,
+         spec_options   = CASE WHEN $8::jsonb IS NOT NULL THEN $8 ELSE spec_options END,
+         document_storage = CASE WHEN $9::jsonb IS NOT NULL THEN $9 ELSE document_storage END,
+         handover_template = CASE WHEN $10::jsonb IS NOT NULL THEN $10 ELSE handover_template END,
+         language       = CASE WHEN $11::text IS NOT NULL THEN $11 ELSE language END,
+         company_address = CASE WHEN $12::text IS NOT NULL THEN $12 ELSE company_address END,
+         handover_templates = CASE WHEN $13::jsonb IS NOT NULL THEN $13 ELSE handover_templates END,
+         label_config   = CASE WHEN $14::jsonb IS NOT NULL THEN $14 ELSE label_config END,
+         provider_categories = CASE WHEN $15::jsonb IS NOT NULL THEN $15 ELSE provider_categories END,
+         contract_categories = CASE WHEN $16::jsonb IS NOT NULL THEN $16 ELSE contract_categories END,
+         currency = CASE WHEN $17::text IS NOT NULL THEN $17 ELSE currency END,
+         asset_tag_prefix = CASE WHEN $18::text IS NOT NULL THEN $18 ELSE asset_tag_prefix END,
+         approvals = CASE WHEN $19::jsonb IS NOT NULL THEN $19 ELSE approvals END,
+         update_check = CASE WHEN $20::boolean IS NOT NULL THEN $20 ELSE update_check END,
+         zimmet_ocr = CASE WHEN $21::boolean IS NOT NULL THEN $21 ELSE zimmet_ocr END,
+         ticketing_enabled = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE ticketing_enabled END
+       WHERE id = 1`,
+      [companyName ?? null, companyLogo ?? null, onboarded ?? null, handoverTerms ?? null,
+       lifecyclesClean ? JSON.stringify(lifecyclesClean) : null,
+       locations ? JSON.stringify(locations.map((l) => String(l).trim()).filter(Boolean)) : null,
+       defaultLocation === null ? '__none__' : (defaultLocation ?? null),
+       specOptions ? JSON.stringify(specOptions) : null,
+       documentStorage ? JSON.stringify(documentStorage) : null,
+       defaultMirror ? JSON.stringify(defaultMirror) : null,
+       language ?? null,
+       companyAddress !== undefined ? String(companyAddress || '') : null,
+       templatesToSave ? JSON.stringify(templatesToSave) : null,
+       labelConfigClean ? JSON.stringify(labelConfigClean) : null,
+       providerCategories
+         ? JSON.stringify(providerCategories.map((d) => String(d).trim()).filter(Boolean))
+         : null,
+       contractCategories
+         ? JSON.stringify(contractCategories.map((d) => String(d).trim()).filter(Boolean))
+         : null,
+       currencyClean ?? null,
+       assetTagPrefixClean ?? null,
+       approvals !== undefined ? JSON.stringify(approvals) : null,
+       updateCheck === undefined ? null : !!updateCheck,
+       zimmetOcr === undefined ? null : !!zimmetOcr,
+       ticketingEnabled === undefined ? null : !!ticketingEnabled]
+    );
+    for (const { companyId, templateId } of companyTemplates) {
+      const result = await client.query(
+        'UPDATE companies SET handover_template_id = $1 WHERE id = $2', [templateId, companyId]
+      );
+      if (!result.rowCount) throw HttpError.notFound('Company no longer exists');
+    }
+  });
 
   // Legacy behaviour, preserved: on a single-company install the Settings screen
   // was the only place anyone ever renamed the company, and the zimmet header
