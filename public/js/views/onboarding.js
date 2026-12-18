@@ -399,17 +399,21 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
   }
   let detail = null;
 
-  async function loadDetail(id) {
-    detail = await api(`/onboardings/${encodeURIComponent(id)}`);
-    return detail;
-  }
+  let renderGeneration = 0;
 
   async function renderBody(overlay) {
+    const generation = ++renderGeneration;
     const host = $('#obn-due-body', overlay);
+    const mailButton = $('#obn-due-email', overlay);
+    if (mailButton) mailButton.disabled = true;
     host.innerHTML = `<div class="cell-sub">${esc(t('common.loading'))}</div>`;
     try {
-      detail = await loadDetail(current.id);
+      const loaded = await api(`/onboardings/${encodeURIComponent(current.id)}`);
+      if (generation !== renderGeneration) return;
+      detail = loaded;
+      if (mailButton) mailButton.disabled = false;
     } catch (e) {
+      if (generation !== renderGeneration) return;
       host.innerHTML = `<div class="form-error">${esc(e.message || String(e))}</div>`;
       return;
     }
@@ -476,6 +480,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
       </section>
       <div id="obn-due-error" class="form-error hidden" style="margin-top:10px"></div>`;
 
+    $('#obn-invite',host)?.addEventListener('click', event => sendFirstLoginInvite(detail.id, event.currentTarget));
     host.querySelectorAll('[data-pick]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         current = list.find((x) => x.id === btn.dataset.pick) || current;
@@ -504,7 +509,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
     foot: `
       <button class="btn btn-outline" id="obn-due-later">${esc(t('emp.onboardRemindLater'))}</button>
       ${canCancelOnboard ? `<button class="btn btn-outline" id="obn-due-cancel"><span class="ms">cancel</span> ${esc(t('emp.onboardCancel'))}</button>` : ''}
-      <button class="btn btn-outline" id="obn-due-email"><span class="ms">mail</span> ${esc(t('emp.onboardSendEmail'))}</button>
+      ${canCancelOnboard ? `<button class="btn btn-outline" id="obn-due-email"><span class="ms">mail</span> ${esc(t('emp.onboardSendEmail'))}</button>` : ''}
       <button class="btn btn-outline" id="obn-due-add"><span class="ms">add</span> ${esc(t('emp.onboardAddDevices'))}</button>
       <button class="btn btn-primary" id="obn-due-complete"><span class="ms">print</span> ${esc(t('emp.onboardComplete'))}</button>`,
     onMount(overlay) {
@@ -513,37 +518,42 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
       $('#obn-due-later', overlay).addEventListener('click', () => closeModal());
 
 
-      $('#obn-due-email', overlay)?.addEventListener('click', () => {
-        const emp = (detail && detail.employee) || {};
-        formModal({
-          title: t('emp.onboardSendEmail'),
-          fields: [
-            {
-              name: 'to',
-              label: 'emp.onboardSendEmailTo',
-              type: 'email',
-              required: true,
-              value: emp.email || '',
-              full: true,
+      $('#obn-due-email', overlay)?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        const generation = renderGeneration;
+        const endpoint = `/onboardings/${encodeURIComponent(detail.id)}`;
+        button.disabled = true;
+        try {
+          const { personal, work } = await api(endpoint + '/email-recipients');
+          if (!button.isConnected || generation !== renderGeneration) return;
+          const options = [
+            personal && { value: personal, label: t('hr.personalEmail') + ' · ' + personal },
+            work && { value: work, label: t('hr.workEmail') + ' · ' + work },
+          ].filter(Boolean);
+          if (!options.length) return toast(t('hr.itEmailRequired'), 'error');
+          formModal({
+            stack: true,
+            title: t('emp.onboardSendEmail'),
+            fields: [
+              { name:'to', label:'emp.onboardSendEmailTo', type:'select', options,
+                required:true, value:options[0].value, full:true },
+              { name:'extraNote', label:'emp.onboardSendEmailNote', type:'textarea', full:true },
+            ],
+            onMount(modal,form) {
+              form.elements.extraNote.rows = 6;
+              form.elements.extraNote.style.minHeight = '140px';
+              form.elements.extraNote.spellcheck = false;
             },
-            {
-              name: 'extraNote',
-              label: 'emp.onboardSendEmailNote',
-              type: 'textarea',
-              full: true,
+            submitLabel: 'emp.onboardSendEmail',
+            async onSubmit(d) {
+              const r = await api(endpoint + '/send-email', {
+                method: 'POST', body: { to: d.to, extraNote: d.extraNote },
+              });
+              toast(t('emp.onboardEmailSent') + ': ' + r.sentTo, 'success');
             },
-          ],
-          submitLabel: 'emp.onboardSendEmail',
-          async onSubmit(d) {
-            const id = (detail && detail.id) || current.id;
-            const r = await api(`/onboardings/${encodeURIComponent(id)}/send-email`, {
-              method: 'POST',
-              body: { to: d.to, extraNote: d.extraNote },
-            });
-            const sentTo = (r && r.sentTo) || d.to;
-            toast(`${t('emp.onboardEmailSent')}: ${sentTo}`, 'success');
-          },
-        });
+          });
+        } catch (err) { toast(err.message, 'error'); }
+        finally { if (generation === renderGeneration) button.disabled = false; }
       });
 
       const addBtn = $('#obn-due-add', overlay);
@@ -764,4 +774,33 @@ async function checkOnboardingDueOnLogin() {
   setTimeout(() => {
     openOnboardingDueModal({ force: false }).catch(() => {});
   }, 700);
+}
+
+async function sendFirstLoginInvite(onboardingId, button) {
+  const endpoint = `/onboardings/${encodeURIComponent(onboardingId)}/portal-invite`;
+  button.disabled = true;
+  try {
+    const { personalEmail, workEmail } = await api(endpoint);
+    if (!button.isConnected) return;
+    openModal({
+      stack:true, title:t('hr.invite'),
+      body:`<p>${esc(t('hr.workEmail'))} · <bdi>${esc(workEmail)}</bdi></p>
+        <p>${esc(t('hr.personalEmail'))} · <bdi>${esc(personalEmail)}</bdi></p>
+        <p class="cell-sub">${esc(t('hr.inviteCheck'))}</p>`,
+      foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+        <button id="invite-send" class="btn btn-primary">${esc(t('common.confirm'))}</button>`,
+      onMount(modal) {
+        const send = $('#invite-send',modal);
+        send.onclick = async () => {
+          send.disabled = true;
+          try {
+            await api(endpoint,{method:'POST',body:{personalEmail}});
+            if (modal.isConnected) closeModal();
+            toast(t('emp.onboardEmailSent'),'success');
+          } catch (err) { toast(err.message,'error'); send.disabled=false; }
+        };
+      },
+    });
+  } catch (err) { toast(err.message,'error'); }
+  finally { button.disabled=false; }
 }

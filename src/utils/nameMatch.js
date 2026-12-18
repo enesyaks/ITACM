@@ -182,7 +182,7 @@ function findNamesInText(text, employees) {
   }
   // "Ali Yılmaz" also matches inside "Ali Yılmaz Kaya" — when one hit's name is
   // contained in another's, only the longer (more specific) one is real.
-  const kept = hits.filter((h) => !hits.some((o) => o !== h && o.key.includes(h.key)));
+  const kept = hits.filter((h) => !hits.some((o) => o.key !== h.key && o.key.includes(h.key)));
   return kept.sort((a, b) => b.key.length - a.key.length);
 }
 
@@ -246,7 +246,53 @@ function nameFromLabel(text) {
   return trimName(raw);
 }
 
+// PDF text can split Turkish glyphs ("TESL İ M") and put the value on a
+// separate line. Keep issuer and recipient boundaries before roster lookup.
+const RECIPIENT = /(?:assignee information|zimmetlenen bilgileri|empfangerinformationen|informations du destinataire|informacion del asignado|informazioni assegnatario|informacoes do destinatario|ontvangergegevens|dane odbiorcy|сведения о получателе|معلومات المستلم|受領者情報|teslim alan|received by|issued to|empfangen von|recu par|recibido por|ricevuto da|recebido por|ontvangen door|odebrane przez|получено|استلمها|受領者)/u;
+const ISSUER = /(?:teslim eden|issued by|ausgestellt von|delivre par|emitido por|emesso da|uitgegeven door|wydane przez|выдано|صادر عن|発行者)/u;
+
+function matchRecipient(text, employees) {
+  const lines = String(text || '').replace(/tesl[ \t]*[iİ][ \t]*m/giu, 'Teslim')
+    .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const names = new Set();
+  let hasRoles = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = foldTr(lines[i]);
+    if (ISSUER.test(line)) hasRoles = true;
+    const label = RECIPIENT.exec(line);
+    if (!label) continue;
+    hasRoles = true;
+    let value = lines[i].slice(label.index + label[0].length).replace(/^\s*[:–-]?\s*/, '');
+    // Side-by-side signature headers do not establish the order of the names.
+    if (!value && ISSUER.test(line)) continue;
+    let next = i + 1;
+    if (!value) value = lines[next++] || '';
+    value = value.replace(/^\([^)]*\)\s*/, '') || lines[next] || '';
+    const boundary = ISSUER.exec(foldTr(value));
+    if (boundary) value = value.slice(0, boundary.index);
+    if (!value || RECIPIENT.test(foldTr(value)) || /^(?:ad soyad|name and signature|imza|signature)\b/.test(normalizeName(value))) continue;
+    names.add(value.trim());
+  }
+  const explicit = nameFromLabel(text);
+  if (!names.size && explicit) names.add(explicit);
+  const field = [...names].join('\n');
+  const hits = findNamesInText(hasRoles || field ? field : text, employees);
+  if (hits.length === 1) {
+    const h = hits[0];
+    return { extracted:h.fullName, match:{ candidates:[{id:h.id,fullName:h.fullName,score:1}],confidence:'high',best:h } };
+  }
+  if (hits.length > 1) {
+    return { extracted:[...new Set(hits.map(h=>h.fullName))].join(', '),
+      match:{candidates:hits.slice(0,5).map(({id,fullName})=>({id,fullName,score:1})),confidence:'medium',best:null} };
+  }
+  const extracted = trimName(field);
+  const match = matchEmployee(extracted, employees);
+  if (match.confidence !== 'high') match.best = null;
+  return { extracted, match };
+}
+
 module.exports = {
+  matchRecipient,
   normalizeName, foldTr, tokens, levenshtein, ratio, nameSimilarity,
   matchEmployee, findNamesInText, nameFromLabel, trimName, LABEL_RE,
 };

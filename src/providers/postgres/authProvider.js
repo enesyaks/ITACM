@@ -1389,5 +1389,5 @@ module.exports = {
   upsertAdmin, upsertAdminTx, setUserRole, getVerifiedProfile, listUsers,
   setUserStatus, deleteUser, getAdminLogs,
   transferOwnership, ownerTransferPreflight,
-  grantPortalAccess, revokePortalAccess,
+  grantPortalAccess, revokePortalAccess, assertPasswordPolicy,
 };

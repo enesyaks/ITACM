@@ -61,6 +61,16 @@ function clearLoginFail(req) {
   if (req._loginIpKey) loginAttempts.delete(req._loginIpKey);
 }
 
+router.post('/portal-invite', loginLimiter, asyncHandler(async (req, res) => {
+  try {
+    const data = await require('../providers/postgres/portalInviteService').activate(req.body || {});
+    res.set('Cache-Control','no-store').json({success:true,data});
+  } catch (error) {
+    bumpLoginFail(req);
+    throw error;
+  }
+}));
+
 /**
  * POST /api/auth/login — { email, password, rememberMe? }
  * → session token, or { mfaRequired, mfaToken } when MFA is enabled.

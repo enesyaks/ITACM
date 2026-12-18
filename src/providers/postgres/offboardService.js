@@ -82,6 +82,8 @@ async function getOffboardingChecklist(employeeId) {
 
   return {
     employee: emp,
+    exitPlan: await require('./exitPlan').inspect(query,employeeId),
+    orgScope: emp.status==='Active' ? await require('./orgHandover').preview(employeeId) : null,
     assets: mapRows(assets.rows),
     licenses: mapRows(licenses.rows),
     lines: mapRows(lines.rows),
@@ -355,7 +357,7 @@ async function disposeContract(t, contract, action, fromEmp, toEmp) {
   throw HttpError.badRequest(`Unknown contract action: ${action}`);
 }
 
-async function executeOffboard(employeeId, body, itUser) {
+async function executeOffboard(employeeId, body, itUser, scheduledId = null) {
   if (!isUuid(employeeId)) throw HttpError.notFound(`Employee ${employeeId} not found`);
   const {
     assets = [], lines = [], licenses = [], infra = [], contracts = [], deactivate = true,
@@ -388,6 +390,16 @@ async function executeOffboard(employeeId, body, itUser) {
       throw HttpError.conflict(`${fromEmp.full_name} is already inactive`);
     }
 
+    const plan = require('./exitPlan');
+    const {emp,request} = await plan.guard(t,employeeId,actor(itUser).id);
+    if (scheduledId && (scheduledId!==request?.id || request.prepared_by!==actor(itUser).id))
+      throw HttpError.conflict('Exit schedule changed');
+    const org = require('./orgHandover');
+    if (scheduledId && request.future) {
+      if (request.transferred_at || !request.transfer_at || request.transfer_at>new Date()) return {noOp:true};
+      await org.execute(t,request,actor(itUser).id,{...request.org_plan,transferAt:request.transfer_at});
+      return {handoverOnly:true};
+    }
     const toCache = new Map();
     async function resolveTo(id) {
       if (!id) return null;
@@ -522,11 +534,33 @@ async function executeOffboard(employeeId, body, itUser) {
           'Include a disposition for every item.'
         );
       }
+      const successor = body?.successorId || request?.successor_id || null;
+      if (request && !request.transferred_at) {
+        const selected = scheduledId ? (request.org_plan && {...request.org_plan,transferAt:request.transfer_at}) : body?.orgPlan || request.org_plan || request.org_proposal;
+        const input = selected || {successorId:successor};
+        summary.orgPlan = await org.execute(t,request,actor(itUser).id,input);
+      } else if (emp.manages) {
+        throw HttpError.conflict('New reporting lines require review before closure');
+      }
+      summary.transfers = await plan.transfer(t,emp,successor,body?.ticketAgentId || successor);
+      summary.successorId = successor;
+      summary.ticketAgentId = body?.ticketAgentId || null;
+      if (request) await t.query('UPDATE hr_requests SET prepared_by=$2 WHERE id=$1',[request.id,actor(itUser).id]);
+      if (request?.future) {
+        if ((await t.query("SELECT 1 FROM employee_onboardings WHERE employee_id=$1 AND status='scheduled'",[employeeId])).rowCount)
+          throw HttpError.conflict('Cancel or complete the scheduled onboarding first');
+        await t.query('UPDATE hr_requests SET prepared_by=$2,successor_id=$3,exit_error=NULL WHERE id=$1',
+          [request.id,actor(itUser).id,successor]);
+        summary.scheduledFor=request.close_at;
+      } else {
       await t.query(
         `UPDATE employees SET status = 'Inactive' WHERE id = $1`,
         [employeeId]
       );
+      await require('./closeEmployeeAccess')(t, employeeId, fromEmp.email);
+      if (request) await t.query('UPDATE hr_requests SET completed_by=$2,exit_error=NULL WHERE id=$1',[request.id,actor(itUser).id]);
       summary.deactivated = true;
+      }
     }
 
     summary.remaining = remaining;
@@ -536,11 +570,12 @@ async function executeOffboard(employeeId, body, itUser) {
     return summary;
   });
 
+  if (result.handoverOnly || result.noOp) return result;
   try {
     await auditService.logEvent({
       action: 'employee.offboard',
       source: 'employees',
-      summary: `Offboarded ${result.employeeName}` +
+      summary: (result.scheduledFor ? `Exit scheduled · ${result.employeeName}` : `Offboarded ${result.employeeName}`) +
         (result.deactivated ? ' → Inactive' : ''),
       actorId: actor(itUser).id,
       actorEmail: itUser && itUser.email,

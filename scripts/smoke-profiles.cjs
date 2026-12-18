@@ -40,7 +40,7 @@ async function visit(page, hash) {
     const go=async n=>{await visit(p,'#/'+n);};
 
     await p.addLocatorHandler(p.locator('#sdob-skip'),b=>b.click());
-    for (const [route,sel] of [['assets','tr.asset-row .cell-title'],['employees','[data-assets]:visible']]){
+    for (const [route,sel] of [['assets','tr.asset-row .cell-title'],['employees','tr:has(.badge-count:not(.zero)) [data-assets]:visible']]){
       await p.setViewportSize({width:1440,height:995});await go(route);
       await p.locator(sel).first().click();await p.waitForSelector('.p360');
       for(const width of [1440,390,320]){

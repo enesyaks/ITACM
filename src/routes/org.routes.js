@@ -10,6 +10,14 @@ router.get('/tree', requirePermission('employee', 'read'), asyncHandler(async (r
   res.json({ success: true, data: await orgService.getOrgTree() });
 }));
 
+router.get('/tree/management', requirePermission('employee','read'), requirePermission('employee','manage'), asyncHandler(async (req,res)=>{
+  res.json({success:true,data:await orgService.getOrgTree(undefined,true)});
+}));
+
+router.post('/acting/:id/confirm', requirePermission('employee','manage'), asyncHandler(async (req,res)=>{
+  res.json({success:true,data:await orgService.confirmHandover(req.params.id,req.user.uid || req.user.id)});
+}));
+
 /* ------------------------------- Departments ------------------------------- */
 
 /** PATCH /api/org/departments/:id — set (or clear) the department manager. İzin: employee:manage */

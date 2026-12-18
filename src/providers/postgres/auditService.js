@@ -7,7 +7,7 @@ const { rateLimitIp } = require('../../utils/setupAccess');
 
 const SENSITIVE_KEYS = new Set([
   'password', 'adminpassword', 'token', 'setuptoken', 'authorization',
-  'licensekey', 'secret', 'apikey', 'key',
+  'licensekey', 'secret', 'apikey', 'key', 'personalemail', 'personal_email', 'invite_hash',
 ]);
 
 // Any key whose name contains one of these is redacted, so variants like
@@ -241,7 +241,7 @@ async function logFromRequest(req, res) {
     entityType: described.entityType || null,
     entityId: described.entityId || null,
     entityLabel: described.entityLabel || null,
-    meta: { method: req.method, path, status: res.statusCode, body: scrub(req.body) },
+    meta: { method: req.method, path, status: res.statusCode, body: path.endsWith('/send-email') ? '[redacted]' : scrub(req.body) },
     // rateLimitIp, not req.ip: `trust proxy` is set to one hop, so behind
     // Cloudflare -> cloudflared -> Traefik req.ip resolves to Traefik and every
     // row recorded the proxy instead of the person. This prefers

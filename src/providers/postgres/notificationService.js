@@ -715,15 +715,30 @@ function formatOnboardingItemList(items) {
   return lines.length ? lines.join('\n') : '(none reserved yet)';
 }
 
+async function onboardingRecipients(onboardingId) {
+  const { rows: [row] } = await query(
+    `SELECT e.email AS work, c.personal_email AS personal
+       FROM employee_onboardings o JOIN employees e ON e.id=o.employee_id
+       LEFT JOIN hr_requests r ON r.onboarding_id=o.id AND r.employee_id=e.id
+         AND r.type='onboard' AND r.status='acknowledged' AND lower(r.email)=lower(e.email)
+       LEFT JOIN hr_onboard_contacts c ON c.request_id=r.id
+      WHERE o.id=$1 AND o.status='scheduled' AND e.status='Active'`, [onboardingId]);
+  if (!row) throw HttpError.conflict('Onboarding is no longer active');
+  return { personal: row.personal || null, work: row.work || null };
+}
+
 async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) {
-  const { smtp } = await getMailConfig();
-  if (!smtp.host) {
+  const { smtp, notify } = await module.exports.getMailConfig();
+  if (!hasMailTransport(smtp)) {
     throw HttpError.badRequest('SMTP host is required — save SMTP settings first');
   }
 
   // Lazy require to avoid circular dependency with onboardingService / handover notify paths.
   const onboardingService = require('./onboardingService');
   const detail = await onboardingService.getOnboarding(onboardingId);
+  if (detail.status === 'cancelled' || detail.employee?.status !== 'Active') {
+    throw HttpError.conflict('Onboarding is no longer active');
+  }
 
   const { rows } = await query(
     'SELECT company_name, company_address, email_templates FROM app_settings WHERE id = 1'
@@ -736,10 +751,13 @@ async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) 
   const emp = detail.employee || {};
   const employeeName = emp.fullName || emp.full_name || 'Employee';
   const employeeEmail = emp.email || '';
-  const recipient = String(to || employeeEmail || '').trim().toLowerCase();
-  if (!recipient) throw HttpError.badRequest('Recipient email is required');
-
-  const appUrl = process.env.APP_URL || process.env.PUBLIC_URL || 'http://localhost:8000';
+  const allowed = await onboardingRecipients(onboardingId);
+  if (!to || ![allowed.personal, allowed.work].includes(to)) {
+    throw HttpError.badRequest('Select a registered onboarding recipient');
+  }
+  const recipient = to.trim().toLowerCase();
+  if (!/^[^<>@,;:\s]+@[^<>@,;:\s]+\.[^<>@,;:\s]+$/.test(recipient)) throw HttpError.badRequest('Enter one recipient');
+  const appUrl = appBaseUrl(notify);
   const accessInstructions = String(extraNote || '').trim() || DEFAULT_ACCESS;
   const startDate = String(detail.startDate || '').slice(0, 10);
 
@@ -758,7 +776,7 @@ async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) 
     + `<body style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#1a1a1a;max-width:640px;margin:0 auto;padding:24px">`
     + `${rendered.bodyHtml}</body></html>`;
 
-  await sendMail({
+  await module.exports.sendMail({
     to: recipient,
     subject: rendered.subject,
     text: rendered.bodyText,
@@ -1140,7 +1158,7 @@ async function sendHrRequestNotice(request, team = []) {
 }
 
 module.exports = {
-  hrRecipients,
+  hrRecipients, onboardingRecipients, appBaseUrl, hasMailTransport,
   getMailConfig, saveMailConfig, clearMailConfig, sendTestEmail, runAlertDigest, runScheduledDigest, notifyHandoverCompleted, sendMail,
   getEmailTemplates, saveEmailTemplates, sendOnboardingWelcomeEmail, sendPortalAccessEmail, sendHrRequestNotice,
   sendTicketAck, sendTicketResolved, sendTicketNotification, sendTicketReply, sendSlaBreachNotification, sendApprovalNotice, sendApprovalDecisionEmail,

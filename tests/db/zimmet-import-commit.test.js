@@ -27,6 +27,30 @@ test('zimmet import commit', db.skipReason ? { skip: db.skipReason } : {}, async
   const { query } = require('../../src/providers/postgres/pool');
   const zimmet = require('../../src/providers/postgres/zimmetImportService');
 
+  await t.test('digital handover PDF stages only the recipient, even if the issuer is in the roster', async () => {
+    const { PDFDocument } = require('pdf-lib');
+    const employee = await db.makeEmployee({fullName:'Ahmet Kaya'});
+    await db.makeEmployee({fullName:'Demo Admin'});
+    const pdf = await PDFDocument.create();
+    pdf.addPage().drawText('ASSIGNEE INFORMATION\nAhmet Kaya\nISSUED BY\nDemo Admin\nRECEIVED BY\nAhmet Kaya',{x:60,y:700});
+    const buffer = Buffer.from(await pdf.save());
+    const approvals = async () => (await query('SELECT id FROM approval_requests ORDER BY id')).rows;
+    const before = await approvals();
+    const batch = await zimmet.analyze([{filename:'zimmet-HF-385737C7.pdf',buffer}],db.IT_USER);
+    assert.equal(batch.items.length,1);
+    const [item] = batch.items;
+    assert.equal(item.extractedName,'Ahmet Kaya');
+    assert.equal(item.matchedEmployeeId,employee.id);
+    assert.equal(item.confidence,'high');
+    assert.deepEqual(item.candidates.map(c=>c.id),[employee.id]);
+    // Importing historical paperwork is independent of approval-gated asset assignments.
+    const result = await zimmet.commit(batch.id, [{itemId:item.id,employeeId:employee.id}], db.IT_USER);
+    assert.equal(result.attached,1);
+    const docs = await query('SELECT kind, handover_id FROM handover_documents WHERE employee_id=$1',[employee.id]);
+    assert.deepEqual(docs.rows,[{kind:'legacy_zimmet',handover_id:null}]);
+    assert.deepEqual(await approvals(),before);
+  });
+
   /** Stage a batch the way analyze() would, without going through PDF parsing. */
   async function stageBatch(items) {
     const { rows: [batch] } = await query(

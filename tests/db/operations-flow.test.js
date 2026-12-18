@@ -81,7 +81,7 @@ test('Provider, portal and notification workflows', db.skipReason ? { skip: db.s
       });
       assert.deepEqual(config.notify.hrTo, ['hr@org.invalid']);
       const file = await hr.createOnboardRequest(
-        { fullName: 'Hire', eventDate: '2031-07-03', items: [{ category: 'Laptop', qty: 1 }] },
+        { personalEmail: 'private@example.org', fullName: 'Hire', eventDate: '2031-07-03', items: [{ category: 'Laptop', qty: 1 }] },
         actor
       );
       const employee = await db.makeEmployee();

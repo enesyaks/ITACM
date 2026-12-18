@@ -8,16 +8,18 @@
 'use strict';
 
 Views.hr = async function (el) {
+  const selectedTab = el.querySelector('.hr-tabs [aria-selected="true"]')?.id || "hr-tab-on";
   const generation=el.dataset.navGen;
   const today = (() => {
     const d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   })();
 
-  const [categories, requests, stats] = await Promise.all([
+  const [categories, requests, stats, reviews] = await Promise.all([
     api('/hr/categories'),
     api('/hr/requests?limit=101'),
     api('/dashboard/hr-stats'),
+    api('/me/approvals/pending'),
     // The entity picker below. Harmless on a single-company install — the list
     // comes back with one row and no picker is drawn.
     Companies.load().catch(() => {}),
@@ -67,10 +69,6 @@ Views.hr = async function (el) {
     + '</div></div>'
   ).join('');
 
-  const cardHead = (icon, tone, title, sub) => '<div class="hr-card-head">'
-    + '<span class="icon-chip hr-chip-' + tone + '"><span class="ms">' + icon + '</span></span>'
-    + '<div><h3>' + esc(title) + '</h3><p>' + esc(sub) + '</p></div></div>';
-
   const metric = (tint, tone, icon, label, value) => '<div class="card metric2 tint-' + tint + '">'
     + '<div class="metric2-head" style="margin-bottom:0"><div>'
     + '<div class="metric2-label">' + esc(label) + '</div>'
@@ -85,15 +83,22 @@ Views.hr = async function (el) {
     + '</div>';
 
   if (canCreate) {
-    el.innerHTML += '<div class="grid grid-2 hr-forms">'
-      + '<div class="card hr-card">'
-      + cardHead('person_add', 'indigo', t('hr.onboardTitle'), t('hr.onboardSub'))
+    el.innerHTML += `<div class="hr-forms card">
+      <div class="hr-tabs" role="tablist" aria-label="${esc(t('nav.hr'))}">
+        ${['on','off'].map(id=>`<button type="button" role="tab" id="hr-tab-${id}" aria-controls="hr-panel-${id}">
+          <span class="ms" aria-hidden="true">${id==='on'?'person_add':'person_remove'}</span>
+          ${esc(t(id==='on'?'hr.onboardTitle':'hr.offboardTitle'))}</button>`).join('')}
+      </div>
+      <div id="hr-panel-on" role="tabpanel" aria-labelledby="hr-tab-on" class="hr-card">`
       + '<div class="hr-card-body">'
       + '<div id="hr-on-err" class="form-error hidden" style="margin:0 0 14px"></div>'
-      + '<div class="hr-sec"><span class="ms">badge</span>' + esc(t('hr.secPerson')) + '</div>'
+      + '<section><div class="hr-sec"><span class="ms">badge</span>' + esc(t('hr.secPerson')) + '</div>'
       + '<div class="grid grid-2 hr-fields">'
-      + '<div class="form-field"><label for="hr-on-name">' + esc(t('hr.fullName')) + ' <span class="hr-req">*</span></label><input id="hr-on-name" autocomplete="name"></div>'
-      + '<div class="form-field"><label for="hr-on-email">' + esc(t('hr.email')) + '</label><input id="hr-on-email" type="email" autocomplete="email" aria-describedby="hr-on-email-hint">'
+      + '<div class="form-field" style="grid-column:1/-1"><label for="hr-on-name">' + esc(t('hr.fullName')) + ' <span class="hr-req">*</span></label><input id="hr-on-name" autocomplete="name"></div>'
+      + '<div class="form-field"><label for="hr-on-private">' + esc(t('hr.personalEmail')) + ' <span class="hr-req">*</span></label>'
+      + '<input id="hr-on-private" type="email" placeholder="name@example.com" maxlength="200" required autocomplete="off" aria-describedby="hr-private-hint">'
+      + '<span class="hr-hint" id="hr-private-hint">' + esc(t('hr.personalHint')) + '</span></div>'
+      + '<div class="form-field"><label for="hr-on-email">' + esc(t('hr.workEmail')) + '</label><input id="hr-on-email" type="email" maxlength="200" autocomplete="off" aria-describedby="hr-on-email-hint">'
       + '<span class="hr-hint" id="hr-on-email-hint">' + esc(t('hr.emailOptionalHint')) + '</span></div>'
       + '<div class="form-field"><label for="hr-on-dept">' + esc(t('hr.department')) + '</label><select id="hr-on-dept"><option value="">' + esc(t('dept.none')) + '</option>'
       + (AppConfig.departments || []).map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join('')
@@ -116,29 +121,41 @@ Views.hr = async function (el) {
       + '<div data-emp-search="managerEmployeeId"></div>'
       + '<span class="hr-hint">' + esc(t('hr.managerHint')) + '</span></div>'
       + '</div>'
-      + '<div class="hr-sec hr-sec-split"><span><span class="ms">devices</span>' + esc(t('hr.equipment')) + '</span>'
+      + '<div class="hr-sec"><span class="ms">notes</span>' + esc(t('hr.notes')) + '</div>'
+      + '<div class="form-field"><textarea id="hr-on-notes" rows="3" aria-label="' + esc(t('hr.notes')) + '" placeholder="' + esc(t('hr.notesPh')) + '"></textarea></div>'
+      + '</section><section><div class="hr-sec hr-sec-split"><span><span class="ms">devices</span>' + esc(t('hr.equipment')) + '</span>'
       + '<span class="badge-count zero" id="hr-on-count" title="' + esc(t('hr.selectedItems')) + '">0</span></div>'
       + '<p class="hr-hint" style="margin:-4px 0 10px">' + esc(t('hr.equipmentHint')) + '</p>'
       + (cats.length
         ? '<div id="hr-on-cats" class="hr-equip">' + checklist + '</div>'
         : '<div class="hr-empty-cats">' + esc(t('hr.noCats')) + '</div>')
-      + '<div class="hr-sec"><span class="ms">notes</span>' + esc(t('hr.notes')) + '</div>'
-      + '<div class="form-field"><textarea id="hr-on-notes" rows="3" aria-label="' + esc(t('hr.notes')) + '" placeholder="' + esc(t('hr.notesPh')) + '"></textarea></div>'
-      + '</div>'
+      + '</section></div>'
       + '<div class="hr-card-foot"><button class="btn btn-primary" id="hr-on-submit"><span class="ms">send</span>' + esc(t('hr.submitOnboard')) + '</button></div>'
       + '</div>'
-      + '<div class="card hr-card">'
-      + cardHead('person_remove', 'rose', t('hr.offboardTitle'), t('hr.offboardSub'))
+      + '<div id="hr-panel-off" role="tabpanel" aria-labelledby="hr-tab-off" class="hr-card" hidden>'
       + '<div class="hr-card-body">'
       + '<div id="hr-off-err" class="form-error hidden" style="margin:0 0 14px"></div>'
-      + '<div class="form-field"><label>' + esc(t('hr.employee')) + ' <span class="hr-req">*</span></label>'
+      + '<section><div class="form-field"><label>' + esc(t('hr.employee')) + ' <span class="hr-req">*</span></label>'
       + '<div data-emp-search="offEmployeeId"></div></div>'
       + '<div class="form-field"><label for="hr-off-date">' + esc(t('hr.endDate')) + ' <span class="hr-req">*</span></label><input id="hr-off-date" type="date" value="' + esc(today) + '"></div>'
-      + '<div class="form-field"><label for="hr-off-notes">' + esc(t('hr.notes')) + '</label><textarea id="hr-off-notes" rows="3" placeholder="' + esc(t('hr.offNotesPh')) + '"></textarea></div>'
-      + '<div class="hr-note"><span class="ms">info</span><span>' + esc(t('hr.offboardInfo')) + '</span></div>'
+      + `<div class="form-field"><label for="hr-off-time">${esc(t('hr.cutoff'))} · ${esc(t('common.optional'))}</label><input id="hr-off-time" type="time"><small class="cell-sub">${esc(t('hr.timing'))}</small></div>`
+      + '</section><section><div class="form-field"><label for="hr-off-notes">' + esc(t('hr.notes')) + '</label><textarea id="hr-off-notes" rows="3" placeholder="' + esc(t('hr.offNotesPh')) + '"></textarea></div>'
+      + '<div class="hr-note"><span class="ms">info</span><span>' + esc(t('hr.offboardInfo')) + '</span></div></section>'
       + '</div>'
+      + '<div id="hr-move" aria-live="polite"></div>'
       + '<div class="hr-card-foot"><button class="btn btn-primary hr-btn-rose" id="hr-off-submit"><span class="ms">send</span>' + esc(t('hr.submitOffboard')) + '</button></div>'
       + '</div></div>';
+  }
+
+  function cutoff() {
+    const time = el.querySelector('#hr-off-time').value;
+    if (!time) return null;
+    const stamp = el.querySelector('#hr-off-date').value + 'T' + time;
+    const date = new Date(stamp);
+    const offset = -date.getTimezoneOffset();
+    const pad = n => String(n).padStart(2, '0');
+    if (pad(date.getHours()) + ':' + pad(date.getMinutes()) !== time) throw new Error(t('hr.cutoff'));
+    return stamp + (offset < 0 ? '-' : '+') + pad(Math.floor(Math.abs(offset)/60)) + ':' + pad(Math.abs(offset)%60);
   }
 
   function actionsFor(r) {
@@ -155,7 +172,7 @@ Views.hr = async function (el) {
       // Three distinct end states, not two: IT picked it up, IT scheduled the
       // onboarding, or the kit is actually in the person's hands.
       if (r.fulfilledAt) {
-        return '<span class="pill pill-green">' + esc(t('hr.fulfilled')) + '</span>';
+        return '<span class="pill pill-green">' + esc(t(r.type === 'offboard' ? 'dash.completed' : 'hr.fulfilled')) + '</span>';
       }
       return r.onboardingId
         ? '<span class="cell-sub">' + esc(t('hr.provisioned')) + '</span>'
@@ -183,7 +200,7 @@ Views.hr = async function (el) {
       ? '<div class="cell-sub"><span class="ms" style="font-size:13px;vertical-align:-2px">apartment</span> '
         + esc(r.companyName) + '</div>'
       : '') + '</td>'
-    + '<td>' + esc(String(r.eventDate || '').slice(0, 10)) + '</td>'
+    + '<td>' + esc(r.closeAt ? new Date(r.closeAt).toLocaleString() : String(r.eventDate || '').slice(0, 10)) + hrReviewSummary(r) + '</td>'
     + '<td><span class="pill ' + statusPill(r.status) + '">' + esc(statusLabel(r.status)) + '</span></td>'
     + '<td class="cell-sub">' + ((r.items || []).map((i) => esc(i.category + '×' + i.qty)).join(', ') || '—') + '</td>'
     + '<td class="cell-sub">' + esc(r.createdByName || '') + '</td>'
@@ -216,6 +233,28 @@ Views.hr = async function (el) {
     + '<tbody id="hr-empty" class="hidden"><tr><td colspan="7" class="table-empty">'
     + esc(t('hr.noneFiltered')) + '</td></tr></tbody></table></div></div>';
 
+  const assigned = reviews.filter(a => a.hrRequestId && a.payload?.reviewerId === myUid);
+  if (assigned.length) {
+    el.querySelector('.card')?.insertAdjacentHTML('beforebegin', `<section class="card card-pad">
+      <h3>${esc(t('nav.approvals'))} · ${assigned.length}</h3>
+      ${assigned.map(a => `<div class="hr-verdict">
+        <strong>${esc(a.summary)}</strong> · ${esc(a.requesterName)}
+        <button class="btn btn-outline btn-sm" data-review="rejected" data-id="${esc(a.id)}">${esc(t('hr.reject'))}</button>
+        <button class="btn btn-primary btn-sm" data-review="approved" data-id="${esc(a.id)}">${esc(t('hr.approve'))}</button>
+      </div>`).join('')}</section>`);
+    el.querySelectorAll('[data-review]').forEach(btn => btn.onclick = async () => {
+      const line = btn.closest('.hr-verdict');
+      line.querySelectorAll('button').forEach(b => b.disabled = true);
+      try {
+        await api('/me/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide', {method:'POST', body:{decision:btn.dataset.review}});
+        line.textContent = t('ch.status.' + btn.dataset.review);
+      } catch (err) {
+        line.querySelectorAll('button').forEach(b => b.disabled = false);
+        toast(err.message, 'error');
+      }
+    });
+  }
+
   // Reuse the shared employee picker so this form behaves like every other
   // employee field in the app (avatar, clear button, keyboard focus).
   if(requests.length>list.length) el.querySelector('#hr-rows').closest('.card').insertAdjacentHTML('beforeend',
@@ -239,9 +278,36 @@ Views.hr = async function (el) {
   el.querySelector('#hr-query').oninput=()=>el.querySelector('#hr-filter .active').click();
   const offHost = el.querySelector('[data-emp-search="offEmployeeId"]');
   let offPicker = null;
+  let readProposal = null;
+  let scopeVersion = 0;
+  async function loadScope(person) {
+    const version=++scopeVersion;
+    const host=el.querySelector('#hr-move');
+    const submit=el.querySelector('#hr-off-submit');
+    readProposal=null;
+    host.replaceChildren();
+    submit.disabled=!!person;
+    if (!person) return;
+    host.textContent=t('common.loading');
+    try {
+      const scope=await api('/hr/employees/'+encodeURIComponent(person.id)+'/handover');
+      if(version!==scopeVersion) return;
+      host.replaceChildren();
+      readProposal=mountOrgHandover(host,scope,{},'hr');
+      submit.disabled=false;
+    } catch(err) {
+      if(version!==scopeVersion) return;
+      host.textContent=err.message+' ';
+      const retry=document.createElement('button');
+      retry.className='btn btn-outline btn-sm';
+      retry.textContent=t('error.retry');
+      retry.onclick=()=>loadScope(person);
+      host.append(retry);
+    }
+  }
   if (offHost && typeof mountEmployeeSearchField === 'function') {
     offPicker = mountEmployeeSearchField(offHost, {
-      name: 'offEmployeeId',
+      name: 'offEmployeeId', onChange: loadScope,
       searchUrl: '/hr/employees/search',
       placeholder: t('hr.searchEmp'),
     });
@@ -297,10 +363,32 @@ Views.hr = async function (el) {
       });
     });
 
+  const tabs = [...el.querySelectorAll('.hr-tabs [role=tab]')];
+  function selectTab(active) {
+    for (const tab of tabs) {
+      const selected = tab === active;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      el.querySelector('#' + tab.getAttribute('aria-controls')).hidden = !selected;
+    }
+  }
+  tabs.forEach((tab,i) => {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = event => {
+      if (!['ArrowRight','ArrowLeft','Home','End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = tabs[event.key==='Home'?0:event.key==='End'?1:1-i];
+      selectTab(next);
+      next.focus();
+    };
+  });
+  selectTab(tabs.find(tab => tab.id === selectedTab) || tabs[0]);
+
   const countEl = el.querySelector('#hr-on-count');
   function syncItemCount() {
     if (!countEl) return;
-    const n = el.querySelectorAll('input[data-cat]:checked').length;
+    const n = [...el.querySelectorAll('input[data-cat]:checked')].reduce((sum, cb) =>
+      sum + (Number(cb.closest('.hr-tile').querySelector('[data-qty]').value) || 1), 0);
     countEl.textContent = String(n);
     countEl.classList.toggle('zero', n === 0);
   }
@@ -317,10 +405,11 @@ Views.hr = async function (el) {
       steps.forEach((s) => { s.disabled = !cb.checked; });
       syncItemCount();
     });
-    qty.addEventListener('change', clamp);
+    qty.addEventListener('change', () => { clamp(); syncItemCount(); });
     steps.forEach((s) => s.addEventListener('click', () => {
       qty.value = String((Number(qty.value) || 1) + Number(s.dataset.step));
       clamp();
+      syncItemCount();
     }));
   });
 
@@ -329,6 +418,11 @@ Views.hr = async function (el) {
     onSubmit.addEventListener('click', async () => {
       const err = el.querySelector('#hr-on-err');
       err.classList.add('hidden');
+      const personal = el.querySelector('#hr-on-private');
+      const work = el.querySelector('#hr-on-email');
+      personal.setCustomValidity(personal.value && personal.value.trim().toLowerCase() === work.value.trim().toLowerCase()
+        ? t('hr.emailDistinct') : '');
+      if (!personal.reportValidity() || !work.reportValidity()) return;
       const items = [];
       el.querySelectorAll('input[data-cat]:checked').forEach((cb) => {
         const qtyEl = cb.closest('.hr-tile').querySelector('input[data-qty]');
@@ -342,7 +436,8 @@ Views.hr = async function (el) {
           method: 'POST',
           body: {
             fullName: el.querySelector('#hr-on-name').value,
-            email: el.querySelector('#hr-on-email').value,
+            email: work.value,
+            personalEmail: personal.value,
             department: el.querySelector('#hr-on-dept').value,
             title: el.querySelector('#hr-on-title').value,
             eventDate: el.querySelector('#hr-on-date').value,
@@ -383,6 +478,8 @@ Views.hr = async function (el) {
           body: {
             employeeId: employeeId,
             eventDate: el.querySelector('#hr-off-date').value,
+            closeAt: cutoff(),
+            orgProposal: readProposal?.(),
             notes: el.querySelector('#hr-off-notes').value,
           },
         });

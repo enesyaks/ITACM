@@ -201,15 +201,15 @@ async function assignEmployeeToTeam(employeeId, teamId) {
 /* =============================== Tree =============================== */
 
 /** Full department → team → member tree, plus an "unassigned" bucket. */
-async function getOrgTree() {
+async function getOrgTree(run = query, includeActing = false) {
   const [deptRes, teamRes, empRes] = await Promise.all([
-    query(`SELECT d.id, d.name, d.manager_employee_id, m.full_name AS manager_name
+    run(`SELECT d.id, d.name, d.manager_employee_id, m.full_name AS manager_name
            FROM departments d LEFT JOIN employees m ON m.id = d.manager_employee_id
            ORDER BY d.name`),
-    query(`SELECT t.id, t.name, t.department_id, t.lead_employee_id, l.full_name AS lead_name
+    run(`SELECT t.id, t.name, t.department_id, t.lead_employee_id, l.full_name AS lead_name
            FROM teams t LEFT JOIN employees l ON l.id = t.lead_employee_id
            ORDER BY t.name`),
-    query(`SELECT id, full_name, title, department, team_id, manager_employee_id, status
+    run(`SELECT id, full_name, title, department, team_id, manager_employee_id, status
            FROM employees WHERE status = 'Active' ORDER BY full_name`),
   ]);
 
@@ -265,12 +265,25 @@ async function getOrgTree() {
     const match = candidates.find(([, id]) => id !== r.id && active.has(id));
     return {
       ...person(r), departmentId: dept?.id || null, department: dept?.name || r.department,
-      team: team?.name || null, managerSource: match?.[0] || null,
+      teamId: team?.id || null, team: team?.name || null, managerSource: match?.[0] || null,
       manager: match ? { id: match[1], fullName: active.get(match[1]).full_name } : null,
     };
   });
   const reporting = buildReportingTree(people, deptRes.rows, teamRes.rows);
-  return { departments, unassigned, people, reporting };
+  const tree = { departments, unassigned, people, reporting };
+  if (includeActing) {
+    const assignments = await run(`SELECT id,acting_review_at,org_plan FROM hr_requests
+      WHERE acting_review_at IS NOT NULL AND transferred_at IS NOT NULL ORDER BY acting_review_at`);
+    const current = new Map(people.map(p=>['person:'+p.id,p.manager]));
+    for (const d of departments) current.set('department:'+d.id,d.manager);
+    for (const team of teams) current.set('team:'+team.id,team.lead);
+    tree.acting = assignments.rows.map(r=>({
+      id:r.id,reviewAt:r.acting_review_at,
+      rows:r.org_plan.rows.filter(row=>current.get(row.key)?.id===row.to)
+        .map(row=>({name:row.name,manager:current.get(row.key).fullName})),
+    }));
+  }
+  return tree;
 }
 
 // Do not turn isolated employees into a very wide row of unrelated roots.
@@ -331,9 +344,9 @@ function buildReportingTree(people, deptRows, teamRows) {
  * Never returns the requester themselves (self-approval guard) — returns null so
  * the caller can fall back (e.g. to an Owner).
  */
-async function resolveApprover(employeeId, level = 'manager') {
+async function resolveApprover(employeeId, level = 'manager', run = query) {
   if (!isUuid(employeeId)) return null;
-  const { rows } = await query(
+  const { rows } = await run(
     `SELECT e.id, e.manager_employee_id, e.team_id, e.department,
             t.lead_employee_id, t.department_id
      FROM employees e LEFT JOIN teams t ON t.id = e.team_id
@@ -344,18 +357,18 @@ async function resolveApprover(employeeId, level = 'manager') {
 
   const nameOf = async (id) => {
     if (!id || id === employeeId) return null;
-    const r = await query("SELECT id, full_name FROM employees WHERE id = $1 AND status = 'Active'", [id]);
+    const r = await run("SELECT id, full_name FROM employees WHERE id = $1 AND status = 'Active'", [id]);
     return r.rows[0] ? { id: r.rows[0].id, fullName: r.rows[0].full_name } : null;
   };
 
   const departmentApprover = async () => {
     let deptId = emp.department_id;
     if (!deptId && emp.department) {
-      const d = await query('SELECT id FROM departments WHERE name = $1', [emp.department]);
+      const d = await run('SELECT id FROM departments WHERE name = $1', [emp.department]);
       deptId = d.rows[0] && d.rows[0].id;
     }
     if (!deptId) return null;
-    const d = await query('SELECT manager_employee_id FROM departments WHERE id = $1', [deptId]);
+    const d = await run('SELECT manager_employee_id FROM departments WHERE id = $1', [deptId]);
     return nameOf(d.rows[0] && d.rows[0].manager_employee_id);
   };
 
@@ -363,7 +376,7 @@ async function resolveApprover(employeeId, level = 'manager') {
 
   // Skip-level: the manager's manager (walk two hops up the reporting line).
   if (level === 'manager2') {
-    const m1 = await resolveApprover(employeeId, 'manager');
+    const m1 = await resolveApprover(employeeId, 'manager', run);
     const m2 = m1 ? await resolveApprover(m1.id, 'manager') : null;
     return m2?.id === employeeId ? null : m2;
   }
@@ -377,7 +390,20 @@ async function resolveApprover(employeeId, level = 'manager') {
   return departmentApprover();
 }
 
+// Closing an acting assignment retains the current chart and the original audit snapshot.
+async function confirmHandover(id,actorId) {
+  if (!isUuid(id)) throw HttpError.badRequest('Invalid handover');
+  return withTransaction(async tx=>{
+    const {rows:[request]}=await tx.query(`UPDATE hr_requests SET acting_review_at=NULL
+      WHERE id=$1 AND transferred_at IS NOT NULL AND acting_review_at IS NOT NULL RETURNING id,org_plan`,[id]);
+    if (!request) throw HttpError.conflict('Assignment already reviewed');
+    await require('./orgHandover').audit(tx,request,actorId,'employee.handover.confirmed',request.org_plan);
+    return {id};
+  });
+}
+
 module.exports = {
+  confirmHandover,
   requireActiveEmployee,
   listDepartmentNames,
   addDepartment,
