@@ -302,3 +302,31 @@ test('availability never throws and reports a reason whenever OCR cannot run', (
   if (!a.enabled) assert.equal(a.reason, 'disabled');
   assert.ok(a.langs.length > 0);
 });
+
+const { matchRecipient } = require('../src/utils/nameMatch');
+const signers = [{id:'it',fullName:'Demo Admin'}, {id:'emp',fullName:'Ahmet Kaya'}];
+
+test('import scopes roster lookup to the recipient, including split PDF glyphs', () => {
+  for (const text of [
+    'TESL İ M ALAN\nAhmet Kaya\nTESL İ M EDEN\nDemo Admin',
+    'TESLİM EDEN: Demo Admin\nTESLİM ALAN: Ahmet Kaya',
+    'ASSIGNEE INFORMATION\nAhmet Kaya\nISSUED BY\n(IT Administrator)\nDemo Admin',
+    'Issued by: Demo Admin Received by: Ahmet Kaya',
+    'ZİMMETLENEN BİLGİLERİ\nAhmet Kaya\nTeslim eden\nDemo Admin\nTeslim Alan\n(Çalışan)\nAhmet Kaya',
+  ]) {
+    const result=matchRecipient(text,signers);
+    assert.equal(result.extracted,'Ahmet Kaya');
+    assert.equal(result.match.confidence,'high');
+    assert.deepEqual(result.match.candidates.map(c=>c.id),['emp']);
+  }
+});
+
+test('no automatic filing on issuer-only, out-of-scope, duplicate or conflicting evidence', () => {
+  for (const text of ['Issued by: Demo Admin','Teslim Eden: Demo Admin\nTeslim Alan: Yeni Kişi',
+    'Ahmet Kaya\nDemo Admin','Teslim Alan: Ahmet Kaya\nTeslim Alan: Demo Admin']) {
+    assert.equal(matchRecipient(text,signers).match.best,null);
+  }
+  const duplicate=matchRecipient('Teslim Alan: Ahmet Kaya',[...signers,{id:'second',fullName:'Ahmet Kaya'}]);
+  assert.equal(duplicate.match.confidence,'medium');
+  assert.equal(duplicate.match.best,null);
+});

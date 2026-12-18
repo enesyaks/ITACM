@@ -388,8 +388,8 @@ async function renderHrQueue(host, total, offset = 0, moveFocus = false) {
           <tr class="row-click" data-hr-detail="${esc(r.id)}" style="cursor:pointer">
             <td><span class="pill ${r.type === 'offboard' ? 'pill-rose' : 'pill-indigo'}">${esc(t(r.type === 'offboard' ? 'hr.typeOffboard' : 'hr.typeOnboard'))}</span></td>
             <td><div class="cell-title">${esc(r.fullName || '')}</div>
-              <div class="cell-sub">${esc(r.email || '')}</div></td>
-            <td>${esc(String(r.eventDate || '').slice(0, 10))}</td>
+              <div class="cell-sub">${esc(r.email || '')}</div>${hrReviewSummary(r)}</td>
+            <td>${r.closeAt ? esc(new Date(r.closeAt).toLocaleString()) : esc(String(r.eventDate || '').slice(0, 10))}</td>
             <td class="cell-sub">${esc((r.items || []).map((i) => i.category + '×' + i.qty).join(', ') || '—')}</td>
             <td style="text-align:right">
               <button class="btn btn-outline btn-sm" data-hr-detail="${esc(r.id)}">${esc(t('hr.review'))}</button>
@@ -418,29 +418,36 @@ async function renderHrQueue(host, total, offset = 0, moveFocus = false) {
  * decision is taken from this dialog: Approve provisions the employee +
  * scheduled onboarding, Reject withdraws the ticket with a reason.
  */
+function hrReviewSummary(r) {
+  const labels = {approved:'hr.statusAcknowledged', pending:'hr.statusPending', cancelled:'hr.statusCancelled', rejected:'ch.status.rejected'};
+  return (r.reviewers || []).map(a => `<div class="hr-verdict"><span class="ms" aria-hidden="true">${a.status==='approved'?'check_circle':a.status==='pending'?'schedule':'cancel'}</span>${esc(a.name)} · ${esc(t(labels[a.status]))}</div>`).join('')
+    + (r.orgPlan?.rows?.length && (r.transferAt || r.transferredAt) ? `<div class="hr-verdict"><span class="ms">account_tree</span>${esc(t('nav.org'))} · ${esc(new Date(r.transferredAt || r.transferAt).toLocaleString())} ${r.transferredAt?'✓':''}</div>` : '')
+    + (r.actingReviewAt ? `<div class="cell-sub">${esc(window.i18nLang?.()==='tr'?'Vekâlet kontrolü':'Acting review')} · ${esc(new Date(r.actingReviewAt).toLocaleString())}</div>` : '')
+    + (r.exitError ? `<div class="form-error">${esc(r.exitError)}</div>` : r.preparedBy && !r.fulfilledAt ? `<div class="cell-sub">${esc(t('dash.scheduled'))}</div>` : '');
+}
+
 async function openHrRequestModal(requestId, el) {
   const generation=el.dataset.navGen;
   const r = await api('/hr/requests/' + encodeURIComponent(requestId));
   if(generation!==el.dataset.navGen)return;
   const canAct = typeof Auth.canIamOp === 'function' && Auth.canIamOp('hr_request', 'update');
   const isOffboard = r.type === 'offboard';
-  const row = (label, value) => (value
-    ? `<tr><td class="cell-sub" style="width:150px">${esc(label)}</td>
-         <td>${esc(value)}</td></tr>`
-    : '');
-  const itemsHtml = (r.items || []).length
-    ? `<div class="table-wrap" style="margin-top:14px"><table class="data">
-         <thead><tr><th>${esc(t('hr.equipment'))}</th><th style="width:80px">${esc(t('hr.items'))}</th></tr></thead>
-         <tbody>${r.items.map((i) => `<tr><td>${esc(i.category)}</td><td>${Number(i.qty) || 1}</td></tr>`).join('')}</tbody>
-       </table></div>`
-    : '';
+  const row = (label, value) => value ? `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>` : '';
+  const itemsHtml = r.items?.length ? `<section><h4>${esc(t('hr.equipment'))}</h4>
+    <div class="hr-kit">${r.items.map(item=>`<span>${esc(item.category)} <b>× ${Number(item.qty)||1}</b></span>`).join('')}</div></section>` : '';
 
   // HR can file an onboard ticket without an email; IT supplies it here before
   // approving so the employee record can be created.
-  const needsEmail = !isOffboard && !r.email && canAct && r.status === 'pending';
+  const canRefer = canAct && isOffboard && r.status === 'pending'
+    && ['Owner','Admin','Helpdesk'].includes(Auth.profile?.role)
+    && r.createdBy !== (Auth.profile?.uid || Auth.profile?.id)
+    && (!r.email || r.email.toLowerCase() !== Auth.profile?.email?.toLowerCase());
+  const waiting = (r.reviewers || []).filter(a => a.status === 'pending');
+  const mine = waiting.find(a => a.reviewerId === (Auth.profile?.uid || Auth.profile?.id));
+  const needsEmail = !waiting.length && !isOffboard && !r.email && canAct && r.status === 'pending';
   const emailInputHtml = needsEmail
     ? `<div class="form-field" style="margin-top:14px" id="hr-email-field">
-         <label>${esc(t('hr.itEmailTitle'))} *</label>
+         <label for="hr-ack-email">${esc(t('hr.workEmail'))} *</label>
          <input id="hr-ack-email" type="email" autocomplete="email" placeholder="ad.soyad@sirket.com">
          <span class="cell-sub" style="display:block;margin-top:4px">${esc(t('hr.itEmailHint'))}</span>
          <div id="hr-ack-email-err" class="form-error hidden" style="margin-top:6px"></div>
@@ -448,30 +455,73 @@ async function openHrRequestModal(requestId, el) {
     : '';
 
   openModal({
-    title: t(isOffboard ? 'hr.reviewOffboard' : 'hr.reviewOnboard') + ' — ' + (r.fullName || ''),
-    body: `
-      <div class="table-wrap"><table class="data"><tbody>
-        ${row(t('hr.employee'), r.fullName)}
-        ${row(t('hr.email'), r.email)}
-        ${row(t('hr.department'), r.department)}
-        ${row(t('hr.title'), r.title)}
-        ${row(t('hr.manager'), r.managerName)}
-        ${row(t('co.field'), r.companyName)}
-        ${row(t(isOffboard ? 'hr.endDate' : 'hr.startDate'), String(r.eventDate || '').slice(0, 10))}
-        ${row(t('hr.requestedBy'), r.createdByName)}
-        ${row(t('hr.status'), t(r.status === 'acknowledged' ? 'hr.statusAcknowledged'
-    : r.status === 'cancelled' ? 'hr.statusCancelled' : 'hr.statusPending'))}
-        ${row(t('hr.notes'), r.notes)}
-      </tbody></table></div>
+    wide: true,
+    title: t(isOffboard ? 'hr.reviewOffboard' : 'hr.reviewOnboard'),
+    body: `<div class="hr-review">
+      <header><span class="icon-chip ${isOffboard?'hr-chip-rose':'hr-chip-indigo'}"><span class="ms">${isOffboard?'person_remove':'person_add'}</span></span>
+      <div><strong>${esc(r.fullName || '')}</strong><div class="cell-sub">${esc([r.title,r.department].filter(Boolean).join(' · '))}</div></div>
+      <span class="pill ${r.status==='pending'?'pill-amber':'pill-slate'}">${esc(t(r.status==='pending'?'hr.statusPending':r.status==='cancelled'?'hr.statusCancelled':'hr.statusAcknowledged'))}</span></header>
+      <dl>
+        ${row(t(isOffboard?'hr.endDate':'hr.startDate'),String(r.eventDate||'').slice(0,10))}
+        ${row(t('hr.requestedBy'),r.createdByName)}
+        ${row(t('co.field'),r.companyName)}
+        ${row(t('hr.manager'),r.managerName)}
+        ${row(t('hr.workEmail'),r.email)}
+      </dl>
+      ${r.closeAt ? `<section><h4>${esc(t('hr.cutoff'))}</h4>${esc(new Date(r.closeAt).toLocaleString())}</section>` : ''}
+      ${r.reviewers?.length ? `<section><h4>${esc(t('nav.approvals'))}</h4>${hrReviewSummary(r)}
+        ${mine ? `<button class="btn btn-primary btn-sm" id="hr-sign">${esc(t('hr.reviewer'))} · ${esc(t('hr.approve'))}</button>` : ''}</section>` : ''}
+      ${isOffboard && r.orgProposal?.rows?.length ? '<div id="hr-org-proposal"></div>' : ''}
+      ${canRefer ? `<section class="hr-refer">
+        <h4>${esc(t('hr.reviewer'))} · ${esc(t('common.optional'))}</h4>
+        <div class="hr-refer-controls">
+          <div id="hr-review-picker"></div>
+          <button type="button" class="btn btn-outline" id="hr-refer" disabled><span class="ms">send</span>${esc(t('tk.sendToApproval'))}</button>
+        </div>
+      </section>` : ''}
       ${itemsHtml}
+      ${r.notes?`<section><h4>${esc(t('hr.notes'))}</h4><p>${esc(r.notes)}</p></section>`:''}
       ${emailInputHtml}
-      <p class="cell-sub" style="margin:14px 0 0">${esc(t(isOffboard ? 'hr.offboardHint' : 'hr.onboardHint'))}</p>`,
+      ${canAct && r.status==='pending'?`<div class="hr-note"><span class="ms">info</span>${esc(t(isOffboard?'hr.offboardInfo':'hr.onboardHint'))}</div>`:''}
+    </div>`,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
       ${canAct && r.status === 'pending' ? `
         <button class="btn btn-outline" id="hr-reject">${esc(t('hr.reject'))}</button>
-        <button class="btn btn-primary" id="hr-approve">${esc(t('hr.approve'))}</button>` : ''}`,
+        <button class="btn btn-primary" id="hr-approve" ${waiting.length ? 'disabled' : ''}>${esc(t('hr.approve'))}</button>` : ''}`,
     onMount(overlay) {
+      const proposal=overlay.querySelector('#hr-org-proposal');
+      if(proposal) mountOrgHandover(proposal,r.orgProposal,r.orgProposal,'review');
+      const refer = overlay.querySelector('#hr-refer');
+      if (refer) {
+        const picker = mountEmployeeSearchField(overlay.querySelector('#hr-review-picker'), {
+          name:'approverEmployeeId', searchUrl:'/hr/approvers/search', excludeIds:[r.employeeId],
+          placeholder:t('hr.searchEmp'), onChange: person => { refer.disabled = !person; },
+        });
+        refer.onclick = async () => {
+          const approverEmployeeId = picker.getId();
+          if (!approverEmployeeId) return;
+          refer.disabled = true;
+          try {
+            await api('/hr/requests/' + encodeURIComponent(requestId) + '/approvers', {
+              method:'POST', body:{approverEmployeeId},
+            });
+            if (!overlay.isConnected) return;
+            closeModal();
+            await Views.dashboard(el);
+            await openHrRequestModal(requestId,el);
+          } catch (err) { refer.disabled = !picker.getId(); toast(err.message,'error'); }
+        };
+      }
+      const sign = overlay.querySelector('#hr-sign');
+      if (sign) sign.onclick = async () => {
+        sign.disabled = true;
+        try {
+          await api('/approvals/' + encodeURIComponent(mine.id) + '/decide', {method:'POST', body:{decision:'approved'}});
+          closeModal();
+          Views.dashboard(el);
+        } catch (err) { sign.disabled = false; toast(err.message, 'error'); }
+      };
       const approve = overlay.querySelector('#hr-approve');
       const reject = overlay.querySelector('#hr-reject');
       if (approve) {
@@ -490,8 +540,10 @@ async function openHrRequestModal(requestId, el) {
             body.email = val;
           }
           approve.disabled = true;
+          if (reject) reject.disabled = true;
           try {
             const res = await api('/hr/requests/' + encodeURIComponent(r.id) + '/acknowledge', { method: 'POST', body });
+            if (!overlay.isConnected || generation !== el.dataset.navGen) return;
             closeModal();
             toast(res && res.onboardingId
               ? (t('hr.ackOnboardOk'))
@@ -506,6 +558,7 @@ async function openHrRequestModal(requestId, el) {
             Views.dashboard(el);
           } catch (err) {
             approve.disabled = false;
+            if (reject) reject.disabled = false;
             toast(err.message, 'error');
           }
         });

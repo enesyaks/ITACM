@@ -117,19 +117,7 @@ function capByOcr(match, ocrConfidence) {
 }
 
 function pickName(formText, emps) {
-  const hits = nameMatch.findNamesInText(formText, emps);
-  if (hits.length === 1) {
-    const h = hits[0];
-    return { extracted: h.fullName, match: { candidates: [{ id: h.id, fullName: h.fullName, score: 1 }], confidence: 'high', best: h } };
-  }
-  if (hits.length > 1) {
-    return {
-      extracted: hits.map((h) => h.fullName).join(', '),
-      match: { candidates: hits.slice(0, 5).map((h) => ({ id: h.id, fullName: h.fullName, score: 1 })), confidence: 'medium', best: hits[0] },
-    };
-  }
-  const extracted = nameMatch.nameFromLabel(formText);
-  return { extracted, match: nameMatch.matchEmployee(extracted, emps) };
+  return nameMatch.matchRecipient(formText, emps);
 }
 
 /**

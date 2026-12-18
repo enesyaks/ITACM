@@ -193,7 +193,7 @@ test('privilege boundaries', db.skipReason ? { skip: db.skipReason } : {}, async
     const gone = await db.makeEmployee({ status: 'Inactive' });
     const live = await db.makeEmployee();
     const base = {
-      fullName: 'Yeni Personel', eventDate: '2026-10-01', items: [{ category: 'Laptop', qty: 1 }],
+      personalEmail: 'private@example.org', fullName: 'Yeni Personel', eventDate: '2026-10-01', items: [{ category: 'Laptop', qty: 1 }],
     };
     await assert.rejects(
       () => hrSvc.createOnboardRequest({ ...base, managerEmployeeId: gone.id }, OWNER),

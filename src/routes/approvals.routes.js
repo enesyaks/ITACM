@@ -48,7 +48,7 @@ router.put('/config', requireAnyPermission([['ticket', 'configure'], ['ticket', 
 /** GET /api/approvals/pending — requests awaiting the signed-in user (admins see all). */
 router.get('/pending', asyncHandler(async (req, res) => {
   if (isAdmin(req)) {
-    return res.json({ success: true, data: await approvalService.listAllPending() });
+    return res.json({ success: true, data: (await approvalService.listAllPending()).filter(a => !a.hrRequestId || a.payload.reviewerId === (req.user.uid || req.user.id)) });
   }
   const emp = await currentEmployee(req);
   res.json({ success: true, data: emp ? await approvalService.listPending(emp.id) : [] });
@@ -65,6 +65,7 @@ router.post('/:id/decide', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
   const { decision, note } = req.body || {};
   const data = await approvalService.decide(req.params.id, {
+    deciderUserId: req.user.uid || req.user.id,
     decision,
     note,
     deciderName: (emp && emp.fullName) || (req.user && req.user.email) || 'Unknown',

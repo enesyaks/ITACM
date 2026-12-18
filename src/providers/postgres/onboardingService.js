@@ -527,6 +527,15 @@ async function cancelOnboarding(onboardingId, itUser) {
       if (item.line_id) await releaseLine(t, item.line_id);
     }
     await t.query(
+      `DELETE FROM hr_onboard_contacts WHERE request_id IN
+       (SELECT id FROM hr_requests WHERE onboarding_id = $1)`, [onboardingId]
+    );
+    await t.query(
+      `UPDATE hr_requests SET status='cancelled', cancelled_at=now(), cancelled_by=$2
+        WHERE onboarding_id=$1 AND status='acknowledged' AND fulfilled_at IS NULL`,
+      [onboardingId,actor(itUser).id]
+    );
+    await t.query(
       `UPDATE employee_onboardings SET status = 'cancelled' WHERE id = $1`,
       [onboardingId]
     );

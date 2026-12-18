@@ -21,10 +21,23 @@ router.get('/categories', requirePermission('hr_request', 'read'), asyncHandler(
 }));
 
 /** GET /api/hr/employees/search?q= — offboard target picker. İzin: hr_request:read */
+router.get('/employees/:id/handover', requirePermission('hr_request', 'create'), asyncHandler(async (req, res) => {
+  res.json({success:true, data:await hrRequestService.previewHandover(req.params.id)});
+}));
+
 router.get('/employees/search', requirePermission('hr_request', 'read'), asyncHandler(async (req, res) => {
-  // `search` is what the shared employee picker sends; `q` is accepted too.
-  const term = req.query.search != null ? req.query.search : req.query.q;
-  const data = await hrRequestService.searchEmployeesForHr(term, req.query.limit);
+  const data = await hrRequestService.searchEmployeesForHr(req.query.search ?? req.query.q, req.query.limit);
+  res.json({ success: true, data });
+}));
+
+router.get('/approvers/search', requirePermission('hr_request', 'update'), asyncHandler(async (req, res) => {
+  if (!hrRequestService.isStaff(req.user)) return res.sendStatus(403);
+  const data = await hrRequestService.searchEmployeesForHr(req.query.search ?? req.query.q, req.query.limit, req.user.uid || req.user.id);
+  res.json({ success: true, data });
+}));
+
+router.post('/requests/:id/approvers', requirePermission('hr_request', 'update'), asyncHandler(async (req, res) => {
+  const data = await hrRequestService.requestExitApproval(req.params.id, req.body?.approverEmployeeId, req.user);
   res.json({ success: true, data });
 }));
 

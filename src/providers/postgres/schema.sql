@@ -853,6 +853,17 @@ ALTER TABLE hr_requests
 -- migrations, and on an existing database CREATE TABLE IF NOT EXISTS skips the
 -- table entirely — so the column above does not exist yet at this point and an
 -- index referencing it would abort startup. Migration 039 adds both.
+-- Separate from hr_requests: the HR list, audit events and notices never
+-- include the private address or bearer-token digest in their row mappings.
+CREATE TABLE IF NOT EXISTS hr_onboard_contacts (
+  request_id UUID PRIMARY KEY REFERENCES hr_requests(id) ON DELETE CASCADE,
+  personal_email TEXT NOT NULL,
+  new_employee_id UUID REFERENCES employees(id) ON DELETE CASCADE,
+  invite_hash TEXT UNIQUE,
+  expires_at TIMESTAMPTZ,
+  invited_by UUID REFERENCES users(id) ON DELETE SET NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_hr_requests_status ON hr_requests (status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_hr_requests_type ON hr_requests (type, status);
 CREATE INDEX IF NOT EXISTS idx_hr_requests_created_by ON hr_requests (created_by, created_at DESC);

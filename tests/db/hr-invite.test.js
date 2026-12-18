@@ -1,0 +1,88 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const db = require('./helpers/db');
+
+test('HR contacts and portal invitations', db.skipReason ? {skip:db.skipReason} : {}, async t => {
+  await db.setup();
+  t.after(()=>db.teardown());
+  const { query } = require('../../src/providers/postgres/pool');
+  const hr = require('../../src/providers/postgres/hrRequestService');
+  const invite = require('../../src/providers/postgres/portalInviteService');
+  const mail = require('../../src/providers/postgres/notificationService');
+  const onboard = require('../../src/providers/postgres/onboardingService');
+  const offboard = require('../../src/providers/postgres/offboardService');
+  const {rows:[owner]} = await query('SELECT id,email,username FROM users ORDER BY created_at LIMIT 1');
+  const actor = {...owner,uid:owner.id,role:'Owner'};
+  const personalEmail = 'private@example.org';
+  const file = (changes={})=>hr.createOnboardRequest({
+    fullName:'New Employee',eventDate:'2025-01-01',personalEmail,
+    items:[{category:'Laptop',qty:1}], ...changes,
+  },actor);
+  const { scrub } = require('../../src/providers/postgres/auditService');
+  assert.equal(scrub({personalEmail}).personalEmail,'[redacted]');
+  const sent=[];
+  t.mock.method(mail,'getMailConfig',async()=>({smtp:{host:'smtp.example.org'},notify:{appUrl:'https://portal.example.org'}}));
+  t.mock.method(mail,'sendMail',async message=>sent.push(message));
+  const password='New-password-842';
+  const token=()=>sent.at(-1).text.split('#').at(-1);
+  await assert.rejects(file({personalEmail:''}));
+  await assert.rejects(file({personalEmail:'a@b.org,c@d.org'}));
+  await assert.rejects(file({email:personalEmail.toUpperCase()}));
+  const request=await file();
+  await assert.rejects(file(), /pending onboarding/);
+  assert.ok(!JSON.stringify(request).includes(personalEmail));
+  await assert.rejects(hr.acknowledgeRequest(request.id,actor,{email:personalEmail}));
+  const {onboardingId:id,employeeId}=await hr.acknowledgeRequest(request.id,actor,{email:'hire@example.org'});
+  assert.ok(employeeId);
+  assert.equal((await invite.recipient(id)).personalEmail,personalEmail);
+  await assert.rejects(invite.send(id,actor,'other@example.org'));
+  await invite.send(id,actor,personalEmail);
+  const old=token();
+  mail.sendMail.mock.mockImplementationOnce(async message=>{sent.push(message);throw new Error('SMTP down');});
+  await assert.rejects(invite.send(id,actor,personalEmail), /not sent/);
+  await assert.rejects(invite.activate({token:token(),password}));
+  assert.equal(sent.at(-1).to,personalEmail);
+  assert.match(sent.at(-1).text,/hire@example.org/);
+  assert.ok(!JSON.stringify(await onboard.getOnboarding(id)).includes(personalEmail));
+  await invite.send(id,actor,personalEmail);
+  await assert.rejects(invite.activate({token:old,password}));
+  const results=await Promise.allSettled([1,2].map(()=>invite.activate({token:token(),password})));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  await assert.rejects(invite.activate({token:token(),password}));
+  assert.equal((await query("SELECT role FROM users WHERE email='hire@example.org'")).rows[0].role,'Portal');
+  assert.deepEqual(await mail.onboardingRecipients(id),{personal:personalEmail,work:'hire@example.org'});
+  for (const to of [personalEmail,'hire@example.org']) {
+    await mail.sendOnboardingWelcomeEmail({onboardingId:id,to,extraNote:'Sample access note'});
+    assert.equal(sent.at(-1).to,to);
+    assert.match(sent.at(-1).text,/Sample access note/);
+  }
+  await assert.rejects(mail.sendOnboardingWelcomeEmail({onboardingId:id,to:'other@example.org'}),/registered/);
+  await onboard.cancelOnboarding(id,actor);
+  await assert.rejects(mail.onboardingRecipients(id));
+  assert.equal((await hr.getRequest(request.id)).status,'cancelled');
+  const existing=await file({email:'hire@example.org'});
+  const existingPlan=await hr.acknowledgeRequest(existing.id,actor,{});
+  await assert.rejects(invite.send(existingPlan.onboardingId,actor,personalEmail));
+  await onboard.cancelOnboarding(existingPlan.onboardingId,actor);
+  const future=await file({email:'future@example.org',eventDate:'2099-01-01'});
+  const later=await hr.acknowledgeRequest(future.id,actor,{});
+  await assert.rejects(invite.send(later.onboardingId,actor,personalEmail), /start date/);
+  await assert.rejects(offboard.executeOffboard(later.employeeId,{},actor), /scheduled onboarding/);
+  const second=await file({email:'second@example.org'});
+  const plan=await hr.acknowledgeRequest(second.id,actor,{});
+  await invite.send(plan.onboardingId,actor,personalEmail);
+  await query("UPDATE hr_onboard_contacts SET expires_at=now()-interval '1 minute' WHERE request_id=$1",[second.id]);
+  await assert.rejects(invite.activate({token:token(),password}));
+  await invite.send(plan.onboardingId,actor,personalEmail);
+  await onboard.cancelOnboarding(plan.onboardingId,actor);
+  await assert.rejects(invite.activate({token:token(),password}));
+  const leave=()=>hr.createOffboardRequest({employeeId,eventDate:'2025-02-01'},actor);
+  const ticket=await leave();
+  await hr.acknowledgeRequest(ticket.id,actor);
+  await assert.rejects(leave());
+  await offboard.executeOffboard(employeeId,{deactivate:false},actor);
+  assert.equal((await hr.getRequest(ticket.id)).fulfilledAt,null);
+  await offboard.executeOffboard(employeeId,{deactivate:true},actor);
+  assert.ok((await hr.getRequest(ticket.id)).fulfilledAt);
+  assert.equal((await query("SELECT id FROM users WHERE email='hire@example.org'")).rowCount,0);
+});

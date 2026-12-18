@@ -805,7 +805,7 @@ async function showEmployeeDetail(emp, stacked = false) {
             ${documents.map((d) => `
             <tr>
               <td>${docFileLabel(d, { canDownload: canDownloadDocs, viewAttr: 'data-doc-view' })}</td>
-              <td>${d.kind === 'scan' ? `<span class="pill pill-emerald">${esc(t('emp.signedScan'))}</span>` : `<span class="pill pill-indigo">${esc(t('emp.generated'))}</span>`}</td>
+              <td>${d.kind === 'legacy_zimmet' ? `<span class="pill pill-slate">${esc(t('emp.importedForm'))}</span>` : d.kind === 'scan' ? `<span class="pill pill-emerald">${esc(t('emp.signedScan'))}</span>` : `<span class="pill pill-indigo">${esc(t('emp.generated'))}</span>`}</td>
               <td class="cell-sub">${fmtKB(d.byteSize || 0)}</td>
               <td class="cell-sub">${fmtDateTime(d.createdAt)}${d.uploadedByName ? ' • ' + esc(d.uploadedByName) : ''}</td>
               <td class="actions">
@@ -823,6 +823,9 @@ async function showEmployeeDetail(emp, stacked = false) {
       ${canEdit && emp.status === 'Active' ? `
         ${Auth.canIam('onboarding','create') && !scheduled.length && empOnboardWindowOpen(emp) ? `<button class="btn btn-outline" id="emp-onboard-one"><span class="ms">event_available</span> ${esc(t('emp.onboard'))}</button>` : ''}
         <button class="btn btn-outline" id="emp-offboard"><span class="ms">person_off</span> ${esc(t('emp.offboard'))}</button>` : ''}
+      ${emp.inviteOnboardingId && !emp.portalUserId && emp.status === 'Active'
+          && Auth.canIamOp('onboarding','update') && Auth.canIam('user_management','create')
+        ? `<button class="btn btn-outline" id="emp-invite"><span class="ms">outgoing_mail</span> ${esc(t('hr.invite'))}</button>` : ''}
       ${emp.portalUserId ? (Auth.canIam('user_management','update')
         ? (emp.hasPortalAccess || emp.status === 'Active' ? `<button class="btn btn-outline" id="emp-access-status"><span class="ms">${emp.hasPortalAccess?'pause_circle':'play_circle'}</span> ${esc(t(emp.hasPortalAccess?'ops.stop':'ops.start'))}</button>` : '')
         : `<small class="cell-sub">${esc(t('ops.locked'))}</small>`)
@@ -882,6 +885,7 @@ async function showEmployeeDetail(emp, stacked = false) {
       });
 
       // Provision (or re-provision) a self-service Portal login for this employee.
+      $('#emp-invite', overlay)?.addEventListener('click', event => sendFirstLoginInvite(emp.inviteOnboardingId, event.currentTarget));
       const gaBtn = $('#emp-grant-access', overlay);
       if (gaBtn) gaBtn.addEventListener('click', () => {
         confirmModal(t('emp.grantConfirm'), async () => {
@@ -1111,6 +1115,8 @@ async function openOffboardWizard(emp) {
   }
 
   const c = checklist.counts || {};
+  const plan = checklist.exitPlan || {};
+  const handover = plan.approvals;
   const excludeIds = [emp.id];
 
   const hwActions = `
@@ -1249,6 +1255,11 @@ async function openOffboardWizard(emp) {
         <button type="button" class="btn btn-outline btn-sm" data-preset="contract:clear">${esc(t('emp.offboardPresetClearOwner'))}</button>
         <button type="button" class="btn btn-outline btn-sm" data-preset="contract:reassign">${esc(t('emp.offboardPresetTransfer'))}</button>
       `, contractRows)}
+      ${plan.closeAt ? `<div class="hr-verdict">${esc(t('hr.cutoff'))} · ${esc(new Date(plan.closeAt).toLocaleString())}</div><p class="cell-sub">${esc(t('hr.timing'))}</p>` : ''}
+      ${plan.exitError ? `<div class="form-error">${esc(plan.exitError)}</div>` : ''}
+      <div id="exit-org"></div>
+      ${handover ? `<div class="form-field"><label>${esc(t('nav.approvals'))} (${plan.approvals}) · ${esc(t('usr.ot.to'))}</label><div id="exit-successor"></div></div>` : ''}
+      ${plan.tickets ? `<div class="form-field"><label>${esc(t('usr.ot.to'))} · Helpdesk (${plan.tickets})</label><div id="exit-agent"></div></div>` : ''}
       <label class="ob-check" style="display:flex;align-items:center;gap:8px;margin-top:8px">
         <input type="checkbox" id="ob-deactivate" checked>
         <span>${esc(t('emp.offboardDeactivate'))}</span>
@@ -1295,6 +1306,15 @@ async function openOffboardWizard(emp) {
     onMount(overlay) {
       const pickers = new Map();
 
+      const pick = name => mountEmployeeSearchField($('#exit-' + name, overlay), {name, excludeIds:[emp.id], placeholder:t('hr.searchEmp')});
+      const orgHost=$('#exit-org',overlay);
+      const readPlan=checklist.orgScope?.rows.length && !plan.transferredAt
+        ? mountOrgHandover(orgHost,checklist.orgScope,plan.orgPlan || plan.proposal || {}) : null;
+      if(plan.transferredAt && plan.orgPlan?.rows?.length) {
+        mountOrgHandover(orgHost,plan.orgPlan,plan.orgPlan,'review');
+      }
+      const successor = handover ? pick('successor') : null;
+      const agent = plan.tickets ? pick('agent') : null;
       $('#ob-checklist', overlay).onclick = () => {
         const groups = [...overlay.querySelectorAll('.ob-board-section')].map(group => {
           const rows = [...group.querySelectorAll('tr[data-ob-row]')].map(tr => {
@@ -1457,9 +1477,12 @@ async function openOffboardWizard(emp) {
           lines: [],
           infra: [],
           contracts: [],
+          successorId: successor?.getId() || null,
+          ticketAgentId: agent?.getId() || null,
           deactivate: !!$('#ob-deactivate', overlay)?.checked,
         };
         try {
+          if (payload.deactivate && readPlan) payload.orgPlan=readPlan();
           overlay.querySelectorAll('tr[data-ob-row="asset"]').forEach((tr) => {
             const action = tr.querySelector('.ob-action').value;
             const toEmployeeId = rowTargetId(tr);
@@ -1498,8 +1521,8 @@ async function openOffboardWizard(emp) {
           });
 
           $('#ob-submit', overlay).disabled = true;
-          await api(`/employees/${encodeURIComponent(emp.id)}/offboard`, { method: 'POST', body: payload });
-          toast(t('emp.offboardDone'), 'success');
+          const result = await api(`/employees/${encodeURIComponent(emp.id)}/offboard`, { method: 'POST', body: payload });
+          toast(result?.scheduledFor ? t('dash.scheduled') + ' · ' + new Date(result.scheduledFor).toLocaleString() : t('emp.offboardDone'), 'success');
           closeModal();
           if (location.hash.startsWith('#/employees')) {
             const params = Object.fromEntries(new URLSearchParams((location.hash.split('?')[1] || '')));

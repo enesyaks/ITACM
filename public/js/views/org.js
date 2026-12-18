@@ -538,6 +538,13 @@ Views.org = async function (el) {
     el.innerHTML = `
       ${pageHead(T('Organization', 'Organizasyon'), T('Manage departments, teams and reporting lines.', 'Departmanları, takımları ve yönetici bağlantılarını yönetin.'), canCreate
         ? `<button class="btn btn-primary" id="org-add-dept"><span class="ms">add</span>${esc(t('ws.newDept'))}</button>` : '')}
+      ${(tree.acting || []).map(a=>`<details class="card card-pad" style="margin-bottom:12px">
+        <summary style="cursor:pointer"><strong>${esc(T('Acting assignments','Geçici vekâletler'))} · ${a.rows.length}</strong>
+          <span class="pill pill-amber">${esc(T('Review','Kontrol'))} · ${esc(new Date(a.reviewAt).toLocaleString())}</span></summary>
+        ${a.rows.map(r=>`<p>${esc(r.name)} → <strong>${esc(r.manager)}</strong></p>`).join('')}
+        <p class="cell-sub">${esc(T('Adjust reporting lines in the chart first. Confirming keeps current assignments and ends reminders.','Gerekli değişiklikleri önce şemadan yapın. Onayladığınızda mevcut atamalar korunur ve hatırlatmalar sona erer.'))}</p>
+        <button class="btn btn-outline btn-sm" data-confirm-acting="${esc(a.id)}">${esc(T('Confirm current assignments','Mevcut atamaları kalıcı yap'))}</button>
+      </details>`).join('')}
       <div class="org-stats">${cards.map(([mode, filter, label, count, icon, tone]) => `
         <button class="card" data-jump="${mode}" data-filter="${filter}">${iconChip(icon, tone)}
           <span>${esc(label)}<strong>${count}</strong></span></button>`).join('')}</div>
@@ -559,6 +566,14 @@ Views.org = async function (el) {
 
   /* ------------------------------- Wiring ------------------------------- */
   function wire(tree) {
+    el.querySelectorAll('[data-confirm-acting]').forEach(btn=>btn.onclick=async()=>{
+      if (!window.confirm(T('Keep current assignments and end acting status?', 'Mevcut atamalar kalıcı yapılıp vekâlet sonlandırılsın mı?'))) return;
+      btn.disabled=true;
+      try {
+        await api('/org/acting/'+encodeURIComponent(btn.dataset.confirmActing)+'/confirm',{method:'POST',body:{}});
+        await load();
+      } catch(err) { btn.disabled=false; toast(err.message,'error'); }
+    });
     const deptById = new Map(tree.departments.map((d) => [d.id, d]));
     const teamById = new Map();
     tree.departments.forEach((d) => d.teams.forEach((tm) => teamById.set(tm.id, { tm, dept: d })));
@@ -707,7 +722,7 @@ Views.org = async function (el) {
 
   /* -------------------------------- Load -------------------------------- */
   async function load() {
-    const tree = await api('/org/tree');
+    const tree = await api(canManage ? '/org/tree/management' : '/org/tree');
     if (generation !== el.dataset.navGen || isStaleView(el)) return;
     tree.departments.sort((a, b) => a.name.localeCompare(b.name, _lng));
     AppConfig.departments = tree.departments.map((d) => d.name);

@@ -1,5 +1,5 @@
 /** Employee service (postgres) — Employee Directory + Handover Employee Selector. */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 const authProvider = require('./authProvider');
@@ -79,6 +79,9 @@ async function listEmployees({ status, department, search, companyId, sort, orde
   const orderSql = empOrderBySql(sort, order);
   const { rows } = await query(
     `SELECT employees.*,
+            (SELECT r.onboarding_id FROM hr_onboard_contacts c JOIN hr_requests r ON r.id=c.request_id
+              WHERE c.new_employee_id=employees.id AND r.status='acknowledged' AND lower(r.email)=lower(employees.email)
+              LIMIT 1) AS invite_onboarding_id,
             (SELECT name FROM teams WHERE id = employees.team_id) AS team_name,
             (SELECT c.name FROM companies c WHERE c.id = employees.company_id) AS company_name
        FROM employees ${whereSql}
@@ -363,14 +366,27 @@ async function updateEmployee(id, body) {
   }
   const cols = Object.keys(data);
   const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ');
-  const updated = await query(
-    `UPDATE employees SET ${sets} WHERE id = $1 RETURNING *`,
-    [id, ...cols.map((c) => data[c])]
-  );
+  const updated = await withTransaction(async tx => {
+    if (data.status==='Inactive' && current.status!=='Inactive') {
+      await tx.query('SELECT id FROM employees WHERE id=$1 FOR UPDATE',[id]);
+      await require('./exitPlan').guard(tx,id,null,true);
+      const counts=await require('./exitPlan').inspect(tx.query.bind(tx),id);
+      if(counts.approvals || counts.reports || counts.units || counts.tickets)
+        throw HttpError.conflict('Use the offboarding checklist to transfer responsibilities');
+    }
+    const result = await tx.query(
+      `UPDATE employees SET ${sets} WHERE id = $1 RETURNING *`,
+      [id, ...cols.map((c) => data[c])]
+    );
+    if (data.status === 'Inactive' && current.status !== 'Inactive') {
+      await require('./closeEmployeeAccess')(tx, id, current.email);
+    }
+    return result;
+  });
   const emp = mapRow(updated.rows[0]);
   // Inactive = offboarded: close Portal web access immediately.
   if (data.status === 'Inactive' && current.status !== 'Inactive') {
-    await authProvider.revokePortalAccess({ employee: emp }, null, { soft: true }).catch(() => {});
+    await authProvider.revokePortalAccess({ employee: current }, null, { soft: true }).catch(() => {});
   }
   return emp;
 }

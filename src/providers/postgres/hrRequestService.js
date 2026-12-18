@@ -20,7 +20,14 @@ const EQUIPMENT_CATEGORIES = Object.freeze([
 ]);
 
 const CATEGORY_SET = new Set(EQUIPMENT_CATEGORIES);
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+function address(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (email.length > 200 || !EMAIL_RE.test(email) || email.includes('..') || email.startsWith('.') || email.includes('.@')) {
+    throw HttpError.badRequest('Enter a valid email address');
+  }
+  return email;
+}
 const STAFF_SEE_ALL = new Set(['Owner', 'Admin', 'Helpdesk']);
 const MAX_QTY = 99;
 
@@ -102,7 +109,10 @@ function mapRequest(row, items) {
 // The id alone is useless to a reader, so every read carries the manager's
 // name with it. LEFT JOIN: the row must survive a manager whose record was
 // deleted (the FK nulls the column) or was never named at all.
-const SELECT_REQUEST = `SELECT r.*, m.full_name AS manager_name, co.name AS company_name
+const SELECT_REQUEST = `SELECT r.*,
+  (SELECT json_agg(json_build_object('id',a.id,'name',a.approver_name,'status',a.status,
+     'reviewerId',a.payload->>'reviewerId','decidedAt',a.decided_at) ORDER BY a.created_at,a.id)
+   FROM approval_requests a WHERE a.hr_request_id=r.id) AS reviewers, m.full_name AS manager_name, co.name AS company_name
   FROM hr_requests r
   LEFT JOIN employees m ON m.id = r.manager_employee_id
   LEFT JOIN companies co ON co.id = r.company_id`;
@@ -160,7 +170,7 @@ async function pendingCounts(scope) {
   return { hrOnboardPending: by.onboard || 0, hrOffboardPending: by.offboard || 0 };
 }
 
-async function searchEmployeesForHr(q, limit) {
+async function searchEmployeesForHr(q, limit, actorId = null) {
   const term = String(q || '').trim();
   if (term.length < 2) return [];
   const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
@@ -168,10 +178,12 @@ async function searchEmployeesForHr(q, limit) {
     `SELECT id, full_name, email, department, title, status
        FROM employees
       WHERE status = 'Active'
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM users u WHERE lower(u.email)=lower(employees.email)
+          AND u.status='Active' AND u.id<>$3))
         AND (full_name ILIKE $1 ESCAPE '\\' OR email ILIKE $1 ESCAPE '\\' OR COALESCE(department, '') ILIKE $1 ESCAPE '\\')
       ORDER BY full_name ASC
       LIMIT $2`,
-    [like, Math.min(Math.max(Number(limit) || 20, 1), 50)]
+    [like, Math.min(Math.max(Number(limit) || 20, 1), 50), actorId]
   );
   return rows.map((r) => ({
     id: r.id, fullName: r.full_name, email: r.email,
@@ -276,12 +288,15 @@ async function resolveCompanyId(t, raw) {
 }
 
 /**
- * Open an onboard ticket. This writes ONLY to hr_requests / hr_request_items —
+ * Open an onboard ticket. Store the private contact separately —
  * the employee record is created later, by IT, at acknowledge time.
  */
 async function createOnboardRequest(body, user) {
+  if (body?.approverEmployeeId) throw HttpError.forbidden('Only IT may request an extra offboarding approval');
   const fullName = String((body && body.fullName) || '').trim().slice(0, 200);
-  const email = String((body && body.email) || '').trim().toLowerCase().slice(0, 200);
+  const email = String(body?.email || '').trim() ? address(body.email) : '';
+  const personalEmail = address(body?.personalEmail);
+  if (personalEmail === email) throw HttpError.badRequest('Personal and work email must be different');
   const department = String((body && body.department) || '').trim().slice(0, 120);
   const title = String((body && body.title) || '').trim().slice(0, 120);
   const notes = String((body && body.notes) || '').trim().slice(0, 2000);
@@ -291,7 +306,7 @@ async function createOnboardRequest(body, user) {
   // Email is optional at HR filing time — HR often does not know the new hire's
   // address yet. IT supplies it when acknowledging the request. When HR does
   // provide one, it still has to be a valid address.
-  if (email && !EMAIL_RE.test(email)) throw HttpError.badRequest('Enter a valid email or leave it blank');
+
   if (!eventDate) throw HttpError.badRequest('eventDate (YYYY-MM-DD) is required');
   if (!items.length) throw HttpError.badRequest('Select at least one equipment category');
   const a = actor(user);
@@ -299,6 +314,13 @@ async function createOnboardRequest(body, user) {
   let requestId;
   try {
     requestId = await withTransaction(async (t) => {
+      // A work mailbox often does not exist yet. Serialize concurrent filings
+      // for the same contact even when the work-email index cannot help.
+      await t.query('SELECT pg_advisory_xact_lock(hashtext($1))', [personalEmail]);
+      const duplicate = await t.query(
+        `SELECT 1 FROM hr_onboard_contacts c JOIN hr_requests r ON r.id=c.request_id
+          WHERE c.personal_email=$1 AND r.status='pending' LIMIT 1`, [personalEmail]);
+      if (duplicate.rowCount) throw HttpError.conflict('A pending onboarding already exists for this contact');
       // The email dedup / employee link only apply when HR gave us an email.
       let employeeId = null;
       if (email) {
@@ -327,6 +349,7 @@ async function createOnboardRequest(body, user) {
         [employeeId, fullName, email, department, title, eventDate, notes, a.id, a.name, managerEmployeeId, companyId]
       );
       const id = rows[0].id;
+      await t.query('INSERT INTO hr_onboard_contacts (request_id,personal_email) VALUES ($1,$2)', [id,personalEmail]);
       for (const it of items) {
         await t.query(
           'INSERT INTO hr_request_items (request_id, category, qty) VALUES ($1,$2,$3)',
@@ -366,6 +389,7 @@ async function createOnboardRequest(body, user) {
 
 /** Open an offboard ticket. Employee status is NOT changed — this is a request. */
 async function createOffboardRequest(body, user) {
+  if (body?.approverEmployeeId) throw HttpError.forbidden('Only IT may request an extra offboarding approval');
   const employeeId = body && body.employeeId;
   const notes = String((body && body.notes) || '').trim().slice(0, 2000);
   const eventDate = parseDateOnly(body && (body.eventDate || body.endDate));
@@ -381,7 +405,7 @@ async function createOffboardRequest(body, user) {
       const emp = emps.rows[0];
       if (emp.status !== 'Active') throw HttpError.conflict(emp.full_name + ' is not Active');
       const pending = await t.query(
-        "SELECT id FROM hr_requests WHERE type = 'offboard' AND status = 'pending' AND employee_id = $1 LIMIT 1",
+        "SELECT id FROM hr_requests WHERE type = 'offboard' AND status IN ('pending','acknowledged') AND fulfilled_at IS NULL AND employee_id = $1 LIMIT 1",
         [employeeId]
       );
       if (pending.rows[0]) throw HttpError.conflict('A pending offboard request already exists for this employee');
@@ -393,7 +417,22 @@ async function createOffboardRequest(body, user) {
         [emp.id, emp.full_name || '', emp.email || '', emp.department || '', emp.title || '',
           eventDate, notes, a.id, a.name]
       );
-      return rows[0].id;
+      const id = rows[0].id;
+      if(body.closeAt) {
+        const when = new Date(body.closeAt);
+        if(!Number.isFinite(when.getTime()) || String(body.closeAt).slice(0,10)!==eventDate ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(body.closeAt))
+          throw HttpError.badRequest('Invalid exit time');
+        await t.query('UPDATE hr_requests SET close_at=$2 WHERE id=$1',[id,when]);
+      }
+      await require('./hrApproval').attach(t,id);
+      if (body.orgProposal) {
+        const handover = require('./orgHandover');
+        const proposal = await handover.build(t,employeeId,body.orgProposal,body.closeAt,true);
+        await t.query('UPDATE hr_requests SET org_proposal=$2 WHERE id=$1',[id,proposal]);
+        await handover.audit(t,{id},a.id,'employee.handover.proposed',proposal);
+      }
+      return id;
     });
   } catch (err) {
     if (err.code === '23505' && String(err.constraint || '').includes('hr_requests_pending_offboard_emp')) {
@@ -451,7 +490,15 @@ async function acknowledgeRequest(id, user, body) {
   const onboardingService = require('./onboardingService');
   const { claimed, plan } = await withTransaction(async (t) => {
     const claimed = await claimPending(t, id, a);
-    if (claimed.type !== 'onboard') return { claimed, plan: null };
+    const gates = require('./hrApproval');
+    const target = claimed.type==='offboard' ? await gates.targetInfo(t,claimed.employee_id) : null;
+    await gates.check(t,claimed,target);
+    if (target && target.account_id===a.id) throw HttpError.forbidden('Cannot approve your own exit');
+    if (claimed.type !== 'onboard') {
+      const active = await t.query("SELECT id FROM employees WHERE id = $1 AND status = 'Active' FOR UPDATE", [claimed.employee_id]);
+      if (!active.rowCount) throw HttpError.conflict('This employee is no longer active');
+      return { claimed, plan: null };
+    }
 
     // HR may have filed the request without an email; IT supplies it here.
     // Prefer the email already on the request, otherwise take it from IT.
@@ -461,7 +508,9 @@ async function acknowledgeRequest(id, user, body) {
       if (!supplied || !EMAIL_RE.test(supplied)) {
         throw HttpError.badRequest('A valid email is required to acknowledge this onboarding request');
       }
-      email = supplied;
+      email = address(body.email);
+      const contact = await t.query('SELECT 1 FROM hr_onboard_contacts WHERE request_id = $1 AND personal_email = $2', [id,email]);
+      if (contact.rowCount) throw HttpError.badRequest('Personal and work email must be different');
       // Persist it so the request record is complete for audit/history.
       await t.query('UPDATE hr_requests SET email = $2 WHERE id = $1', [id, email]);
     }
@@ -496,7 +545,10 @@ async function acknowledgeRequest(id, user, body) {
         },
       user
     );
-    await t.query('UPDATE hr_requests SET onboarding_id = $2 WHERE id = $1', [id, plan.id]);
+    await t.query('UPDATE hr_requests SET onboarding_id = $2, employee_id = $3 WHERE id = $1', [id, plan.id, plan.employee_id]);
+    if (!emp) {
+      await t.query('UPDATE hr_onboard_contacts SET new_employee_id = $2 WHERE request_id = $1', [id, plan.employee_id]);
+    } // Existing employees can receive welcome mail but never a portal invite.
     return { claimed, plan };
   });
 
@@ -526,14 +578,19 @@ async function cancelRequest(id, user, reason) {
   const current = await getRequest(id);
   assertCanSeeRequest(current, user);
 
-  const { rows } = await query(
-    `UPDATE hr_requests
-        SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3
-      WHERE id = $1 AND status = 'pending'
-      RETURNING *`,
-    [id, a.id, String(reason || '').trim().slice(0, 500)]
-  );
-  if (!rows[0]) throw HttpError.conflict('Request is already ' + current.status);
+  const { rows } = await withTransaction(async t => {
+    const result = await t.query(
+      `UPDATE hr_requests
+          SET status = 'cancelled', cancelled_at = now(), cancelled_by = $2, cancel_reason = $3
+        WHERE id = $1 AND status = 'pending'
+        RETURNING *`,
+      [id, a.id, String(reason || '').trim().slice(0, 500)]
+    );
+    if (!result.rows[0]) throw HttpError.conflict('Request is already ' + current.status);
+    await require('./hrApproval').cancel(t,id);
+    await t.query('DELETE FROM hr_onboard_contacts WHERE request_id = $1', [id]);
+    return result;
+  });
 
   const data = mapRequest(rows[0], await loadItems(id));
   notifyHrCreator(data, a.id);
@@ -572,7 +629,17 @@ function assertCanSeeRequest(request, user) {
   }
 }
 
+async function requestExitApproval(id, employeeId, user) {
+  const a = actor(user);
+  if (!isStaff(user) || !a.id) throw HttpError.forbidden('IT access required');
+  if (!isUuid(id) || !isUuid(employeeId)) throw HttpError.badRequest('Select an approver');
+  await withTransaction(t => require('./hrApproval').attach(t,id,employeeId,a.id));
+  return getRequest(id);
+}
+
 module.exports = {
+  previewHandover: require('./orgHandover').preview,
+  requestExitApproval,
   EQUIPMENT_CATEGORIES,
   normalizeItems,
   parseDateOnly,

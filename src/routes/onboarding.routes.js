@@ -5,6 +5,16 @@ const { onboardingService, notificationService } = require('../services');
 
 router.use(authenticate);
 
+const invites = require('../providers/postgres/portalInviteService');
+const canInvite = [requirePermission('onboarding', 'update'), requirePermission('user_management', 'create')];
+router.get('/:id/portal-invite', ...canInvite, asyncHandler(async (req, res) => {
+  res.set('Cache-Control','no-store').json({ success:true, data:await invites.recipient(req.params.id) });
+}));
+router.post('/:id/portal-invite', ...canInvite, asyncHandler(async (req, res) => {
+  const data = await invites.send(req.params.id, req.user, req.body?.personalEmail);
+  res.json({success:true,data});
+}));
+
 /** GET /api/onboardings?due=1&status=&employeeId=. İzin: onboarding:read */
 router.get('/', requirePermission('onboarding', 'read'), asyncHandler(async (req, res) => {
   const due = req.query.due === '1' || req.query.due === 'true';
@@ -44,6 +54,11 @@ router.delete('/:id/items/:itemId', requirePermission('onboarding', 'update'), a
 router.post('/:id/complete', requirePermission('onboarding', 'update'), asyncHandler(async (req, res) => {
   const data = await onboardingService.completeOnboarding(req.params.id, req.body || {}, req.user);
   res.json({ success: true, data });
+}));
+
+router.get('/:id/email-recipients', requirePermission('onboarding', 'update'), asyncHandler(async (req, res) => {
+  const data = await notificationService.onboardingRecipients(req.params.id);
+  res.set('Cache-Control','no-store').json({success:true,data});
 }));
 
 /** POST /api/onboardings/:id/send-email. İzin: onboarding:update */

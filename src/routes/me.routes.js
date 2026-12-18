@@ -124,6 +124,7 @@ router.get('/approvals/pending', asyncHandler(async (req, res) => {
 router.post('/approvals/:id/decide', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
   res.json({ success: true, data: await approvalService.decide(req.params.id, {
+    deciderUserId: req.user.uid || req.user.id,
     decision: req.body && req.body.decision,
     note: (req.body && req.body.note) || '',
     deciderName: (emp && emp.fullName) || (req.user && req.user.email) || 'Unknown',

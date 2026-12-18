@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>ITACM · Portal</title>
+  <link rel="stylesheet" href="/css/app.css">
+  <script defer src="/js/i18n.js?v=hr104"></script>
+  <script defer src="/js/activate.js"></script>
+</head>
+<body>
+<main style="max-width:460px;margin:10vh auto;padding:24px">
+  <h1>ITACM · Portal</h1>
+  <form id="activate" method="post" class="card" style="display:grid;gap:18px;padding:24px;margin:18px 0">
+    <h2 data-i18n="account.pwdRequiredTitle"></h2>
+    <label class="form-field"><span data-i18n="account.pwdNew"></span>
+      <input id="password" type="password" required minlength="8" autocomplete="new-password">
+    </label>
+    <label class="form-field"><span data-i18n="account.pwdConfirm"></span>
+      <input id="confirm" type="password" required minlength="8" autocomplete="new-password">
+    </label>
+    <button type="submit" class="btn btn-primary" disabled data-i18n="common.save"></button>
+  </form>
+  <p id="message" role="status"></p>
+  <a class="btn btn-outline" href="/" data-i18n="login.signin"></a>
+</main>
+</body>
+</html>

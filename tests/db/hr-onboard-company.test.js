@@ -27,7 +27,7 @@ test('hr onboarding company', db.skipReason ? { skip: db.skipReason } : {}, asyn
 
   let n = 0;
   const file = (extra = {}) => hrSvc.createOnboardRequest({
-    fullName: `Yeni Personel ${(n += 1)}`,
+    personalEmail: `personal${n}@example.org`, fullName: `Yeni Personel ${(n += 1)}`,
     email: `hire${Date.now()}${n}@test.local`,
     eventDate: '2026-10-01',
     items: [{ category: 'Laptop', qty: 1 }],

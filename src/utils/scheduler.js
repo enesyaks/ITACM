@@ -37,6 +37,7 @@ function start() {
     backupService.runIfDue().catch((err) => {
       console.warn('[scheduler] backup tick failed:', err.message);
     });
+    require('../providers/postgres/exitPlan').runDue().catch(err => console.warn('[scheduler] exits:',err.message));
     approvalService.retryWaitingTickets().catch(err => console.warn('[scheduler] approval routing:', err.message));
     ticketService.sweepSlaBreaches()
       .then((n) => { if (n) console.log(`[scheduler] flagged ${n} SLA breach(es)`); })

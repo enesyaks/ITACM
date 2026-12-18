@@ -323,9 +323,10 @@ async function appendHistory(id, entry) {
  * replayed via dispatch(). Multi-level policies advance to the next approver.
  * Every individual approve/reject is appended to history for the audit trail.
  */
-async function decide(id, { decision, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
+async function decide(id, { decision, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
   const req = await getRequest(id);
   if (req.status !== 'pending') throw HttpError.badRequest('This request has already been decided');
+  if (req.hrRequestId) return require('./hrApproval').decide(req,deciderUserId,decision,note);
   if (req.type === 'ticket_request' && !req.approverEmployeeId && !req.stepState?.length) {
     throw HttpError.badRequest('Assign an approver before deciding this ticket');
   }
@@ -401,6 +402,7 @@ async function advance(req, { note = '', deciderName = '' } = {}) {
 
 async function cancel(id) {
   const req = await getRequest(id);
+  if (req.hrRequestId) throw HttpError.conflict("Withdraw through HR requests");
   if (req.status !== 'pending') throw HttpError.badRequest('Only pending requests can be cancelled');
   await query(`UPDATE approval_requests SET status='cancelled', decided_at=now() WHERE id=$1`, [id]);
   return getRequest(id);
@@ -412,6 +414,7 @@ async function cancel(id) {
  */
 async function cancelByRequester(id, { requesterEmployeeId, isAdmin = false } = {}) {
   const req = await getRequest(id);
+  if (req.hrRequestId) throw HttpError.conflict("Withdraw through HR requests");
   if (req.status !== 'pending') throw HttpError.badRequest('Only a pending request can be withdrawn');
   if (!isAdmin && req.requesterEmployeeId !== requesterEmployeeId) {
     throw HttpError.forbidden('You can only withdraw your own requests');
@@ -471,7 +474,7 @@ async function sweepEscalations() {
   if (!config.enabled || !config.escalateDays) return 0;
   const { rows } = await query(
     `SELECT * FROM approval_requests
-      WHERE status = 'pending' AND approver_employee_id IS NOT NULL AND step_state IS NULL
+      WHERE status = 'pending' AND hr_request_id IS NULL AND approver_employee_id IS NOT NULL AND step_state IS NULL
         AND now() - COALESCE(escalated_at, created_at) >= ($1 || ' days')::interval`,
     [String(config.escalateDays)]
   );

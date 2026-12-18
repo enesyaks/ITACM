@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.15.0] — 2026-12-18
+
+### HR workflows and mobile improvements
+
+- Plan reporting line changes for offboarding, review acting assignments and schedule access closure. IT can request additional approval for an exit.
+- Choose a personal or corporate address for onboarding mail.
+- Import historical handover PDFs directly into employee archives without creating manager approvals. Prefer recipient fields over issuer signatures and label imported documents separately.
+- Improve mobile dark mode, compact tables and the PDF review picker.
+
+
 ## [1.14.0] — 2026-12-18
 
 ### Handover form designer

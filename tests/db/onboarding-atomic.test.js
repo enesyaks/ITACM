@@ -12,7 +12,7 @@ test('onboarding is atomic from HR acceptance through delivery', db.skipReason ?
   const owner = await one('SELECT id, username, email FROM users LIMIT 1');
   const user = { ...owner, uid: owner.id, role: 'Owner' };
   const req = await hr.createOnboardRequest({
-    fullName: 'Test Employee', email: 'hire@test.local', eventDate: '2026-12-15',
+    personalEmail: 'private@example.org', fullName: 'Test Employee', email: 'hire@test.local', eventDate: '2026-12-15',
     items: [{ category: 'Laptop', qty: 1 }],
   }, user);
   const accept = () => hr.acknowledgeRequest(req.id, user, {});
