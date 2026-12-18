@@ -77,6 +77,17 @@ router.get('/:id', requirePermission('employee', 'read', getEmployeeContext), as
   res.json({ success: true, data: await employeeService.getEmployee(req.params.id) });
 }));
 
+// Live inventory printouts have no receipt snapshot. Only return the employee's
+// printable letterhead, never the company record or its tax/contact fields.
+router.get('/:id/letterhead', requirePermission('handover','create'),
+  requirePermission('employee','read',getEmployeeContext), asyncHandler(async (req,res) => {
+    const { companyService } = require('../services');
+    const employee = await employeeService.getEmployee(req.params.id);
+    const {companyId,companyName,companyLogo,companyAddress,handoverTerms,handoverTemplateId}
+      = await companyService.resolveBranding(employee.companyId);
+    res.json({success:true,data:{companyId,companyName,companyLogo,companyAddress,handoverTerms,handoverTemplateId}});
+  }));
+
 /** GET /api/employees/:id/history — device/software timeline. İzin: employee:view_history only */
 router.get('/:id/history',
   requirePermission('employee', 'view_history', getEmployeeContext),

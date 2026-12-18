@@ -305,6 +305,14 @@ Views.handover = async function (el) {
   function renderSelEmp() {
     const box = $('#ho-sel-emp', el);
     const p = state.empObj;
+    const picker = $('#ho-tpl-select', el);
+    if (picker) {
+      const preset = resolveHandoverTpl(Companies.byId(p?.companyId)?.handoverTemplateId);
+      const automatic = new Option(t('studio.auto') + ' · ' + StudioPreview.name(preset), '');
+      if (picker.options[0]?.value === '') picker.options[0].remove();
+      picker.add(automatic,0);
+      picker.value = '';
+    }
     if (!p) {
       box.innerHTML = `
         <div class="card card-pad" style="border-style:dashed;text-align:center;color:var(--outline);padding:22px">
@@ -469,7 +477,7 @@ Views.handover = async function (el) {
     const items = [...basket.values()].map(({ asset, note }) => ({ assetId: asset.id, conditionNote: note }));
     const lines = [...lineBasket.values()].map(({ line, note }) => ({ lineId: line.id, conditionNote: note }));
     const tplSel = $('#ho-tpl-select', el);
-    const templateId = tplSel ? tplSel.value : null;
+    const templateId = tplSel?.value || null;
     try {
       const receipt = await api('/handovers', {
         method: 'POST',
@@ -534,7 +542,7 @@ function fitReceiptsToOnePage() {
   const restore = pr.getAttribute('style') || '';
   pr.classList.add('print-measure');
   pr.setAttribute('style', 'display:block;position:fixed;left:-10000px;top:0;width:' + PRINT_W + 'px');
-  pr.querySelectorAll('.receipt').forEach((r) => {
+  pr.querySelectorAll('.receipt:not(.studio-receipt)').forEach((r) => {
     r.style.zoom = '';
     r.style.transform = '';
     r.style.transformOrigin = '';
@@ -593,6 +601,9 @@ function handoverReceiptHTML(ctx, tpl) {
   const subtitle = tpl.subtitle && tpl.subtitle !== 'Corporate Resource Management'
     ? tpl.subtitle : t('handover.subtitle');
 
+  if (HandoverStudio.find(tpl.design)) {
+    return StudioPreview.receipt({ ...ctx, heading:title, subtitle },tpl);
+  }
   const infoField = (label, value, accent) => `
     <div class="f">
       <small>${esc(label)}</small>
@@ -815,7 +826,17 @@ async function printHandover(h) {
   // Letterhead: the snapshot frozen onto the receipt when it was issued, so a
   // reprint matches the signed original. Older receipts have none — those fall
   // back to the workspace branding, exactly as they printed before.
-  const snap = h.companySnapshot || null;
+  let snap = h.companySnapshot || null;
+  if (!snap && h.id === h.employeeId && emp?.companyId) {
+    try {
+      snap = await api('/employees/' + encodeURIComponent(emp.id) + '/letterhead');
+    } catch (error) {
+      toast(error.message, 'error');
+      return;
+    }
+  }
+  if (typeof loadZXing === 'function') await loadZXing().catch(()=>null);
+
   const brandName = (snap && snap.companyName) || AppConfig.companyName;
   const brandLogo = (snap && snap.companyLogo) || AppConfig.companyLogo;
   const brandAddress = (snap && snap.companyAddress) || AppConfig.companyAddress;
@@ -889,13 +910,14 @@ async function printHandover(h) {
     termsHtml,
   };
 
-  let selectedTplId = h.templateId
+  const frozen = snap?.receiptTemplate;
+  let selectedTplId = h.templateId || snap?.handoverTemplateId
     || (AppConfig.handoverTemplates && AppConfig.handoverTemplates[0] && AppConfig.handoverTemplates[0].id)
     || 'default';
 
   let pages;
   function buildPrintRoot(tplId) {
-    const tpl = resolveHandoverTpl(tplId);
+    const tpl = frozen && frozen.id === tplId ? frozen : resolveHandoverTpl(tplId);
     selectedTplId = tpl.id || tplId;
     // Templates saved before the toggle existed have no key — treat that as on.
     const showOwnerCol = multiCompanyForm && tpl.colOwnerCompany !== false;
@@ -917,7 +939,7 @@ async function printHandover(h) {
     title: t('handover.printPreview'),
     wide: true,
     body: `
-      ${handoverTplSelectHtml(selectedTplId)}
+      ${handoverTplSelectHtml(selectedTplId, frozen)}
       <div class="edit-hint"><span class="ms ms-sm">edit</span>
         ${esc(t('handover.editHint'))}</div>
       <div class="preview-scroll" id="ho-preview-scroll">

@@ -4,6 +4,8 @@
  * Paginate before drawing. Keep each planned page self-contained so PDFKit
  * cannot separate an item from its header or split the signature fields.
  */
+const studio = require('../../public/js/handover-studio');
+const studioPdf = require('./studioPdf');
 const { handoverPages } = require('../../public/js/handover-pages');
 const PDFDocument = require('pdfkit');
 const path = require('path');
@@ -223,8 +225,10 @@ function buildHandoverPdf(stream, { handover, employee, settings, deliveredBy, b
   const tplList = (settings.handoverTemplates && settings.handoverTemplates.length)
     ? settings.handoverTemplates
     : [{ ...DEFAULT_HANDOVER_TEMPLATE, ...(settings.handoverTemplate || {}), id: 'default', name: 'Standard' }];
-  const wantId = templateId || handover.templateId;
-  const tpl = { ...DEFAULT_HANDOVER_TEMPLATE, ...(tplList.find((t) => t.id === wantId) || tplList[0]) };
+  const frozen = handover.companySnapshot?.receiptTemplate;
+  const wantId = templateId || handover.templateId || branding?.handoverTemplateId;
+  const archived = frozen && frozen.id === wantId ? frozen : null;
+  const tpl = { ...DEFAULT_HANDOVER_TEMPLATE, ...(archived || tplList.find((t) => t.id === wantId) || tplList[0]) };
 
   // The column is a template toggle (Settings → zimmet form design), but it only
   // earns its place when more than one company appears on the form — on a
@@ -270,6 +274,18 @@ function buildHandoverPdf(stream, { handover, employee, settings, deliveredBy, b
     // Legacy receipts have no kind — treat as assets.
     const assets = assetRows.length || lineRows.length ? assetRows : group;
 
+    if (studio.find(tpl.design)) {
+      const terms = [groupHasCross && L.crossCompanyNote, useCustomTerms ? brand.handoverTerms : L.termsBody]
+        .filter(Boolean).join(' ');
+      studioPdf(doc, {
+        ...brand, ...page, showOwnerCol, formNo:ref, heading:title, subtitle,
+        employeeName:handover.employeeName, employeeId:String(employee?.id || handover.employeeId || '—').slice(0,8).toUpperCase(),
+        department:employee?.department, title:employee?.title, deliveredByName:deliveredBy,
+        dateStr:fmtDate(handover.transactionDate,lang), issued:issuedLabel, received:receivedLabel,
+        pageNum:pageIndex+1, pageTotal:pages.length, terms,
+      }, { ...tpl, showReturnSection: page.last && tpl.showReturnSection }, L);
+      return;
+    }
     /* ---------- HEADER (true two columns — no overlap) ---------- */
     const address = String(brand.companyAddress || '').trim();
     const headerH = 119;

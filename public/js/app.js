@@ -891,6 +891,9 @@ function showOnboarding() {
 /* ---- onboarding ---- */
 /** Visual zimmet designs (mirrors server HANDOVER_DESIGNS). */
 const HANDOVER_DESIGN_CATALOG = [
+  ...HandoverStudio.designs.map(d=>({
+    id:d.id, name:d.name, desc:d.tr, swatches:[d.color, d.pale, '#ffffff'],
+  })),
   {
     id: 'terminal', name: 'Terminal Protocol',
     desc: 'Dark navy header, violet accents — modern IT look',
@@ -926,7 +929,7 @@ function designSwatchesHtml(swatches) {
 function renderObTplCards() {
   const box = $('#ob-tpl-cards');
   if (!box) return;
-  box.innerHTML = HANDOVER_DESIGN_CATALOG.map((p) => `
+  box.innerHTML = HANDOVER_DESIGN_CATALOG.filter(d=>!HandoverStudio.find(d.id)).map((p) => `
     <label class="ob-tpl-card ${obDefaultTplId === p.id ? 'selected' : ''}">
       <input type="radio" name="obTpl" value="${esc(p.id)}" ${obDefaultTplId === p.id ? 'checked' : ''}>
       <span class="ob-tpl-card-body">
@@ -1000,6 +1003,7 @@ function buildTemplatesForSetup(defaultDesignId) {
     id: d.id,
     name: d.name,
     design: d.id,
+    showReturnSection: HandoverStudio.find(d.id) ? true : base.showReturnSection,
   }));
   const chosen = all.find((t) => t.id === pick.id) || all[0];
   return [chosen, ...all.filter((t) => t.id !== chosen.id)];
@@ -3150,11 +3154,13 @@ async function showAccountSecurity() {
   });
 }
 
-function showSettings() {
+async function showSettings() {
   if (!Auth.can('canManageBranding')) {
     toast('Only the Owner can change company & branding settings', 'error');
     return;
   }
+  await ensureFullConfig();
+  if (Auth.token && AppConfig.scope !== 'full') return toast(t('common.error'), 'error');
   let newLogo = null;
   const hasLogo = !!AppConfig.companyLogo;
 
@@ -3232,22 +3238,19 @@ function showSettings() {
           <header class="settings-panel-head">
             <span class="icon-chip chip-indigo"><span class="ms">description</span></span>
             <div>
-              <h4>Zimmet form</h4>
-              <p>Default design and legal terms printed on every handover.</p>
+              <h4>${esc(t('handover.template'))}</h4>
+              <p>${esc(t('studio.hint'))}</p>
             </div>
+              <button type="button" class="btn btn-outline" id="set-customize-tpl">
+                <span class="ms">tune</span> ${esc(t('studio.edit'))}
+              </button>
           </header>
           <div class="form-grid">
+            <div class="form-field full" id="set-design-cards"></div>
             <div class="form-field full">
-              <label>Terms &amp; conditions
-                <span class="ob-hint">Blank line between paragraphs; 2nd paragraph prints italic.</span></label>
-              <textarea id="set-terms" rows="5" placeholder="Paste your handover terms…">${esc(AppConfig.handoverTerms || '')}</textarea>
-            </div>
-            <div class="form-field full">
-              <label>Default design</label>
-              <div class="ob-tpl-cards" id="set-design-cards" style="margin-top:8px"></div>
-              <button type="button" class="btn btn-outline" id="set-customize-tpl" style="margin-top:10px">
-                <span class="ms">tune</span> Fine-tune fields &amp; labels…
-              </button>
+              <label for="set-terms">${esc(t('handover.terms'))}</label>
+              <textarea id="set-terms" rows="4">${esc(AppConfig.handoverTerms || '')}</textarea>
+
             </div>
           </div>
         </section>
@@ -3307,13 +3310,14 @@ function showSettings() {
         const r = new FileReader();
         r.onload = () => {
           newLogo = r.result;
+          studio.preview();
           const box = $('#set-logo-preview', overlay);
           box.classList.remove('is-empty');
           box.innerHTML = `<img src="${esc(newLogo)}" alt="logo">`;
         };
         r.readAsDataURL(file);
       });
-      $('#set-customize-tpl', overlay).addEventListener('click', () => showTemplateCustomizer());
+      $('#set-customize-tpl', overlay).addEventListener('click', () => showTemplateCustomizer(studio));
 
       // ---- Barcode label designer (live preview) ----
       const LBL_DEF = { widthMm: 58, heightMm: 32, barcodeMm: 12, copies: 1,
@@ -3363,28 +3367,7 @@ function showSettings() {
       overlay.querySelectorAll('#lbl-w, #lbl-h, #lbl-bc, #lbl-copies, #lbl-toggles input')
         .forEach((inp) => inp.addEventListener('input', renderLabelPreview));
       renderLabelPreview();
-      // Design picker cards — selecting one promotes that template (by design id) to default.
-      const designBox = $('#set-design-cards', overlay);
-      let selectedDesign = (AppConfig.handoverTemplate && AppConfig.handoverTemplate.design)
-        || (AppConfig.handoverTemplates && AppConfig.handoverTemplates[0] && AppConfig.handoverTemplates[0].design)
-        || 'terminal';
-      const renderDesignCards = () => {
-        designBox.innerHTML = HANDOVER_DESIGN_CATALOG.map((p) => `
-          <label class="ob-tpl-card ${selectedDesign === p.id ? 'selected' : ''}">
-            <input type="radio" name="setDesign" value="${esc(p.id)}" ${selectedDesign === p.id ? 'checked' : ''}>
-            <span class="ob-tpl-card-body">
-              <strong>${esc(p.name)} ${designSwatchesHtml(p.swatches)}</strong>
-              <span>${esc(p.desc)}</span>
-            </span>
-          </label>`).join('');
-        designBox.querySelectorAll('input[name="setDesign"]').forEach((inp) => {
-          inp.addEventListener('change', () => {
-            selectedDesign = inp.value;
-            renderDesignCards();
-          });
-        });
-      };
-      renderDesignCards();
+      const studio = mountStudio(overlay,()=>newLogo);
 
       const tagPrefixEl = $('#set-tag-prefix', overlay);
       const tagSampleEl = $('#set-tag-sample', overlay);
@@ -3406,28 +3389,7 @@ function showSettings() {
             .trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'IT';
           const prevCurrency = appCurrency();
           const prevTagPrefix = AppConfig.assetTagPrefix || 'IT';
-          // Ensure a template exists for the chosen design, then promote it.
-          let list = (AppConfig.handoverTemplates && AppConfig.handoverTemplates.length
-            ? AppConfig.handoverTemplates.map((t) => ({ ...defaultTemplateFields(), ...t }))
-            : buildTemplatesForSetup(selectedDesign));
-          if (!list.some((t) => t.design === selectedDesign || t.id === selectedDesign)) {
-            const d = HANDOVER_DESIGN_CATALOG.find((x) => x.id === selectedDesign);
-            list = [{
-              ...defaultTemplateFields(),
-              id: selectedDesign,
-              name: (d && d.name) || selectedDesign,
-              design: selectedDesign,
-            }, ...list];
-          }
-          // Match by design field first, then id.
-          const idx = list.findIndex((t) => t.design === selectedDesign || t.id === selectedDesign);
-          if (idx > 0) {
-            const [row] = list.splice(idx, 1);
-            row.design = selectedDesign;
-            list.unshift(row);
-          } else if (idx === 0) {
-            list[0].design = selectedDesign;
-          }
+          const list = studio.ordered();
           const saved = await api('/settings', {
             method: 'PUT',
             body: {
@@ -3438,11 +3400,14 @@ function showSettings() {
               language: langChoice,
               currency: currencyChoice,
               assetTagPrefix: tagPrefixChoice,
+              companyTemplates: studio.assignments(),
               handoverTemplates: list,
               defaultTemplateId: list[0].id,
               labelConfig: readLabelCfg(),
             },
           });
+          Companies.invalidate();
+          await Companies.load();
           AppConfig.companyName = saved.companyName;
           AppConfig.companyLogo = saved.companyLogo;
           AppConfig.companyAddress = saved.companyAddress;
@@ -3488,204 +3453,129 @@ function defaultTemplateFields() {
   };
 }
 
-function showTemplateCustomizer() {
-  if (!Auth.can('canManageBranding')) {
-    toast('Only the Owner can customize the handover template', 'error');
-    return;
-  }
-
-  // Working copy of the full template list. First entry = default for new handovers.
-  let list = (AppConfig.handoverTemplates && AppConfig.handoverTemplates.length
-    ? AppConfig.handoverTemplates
-    : [{ id: 'default', name: 'Standard', ...(AppConfig.handoverTemplate || defaultTemplateFields()) }]
-  ).map((t) => ({ ...defaultTemplateFields(), ...t }));
-  let activeId = list[0].id;
-
-  const TOGGLES = [
-    ['Header', [['showLogo', 'Company logo']]],
-    ['Employee fields', [['showEmployeeId', 'Employee ID / Sicil No'], ['showDepartment', 'Department'], ['showTitle', 'Position / Title']]],
-    ['Equipment columns', [['colCategory', 'Category'], ['colSerial', 'Serial number'], ['colMac', 'MAC address'], ['colCondition', 'Condition'], ['colOwnerCompany', 'Owner company (multi-company only)']]],
-    ['Sections', [['showTerms', 'Terms & Conditions'], ['showReturnSection', 'Equipment return section']]],
+function showTemplateCustomizer(studio) {
+  if (!Auth.can('canManageBranding')) return;
+  const list = studio.ordered().map(row=>({...defaultTemplateFields(),...row}));
+  const initialId=studio.current();
+  let activeId=initialId, tab='fields';
+  const active=()=>list.find(row=>row.id===activeId)||list[0];
+  const lang=i18nLang();
+  const groups=[
+    ['badge','hr.secPerson', [['showEmployeeId','handover.employeeId'],['showDepartment','handover.department'],['showTitle','handover.position']]],
+    ['devices','handover.assets',[['colCategory','handover.colCategory'],['colSerial','handover.colSerial'],['colMac','handover.colMac'],['colCondition','handover.colCondition'],['colOwnerCompany','handover.colOwnerCompany']]],
+    ['description','studio.sections',[['showLogo','co.fLogo'],['showTerms','handover.terms'],['showReturnSection','handover.returnSection']]],
   ];
-  const TEXTS = [
-    ['titleEn', 'Title (English)', 60], ['titleTr', 'Title (Turkish)', 60], ['subtitle', 'Header subtitle', 100],
-    ['deliveredByLabel', 'Delivered-by label', 80], ['receivedByLabel', 'Received-by label', 80], ['footerNote', 'Footer note (optional)', 200],
+  const texts=[
+    ['titleEn','ctr.f.title',60,'EN'],['titleTr','ctr.f.title',60,'TR'],
+    ['subtitle','studio.subtitle',100],['deliveredByLabel','handover.issuedBy',80],
+    ['receivedByLabel','handover.receivedBy',80],['footerNote','studio.footer',200],
   ];
-
-  const sampleTerms = `<p>${esc(t('handover.termsBody'))}</p>`;
-  const sample = {
-    companyName: AppConfig.companyName, companyLogo: AppConfig.companyLogo,
-    companyAddress: AppConfig.companyAddress,
-    formNo: 'HF-ÖRNEK01', formSuffix: '', dateStr: new Date().toLocaleDateString(),
-    pageNum: 1, pageTotal: 1,
-    employeeName: 'Ahmet Yılmaz', employeeId: 'EMP12345', department: 'Bilgi İşlem', title: 'Sistem Uzmanı',
-    deliveredByName: (Auth.profile && Auth.profile.username) || 'IT Department', termsHtml: sampleTerms,
-    items: [
-      { assetTag: 'IT-1042', brand: 'Dell', model: 'Latitude 5540', category: 'Laptop', serialNumber: 'SN-10231', macAddress: '02:00:00:00:10:42', conditionNote: 'New' },
-      { assetTag: 'IT-1120', brand: 'LG', model: '27UP850', category: 'Monitor', serialNumber: 'MN-88120', macAddress: 'N/A', conditionNote: 'Good' },
-      { kind: 'line', phoneNumber: '+90 532 000 00 00', operator: 'Turkcell', plan: 'Kurumsal 20GB', simSerial: '8990012345678901234' },
-    ],
-  };
-
-  const active = () => list.find((t) => t.id === activeId) || list[0];
-
+  const tool=(id,icon,key)=>`<button type="button" id="tc-${id}" aria-label="${esc(t(key))}" title="${esc(t(key))}"><span class="ms">${icon}</span></button>`;
+  const tabs=[['fields','tune','studio.fields'],['text','title','studio.text'],['design','palette','handover.template']];
   openModal({
-    title: 'Manage Zimmet Templates',
-    wide: true,
-    body: `
-      <div class="tc-grid">
-        <div class="tc-options">
-          <div class="gs-section" style="margin:0 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px">
-            <span>Templates</span>
-            <span style="display:flex;gap:4px">
-              <button type="button" class="btn btn-outline btn-sm" id="tc-add" title="Add"><span class="ms">add</span></button>
-              <button type="button" class="btn btn-outline btn-sm" id="tc-dup" title="Duplicate"><span class="ms">content_copy</span></button>
-            </span>
-          </div>
-          <div id="tc-list" class="tc-tpl-list"></div>
-          <div class="cell-sub" style="margin:8px 0 12px">First in the list is the default. Use ↑ to promote.</div>
-          <div id="tc-editor"></div>
+    stack:true,xwide:true,icon:'edit_document',title:t('studio.edit'),
+    body:`<div class="template-editor">
+      <section class="te-options">
+        <div class="te-toolbar">
+          <select id="tc-list" aria-label="${esc(t('audit.template'))}"></select>
+          ${tool('add','add','common.add')}${tool('dup','content_copy','common.duplicate')}
+          ${tool('default','star','cat.setDefault')}${tool('delete','delete','common.delete')}
         </div>
-        <div class="tc-preview-wrap">
-          <div class="gs-section" style="margin:6px 0 8px">Live preview</div>
-          <div class="tc-preview-scroll"><div id="tc-preview"></div></div>
-        </div>
-      </div>`,
-    foot: `<button class="btn btn-outline" data-close>Cancel</button>
-           <button class="btn btn-primary" id="tc-save"><span class="ms">save</span> Save all templates</button>`,
-    onMount(overlay) {
-      const editor = $('#tc-editor', overlay);
-      const listEl = $('#tc-list', overlay);
-
-      const renderList = () => {
-        listEl.innerHTML = list.map((t, i) => `
-          <div class="tc-tpl-item ${t.id === activeId ? 'selected' : ''}" data-id="${esc(t.id)}">
-            <button type="button" class="tc-tpl-pick grow" data-pick="${esc(t.id)}">
-              <strong>${esc(t.name || 'Untitled')}</strong>
-              ${i === 0 ? '<span class="stock-chip" style="margin-left:6px">Default</span>' : ''}
-            </button>
-            <button type="button" class="icon-btn" data-up="${esc(t.id)}" title="Make default / move up" ${i === 0 ? 'disabled' : ''}>
-              <span class="ms">arrow_upward</span>
-            </button>
-            <button type="button" class="icon-btn" data-del="${esc(t.id)}" title="Delete" ${list.length <= 1 ? 'disabled' : ''}>
-              <span class="ms">delete</span>
-            </button>
-          </div>`).join('');
-        listEl.querySelectorAll('[data-pick]').forEach((b) => b.addEventListener('click', () => {
-          activeId = b.dataset.pick;
-          renderAll();
-        }));
-        listEl.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => {
-          const idx = list.findIndex((t) => t.id === b.dataset.up);
-          if (idx <= 0) return;
-          const [row] = list.splice(idx, 1);
-          list.unshift(row);
-          activeId = row.id;
-          renderAll();
-        }));
-        listEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
-          if (list.length <= 1) return;
-          if (!confirm('Delete this template?')) return;
-          list = list.filter((t) => t.id !== b.dataset.del);
-          if (!list.find((t) => t.id === activeId)) activeId = list[0].id;
-          renderAll();
-        }));
-      };
-
-      const renderEditor = () => {
-        const tpl = active();
-        const designOpts = HANDOVER_DESIGN_CATALOG.map((d) =>
-          `<option value="${esc(d.id)}" ${tpl.design === d.id ? 'selected' : ''}>${esc(d.name)}</option>`
-        ).join('');
-        editor.innerHTML = `
-          <div class="form-field" style="margin-bottom:10px">
-            <label>Template name</label>
-            <input data-tpl="name" maxlength="60" value="${esc(tpl.name || '')}" placeholder="e.g. Terminal / Classic">
-          </div>
-          <div class="form-field" style="margin-bottom:10px">
-            <label>Visual design</label>
-            <select data-tpl="design">${designOpts}</select>
-            <div style="margin-top:6px">${designSwatchesHtml(
-              (HANDOVER_DESIGN_CATALOG.find((d) => d.id === tpl.design) || HANDOVER_DESIGN_CATALOG[0]).swatches
-            )}</div>
-          </div>
-          ${TOGGLES.map(([grp, items]) => `
-            <div class="gs-section" style="margin:6px 0 6px">${esc(grp)}</div>
-            ${items.map(([k, l]) =>
-              `<label class="tc-opt"><input type="checkbox" data-tpl="${k}" ${tpl[k] ? 'checked' : ''}> ${esc(l)}</label>`
-            ).join('')}`).join('')}
-          <div class="gs-section" style="margin:14px 0 6px">Titles & labels</div>
-          ${TEXTS.map(([k, l, m]) =>
-            `<div class="form-field" style="margin-bottom:8px"><label>${esc(l)}</label>
-               <input data-tpl="${k}" maxlength="${m}" value="${esc(tpl[k] == null ? '' : tpl[k])}"></div>`
-          ).join('')}`;
-        editor.querySelectorAll('[data-tpl]').forEach((inp) => {
-          const evt = inp.type === 'checkbox' ? 'change' : 'input';
-          const ev2 = inp.tagName === 'SELECT' ? 'change' : evt;
-          inp.addEventListener(ev2, () => {
-            const cur = active();
-            cur[inp.dataset.tpl] = inp.type === 'checkbox' ? inp.checked : inp.value;
-            if (inp.dataset.tpl === 'name') renderList();
-            if (inp.dataset.tpl === 'design') {
-              const d = HANDOVER_DESIGN_CATALOG.find((x) => x.id === cur.design);
-              if (d && (!cur.name || HANDOVER_DESIGN_CATALOG.some((x) => x.name === cur.name))) {
-                cur.name = d.name;
-                renderList();
-              }
-              renderEditor();
-              renderPreview();
-              return;
-            }
-            renderPreview();
-          });
-        });
-      };
-
-      const renderPreview = () => {
-        $('#tc-preview', overlay).innerHTML =
-          `<div class="preview-paper">${handoverReceiptHTML(sample, active())}</div>`;
-      };
-
-      const renderAll = () => {
-        renderList();
-        renderEditor();
-        renderPreview();
-      };
-
-      $('#tc-add', overlay).addEventListener('click', () => {
-        if (list.length >= 12) { toast('Maximum 12 templates', 'error'); return; }
-        const n = {
-          id: newClientTemplateId(),
-          name: `Template ${list.length + 1}`,
-          ...defaultTemplateFields(),
-        };
-        list.push(n);
-        activeId = n.id;
-        renderAll();
+        <div class="te-tabs">${tabs.map(([id,icon,key])=>`<button type="button" data-panel="${id}"><span class="ms">${icon}</span>${esc(t(key))}</button>`).join('')}</div>
+        <div id="tc-editor"></div>
+      </section>
+      <section class="te-proof">
+        <div class="te-heading"><span class="ms">visibility</span>${esc(t('ops.labelPreview'))}<span id="tc-brand">${esc(studio.brand().companyName)}</span></div>
+        <div class="studio-preview"></div>
+      </section>
+    </div>`,
+    foot:`<span class="te-hint">${esc(t('studio.saveHint'))}</span>
+      <button type="button" class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+      <button type="button" class="btn btn-primary" id="tc-save"><span class="ms">check</span>${esc(t('common.apply'))}</button>`,
+    onMount(overlay){
+      const get=s=>overlay.querySelector(s);
+      const editor=get('#tc-editor'), picker=get('#tc-list');
+      const viewer=studioViewer(get('.studio-preview'),studio.brand,active,true);
+      function toolbar(){
+        picker.replaceChildren(...list.map((row,i)=>new Option((i===0?'★  ':'')+StudioPreview.name(row),row.id)));
+        picker.value=active().id;
+        get('#tc-default').disabled=list[0]===active();
+        get('#tc-delete').disabled=list.length<=1||!!HandoverStudio.find(active().id);
+        get('#tc-add').disabled=get('#tc-dup').disabled=list.length>=32;
+      }
+      function input(key,caption,max,badge=''){
+        return `<label class="te-field"><span>${esc(t(caption))} ${badge?`<small>${badge}</small>`:''}</span>
+          <input type="text" data-tpl="${key}" maxlength="${max}" value="${esc(active()[key]||'')}" ${key==='name'?'required':''}></label>`;
+      }
+      function panel(){
+        const tpl=active();
+        overlay.querySelectorAll('[data-panel]').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.panel===tab)));
+        if(tab==='fields'){
+          editor.innerHTML=groups.map(([icon,key,options])=>`<section class="te-group">
+            <h4><span class="ms">${icon}</span>${esc(t(key))}</h4>
+            ${options.map(([field,title])=>`<label class="te-switch"><span>${esc(t(title))}</span>
+              <input type="checkbox" role="switch" data-tpl="${field}" ${tpl[field]?'checked':''}></label>`).join('')}
+          </section>`).join('');
+        }else if(tab==='text'){
+          editor.innerHTML=`<div class="te-inputs">${texts.map(args=>input(...args)).join('')}</div>`;
+        }else{
+          editor.innerHTML=`<div class="te-inputs">${input('name','rt.name',60)}
+            <label class="te-field"><span>${esc(t('handover.template'))}</span>
+            <select data-tpl="design">${HANDOVER_DESIGN_CATALOG.map(d=>`<option value="${esc(d.id)}" ${tpl.design===d.id?'selected':''}>${esc(lang==='tr'&&HandoverStudio.find(d.id)?d.desc:d.name)}</option>`).join('')}</select></label>
+            <div class="te-palette">${designSwatchesHtml(HANDOVER_DESIGN_CATALOG.find(d=>d.id===tpl.design)?.swatches)}</div>
+            <p class="cell-sub">${esc(t('studio.shared'))}</p></div>`;
+        }
+        editor.scrollTop=0;
+      }
+      function refresh(){toolbar();panel();viewer.render('first');}
+      picker.onchange=()=>{activeId=picker.value;refresh();};
+      overlay.querySelectorAll('[data-panel]').forEach(btn=>btn.onclick=()=>{tab=btn.dataset.panel;panel();});
+      editor.addEventListener('input',e=>{
+        const field=e.target.dataset.tpl;
+        if(!field||field==='design')return;
+        active()[field]=e.target.type==='checkbox'?e.target.checked:e.target.value;
+        if(field==='name')toolbar();
+        viewer.render(field==='showReturnSection'?'last':undefined);
       });
-      $('#tc-dup', overlay).addEventListener('click', () => {
-        if (list.length >= 12) { toast('Maximum 12 templates', 'error'); return; }
-        const src = active();
-        const n = { ...src, id: newClientTemplateId(), name: `${src.name || 'Template'} (copy)` };
-        list.push(n);
-        activeId = n.id;
-        renderAll();
+      editor.addEventListener('change',e=>{
+        if(e.target.dataset.tpl!=='design')return;
+        const design=e.target.value;
+        if(HandoverStudio.find(active().id)){
+          // Built-in card identities must continue to refer to their original layout.
+          const existing=list.find(row=>row.id===design)||list.find(row=>row.design===design);
+          if(existing)activeId=existing.id;
+          else add({...defaultTemplateFields(),design,name:HANDOVER_DESIGN_CATALOG.find(d=>d.id===design).name});
+        }else active().design=design;
+        refresh();
       });
-
-      $('#tc-save', overlay).addEventListener('click', async () => {
-        try {
-          if (list.some((t) => !String(t.name || '').trim())) {
-            throw new Error('Every template needs a name');
-          }
-          const saved = await api('/settings', { method: 'PUT', body: { handoverTemplates: list } });
-          AppConfig.handoverTemplates = saved.handoverTemplates;
-          AppConfig.handoverTemplate = saved.handoverTemplate;
-          toast('Zimmet templates saved', 'success');
-          closeModal();
-        } catch (err) { toast(err.message, 'error'); }
-      });
-
-      renderAll();
+      function add(fields){
+        if(list.length>=32)return;
+        activeId=newClientTemplateId();
+        list.push({...fields,id:activeId});
+        tab='design';refresh();
+        get('[data-tpl=name]').select();
+      }
+      get('#tc-add').onclick=()=>add({...defaultTemplateFields(),name:t('audit.template')+' '+(list.length+1)});
+      get('#tc-dup').onclick=()=>add({...active(),name:active().name.slice(0,48)+' · '+t('common.copy').slice(0,9)});
+      get('#tc-default').onclick=()=>{
+        const index=list.indexOf(active());
+        if(index>0)list.unshift(...list.splice(index,1));
+        toolbar();
+      };
+      get('#tc-delete').onclick=()=>{
+        if(!confirm(t('con.deleteConfirm').replace('{name}',active().name)))return;
+        list.splice(list.indexOf(active()),1);activeId=list[0].id;refresh();
+      };
+      get('#tc-save').onclick=()=>{
+        const empty=list.find(row=>!row.name.trim());
+        if(empty){
+          activeId=empty.id;tab='design';refresh();
+          const name=get('[data-tpl=name]');name.value='';name.reportValidity();return;
+        }
+        studio.apply(list,activeId===initialId?null:activeId);
+        closeModal();
+      };
+      refresh();
     },
   });
 }
@@ -3700,17 +3590,18 @@ function resolveHandoverTpl(templateId) {
   return AppConfig.handoverTemplate || list[0] || defaultTemplateFields();
 }
 
-function handoverTplSelectHtml(selectedId) {
+function handoverTplSelectHtml(selectedId, frozen) {
   const list = AppConfig.handoverTemplates && AppConfig.handoverTemplates.length
     ? AppConfig.handoverTemplates
     : HANDOVER_DESIGN_CATALOG.map((d) => ({ id: d.id, name: d.name, design: d.id }));
+  const choices = frozen ? [frozen,...list.filter(tpl=>tpl.id!==frozen.id)] : list;
   const sel = selectedId || (list[0] && list[0].id) || '';
   return `<label class="ho-tpl-pick" style="display:flex;align-items:center;gap:8px;margin:0 0 10px;flex-wrap:wrap">
     <span class="cell-sub" style="font-weight:600">${esc(t('handover.template'))}</span>
     <select id="ho-tpl-select" style="min-width:180px;flex:1">
-      ${list.map((tpl) => {
+      ${choices.map((tpl) => {
         const d = HANDOVER_DESIGN_CATALOG.find((x) => x.id === (tpl.design || tpl.id));
-        const label = tpl.name || (d && d.name) || tpl.id;
+        const label = StudioPreview.name(tpl) || (d && d.name) || tpl.id;
         return `<option value="${esc(tpl.id)}" ${tpl.id === sel ? 'selected' : ''}>${esc(label)}</option>`;
       }).join('')}
     </select>

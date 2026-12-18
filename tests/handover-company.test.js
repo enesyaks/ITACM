@@ -220,3 +220,25 @@ test('mixed baskets retain distinct asset and line numbering and company boundar
   assert.equal(pages.at(-1).assetOffset, 0);
   assert.equal(pages.at(-2).lineOffset + pages.at(-2).items.length, lines.length);
 });
+
+test('all ten A4 designs paginate, preserve every tag and place the return on the final sheet', async () => {
+  const { DEFAULT_HANDOVER_TEMPLATES } = require('../src/utils/defaults');
+  const presets = DEFAULT_HANDOVER_TEMPLATES.filter(t => t.id.startsWith('a4-'));
+  assert.equal(presets.length, 10);
+  const items = Array.from({ length:25 }, (_,i)=>asset('IT-'+(2000+i),ACME,'Acme'));
+  for (const tpl of presets) {
+    const buffer = await render({
+      handover: handover(items), branding:{companyId:ACME,companyName:'Acme'},
+      settings: { ...SETTINGS, handoverTemplates:[tpl] },
+    });
+    const pages = (await extractPages(buffer)).pages;
+    assert.equal(pages.length,3,tpl.id);
+    pages.forEach(({text},i)=>{
+      assert.ok(text.includes('HF-44444444'),tpl.id);
+      assert.equal(text.includes('Equipment Return'),i===2,tpl.id);
+      assert.ok(text.includes('Ayse Kaya'),tpl.id);
+    });
+    const text=pages.map(p=>p.text).join(' ');
+    for (const item of items) assert.equal(text.split(item.assetTag).length-1,2,tpl.id+' tag and serial');
+  }
+});

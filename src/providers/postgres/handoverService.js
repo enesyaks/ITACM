@@ -264,6 +264,14 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
     const branding = await require('./companyService')
       .resolveBranding(headerCompanyId, groupSettings, { client: t });
 
+    // An explicit per-receipt choice wins. Freeze the resolved fields as well as
+    // the ID so later edits to the shared preset do not change archived forms.
+    const templates = groupSettings.handoverTemplates || [];
+    const chosen = templates.find(tpl => tpl.id === templateId)
+      || templates.find(tpl => tpl.id === branding.handoverTemplateId)
+      || templates[0];
+    if (chosen) branding.receiptTemplate = chosen;
+    const chosenId = chosen?.id || null;
     const ackToken = require('crypto').randomBytes(24).toString('hex');
     const handoverRes = await t.query(
       `INSERT INTO handovers (employee_id, employee_name, it_user_id, it_user_name, document_type, items,
@@ -271,7 +279,7 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb) RETURNING id, ack_token`,
       [employee.id, employee.full_name, itUser.uid, itUser.username || itUser.email || null,
        documentType, JSON.stringify(receiptItems),
-       templateId ? String(templateId).slice(0, 64) : null, ackToken,
+       chosenId, ackToken,
        headerCompanyId, branding ? JSON.stringify(branding) : null]
     );
 
@@ -280,7 +288,7 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
       ackToken: handoverRes.rows[0].ack_token,
       employee: { id: employee.id, fullName: employee.full_name },
       documentType,
-      templateId: templateId || null,
+      templateId: chosenId,
       itemCount: receiptItems.length,
       assetCount: receiptAssets.length,
       lineCount: receiptLines.length,
