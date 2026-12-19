@@ -57,7 +57,7 @@ async function provision() {
     await client.query('SELECT pg_advisory_lock($1)', [MIGRATION_LOCK_ID]);
     await client.query(schema);
     await runMigrations(client);
-    await seedAdmin();
+    if (process.env.WEB_SETUP_ONLY !== '1') await seedAdmin();
     await ensureSetupToken();
   } finally {
     await client.query('SELECT pg_advisory_unlock($1)', [MIGRATION_LOCK_ID]).catch(() => {});

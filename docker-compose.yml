@@ -2,7 +2,7 @@
 #
 #   cp .env.example .env       # then edit at least JWT_SECRET & ADMIN_*
 #   docker compose up -d
-#   docker compose logs api    # first-run admin credentials appear here
+#   docker compose exec api node scripts/setup-key.js
 #
 # The API applies the database schema and seeds the first Admin account on
 # startup — no manual SQL, users, or permissions required.
@@ -78,6 +78,8 @@ services:
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env (generate with openssl rand -hex 32)}"
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-12h}
       JWT_REMEMBER_EXPIRES_IN: ${JWT_REMEMBER_EXPIRES_IN:-30d}
+      WEB_SETUP_ONLY: ${WEB_SETUP_ONLY:-0}
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.com}
       ADMIN_USERNAME: ${ADMIN_USERNAME:-IT Admin}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}

@@ -4,6 +4,25 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.2] — 2026-12-19
+
+### Ubuntu 24.04 quick start
+On a fresh server with Git installed, run
+
+```bash
+git clone --branch v1.16.2 https://github.com/enesyaks/ITACM.git
+cd ITACM
+bash scripts/install-ubuntu.sh
+```
+
+- The installer asks before installing missing packages, checks Docker permissions and waits for healthy services. Host Node.js and npm are optional.
+- Fresh Ubuntu installations bind to loopback. Follow the displayed SSH tunnel instructions for remote access and create the Owner account in the browser.
+- The setup key no longer appears in application logs. Run `docker compose exec api node scripts/setup-key.js` privately on the server. Use sudo if required.
+- Existing installations should retain their .env and volumes and rebuild with their usual Compose profile. The new installer is for fresh installations.
+
+### Verification
+Clean Docker startup and web setup passed. Ubuntu package installation and permission handling were simulated.
+
 ## [1.16.1] — 2026-12-19
 
 ### Added

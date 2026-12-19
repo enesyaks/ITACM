@@ -193,6 +193,7 @@ async function setupNew() {
   console.log(`  ${prefix}docker compose config -q`);
   console.log(`  \x1b[1m${prefix}${startCmd}\x1b[0m`);
   console.log(`  ${prefix}docker compose ps`);
+  console.log(`  ${prefix}docker compose exec api node scripts/setup-key.js  # private key for the web wizard`);
   if (!adminPassword) console.log(`  ${prefix}docker compose exec api cat /app/data/.itacm-bootstrap-password  # read privately, change password and remove file after login`);
   console.log(`  open ${appUrl || 'http://localhost:8000'}`);
   if (manual.length) {

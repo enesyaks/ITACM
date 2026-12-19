@@ -133,11 +133,11 @@
                     <span class="ob-help-q" aria-hidden="true">?</span>
                   </button>
                 </span>
-                <span class="onb-hint" data-i18n="ob.setupKeyHint">(from server logs or SETUP_TOKEN env)</span>
+                <span class="onb-hint" data-i18n="ob.setupKeyHint">(scripts/setup-key.js / SETUP_TOKEN)</span>
                 <div id="ob-setup-key-help-panel" class="ob-help-panel hidden" role="region" aria-labelledby="ob-setup-key-help">
                   <p data-i18n="ob.setupKeyHelpIntro">One-time secret so only you can finish first-time setup. It is not your login password.</p>
                   <ul>
-                    <li data-i18n-html="ob.setupKeyHelpLogs">Docker: run <code>docker compose logs api</code> and copy the line after “Setup key”.</li>
+                    <li data-i18n-html="ob.setupKeyHelpLogs">Docker: <code>docker compose exec api node scripts/setup-key.js</code></li>
                     <li data-i18n-html="ob.setupKeyHelpEnv">Or set <code>SETUP_TOKEN=your-key</code> in <code>.env</code> before the first start, then restart the API.</li>
                     <li data-i18n-html="ob.setupKeyHelpLocalhost">Opening the app on the server itself (<code>localhost</code>) fills this field automatically — remote browsers must paste the key.</li>
                   </ul>
@@ -373,7 +373,7 @@
   <div id="print-root" class="print-root"></div>
 
   <script src="/js/api.js?v=1.0.16"></script>
-  <script src="/js/i18n.js?v=1163"></script>
+  <script src="/js/i18n.js?v=1164"></script>
   <script src="/js/money.js?v=1.0.6"></script>
   <script src="/js/ui.js?v=1.16.8"></script>
   <script src="/js/barcode.js?v=1.0.6"></script>
@@ -420,7 +420,7 @@
   <script src="/js/views/assistant.js?v=1.12.1"></script>
   <script src="/js/workspace.js?v=1.0.2"></script>
   <script src="/js/notification-sound.js?v=1"></script>
-  <script src="/js/app.js?v=1162"></script>
+  <script src="/js/app.js?v=1163"></script>
   <script src="/js/mobile-shell.js?v=1.16.4"></script>
 </body>
 </html>

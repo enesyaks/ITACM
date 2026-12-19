@@ -3,6 +3,7 @@ node_modules/
 
 # Secrets & credentials
 .env
+.env.install.*
 data/
 data/.itacm-bootstrap-password
 

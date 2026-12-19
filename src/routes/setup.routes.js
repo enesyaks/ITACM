@@ -63,7 +63,7 @@ router.get('/setup/status', asyncHandler(async (req, res) => {
   if (canRevealSetupToken(req)) {
     return res.json({ success: true, data: { onboarded: false, setupToken } });
   }
-  // Remote clients: do not leak the token. UI must paste SETUP_TOKEN / log key.
+  // Remote clients: do not leak the token. UI must paste SETUP_TOKEN / CLI key.
   res.json({
     success: true,
     data: { onboarded: false, setupTokenRequired: true },

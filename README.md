@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.16.1](https://img.shields.io/badge/release-v1.16.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.1)
+[![v1.16.2](https://img.shields.io/badge/release-v1.16.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.2)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -49,6 +49,20 @@ A new hire gets a laptop but the monitor never arrives. They confirm the laptop 
 
 ## Quick start
 
+### Ubuntu 24.04 · Fresh installation
+
+Start with Git installed. The script requests approval for missing packages, checks Docker access and waits for both services. No host Node.js or npm installation is required.
+
+```sh
+git clone https://github.com/enesyaks/ITACM.git
+cd ITACM
+bash scripts/install-ubuntu.sh
+```
+
+Open [ITACM](http://127.0.0.1:8000) on the server. For remote access run `ssh -N -L 8000:127.0.0.1:8000 user@server` on your computer and open the same address. Run the displayed key command on the server. Paste the key only into the setup screen and create your Owner account. The API binds to loopback only. Configure HTTPS for network access.
+
+### Other platforms and domain setup
+
 For a local installation, install Git, Node.js 22.13 or newer with npm, and Docker with Compose v2.
 
 ```sh
@@ -64,7 +78,7 @@ docker compose up -d
 docker compose ps
 ```
 
-Open **[localhost:8000](http://localhost:8000)** and complete workspace setup. If you left the password blank, run `docker compose logs api` to find the generated Owner password. Keep those logs private.
+Open **[localhost:8000](http://localhost:8000)** and complete workspace setup. Run `docker compose exec api node scripts/setup-key.js` on the server for the private setup key. Use the same administrator email as in the wizard.
 
 > For phone camera access, use HTTPS. For an existing installation, follow the [migration and recovery guide](docs/operations.en.md) before creating a new workspace.
 

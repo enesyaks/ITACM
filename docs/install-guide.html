@@ -32,7 +32,7 @@
   var C = {
     clone: "git clone https://github.com/enesyaks/ITACM.git\ncd ITACM",
     setup: "npm run setup",
-    logs:  "docker compose logs api",
+    key: "docker compose exec api node scripts/setup-key.js",
     update:"npm run update",
     reset: "docker compose exec api npm run reset-password -- owner@example.com"
   };
@@ -61,7 +61,7 @@
     s2t:"Run the setup wizard",s2d:"It asks a few things (the admin account, how the app will be reached) and generates the passwords and the .env file for you — no manual file editing. Everything it writes stays private on the server.",
     httpsQ:"When it asks “How will it be reached?”, your options are:",o1:"Local / plain HTTP",o1d:"localhost or an IP address. The simplest.",o2:"Your own domain",o2d:"automatic HTTPS via Let's Encrypt — you just type the domain.",o3:"Behind Cloudflare",o3d:"the wizard explains how to get a certificate; you paste it in and it saves the files for you.",
     s3t:"Start it",s3d:"The wizard prints the exact command — one of these, depending on what you chose:",
-    s4t:"Get your admin password",s4d:"If you didn't set one yourself, the admin account created on the first run is printed in the logs — look for the “Owner account created” line.",
+    s4t:"Private setup key",s4d:"Docker · Private setup key",
     s5t:"Open it in a browser and finish",s5d:"Go to https://your-domain (or http://localhost:8000). In the first-run screen, enter your company name and the Owner account. Done.",
     doneT:"Setup complete.",doneD:"The app is running. The version is shown at the bottom of the left sidebar.",
     updateT:"Updating",updateD:"When a new version is out, one command does everything — it backs up, pulls the latest code, and restarts with the right settings. No flags to remember.",
@@ -77,7 +77,7 @@
     s2t:"Kurulum sihirbazını çalıştır",s2d:"Sana birkaç şey sorar (admin hesabı, nasıl erişileceği) ve şifreleri, .env dosyasını senin yerine üretir — elle dosya düzenlemek yok. Yazdığı her şey sunucuda gizli kalır.",
     httpsQ:"“Nasıl erişilecek?” sorusunda seçeneklerin:",o1:"Yerel / düz HTTP",o1d:"localhost ya da bir IP adresi. En basiti.",o2:"Kendi domain'im",o2d:"Let's Encrypt ile otomatik HTTPS — sadece domain'i yazarsın.",o3:"Cloudflare arkasında",o3d:"sihirbaz sertifikayı nasıl alacağını anlatır; yapıştırırsın, dosyaları o yazar.",
     s3t:"Başlat",s3d:"Sihirbaz tam komutu yazar — seçtiğine göre biri:",
-    s4t:"Admin şifreni al",s4d:"Şifreyi kendin girmediysen, ilk açılışta oluşturulan admin bilgileri loglarda görünür — “Owner account created” satırına bak.",
+    s4t:"Özel kurulum anahtarı",s4d:"Docker · Özel kurulum anahtarı",
     s5t:"Tarayıcıda aç ve tamamla",s5d:"https://senin-domain (ya da http://localhost:8000) adresini aç. İlk-açılış ekranında şirket adını ve Owner hesabını gir. Bitti.",
     doneT:"Kurulum tamam.",doneD:"Sistem çalışıyor. Sürüm, sol menünün en altında görünür.",
     updateT:"Güncelleme",updateD:"Yeni sürüm çıktığında tek komut her şeyi yapar — yedek alır, kodu çeker ve doğru ayarla yeniden başlatır. Hatırlanacak bayrak yok.",
@@ -93,7 +93,7 @@
     s2t:"Den Einrichtungsassistenten starten",s2d:"Er fragt ein paar Dinge (Admin-Konto, Erreichbarkeit) und erzeugt die Passwörter und die .env-Datei für dich — kein manuelles Bearbeiten. Alles bleibt privat auf dem Server.",
     httpsQ:"Bei „Wie wird zugegriffen?“ hast du die Wahl:",o1:"Lokal / einfaches HTTP",o1d:"localhost oder eine IP. Am einfachsten.",o2:"Eigene Domain",o2d:"automatisches HTTPS über Let's Encrypt — du tippst nur die Domain.",o3:"Hinter Cloudflare",o3d:"der Assistent erklärt das Zertifikat; du fügst es ein, er speichert die Dateien.",
     s3t:"Starten",s3d:"Der Assistent zeigt den genauen Befehl — je nach Wahl einer davon:",
-    s4t:"Admin-Passwort holen",s4d:"Wenn du keins gesetzt hast, steht das beim ersten Start erzeugte Admin-Konto im Log — suche die Zeile „Owner account created“.",
+    s4t:"Privater Einrichtungsschlüssel",s4d:"Docker · Privater Einrichtungsschlüssel",
     s5t:"Im Browser öffnen und abschließen",s5d:"Öffne https://deine-domain (oder http://localhost:8000). Im Startbildschirm Firmennamen und Owner-Konto eingeben. Fertig.",
     doneT:"Einrichtung fertig.",doneD:"Die App läuft. Die Version steht unten in der linken Seitenleiste.",
     updateT:"Aktualisieren",updateD:"Bei einer neuen Version erledigt ein Befehl alles — Backup, neuester Code, Neustart mit den richtigen Einstellungen. Keine Flags zu merken.",
@@ -109,7 +109,7 @@
     s2t:"Lancer l'assistant d'installation",s2d:"Il pose quelques questions (compte admin, mode d'accès) et génère les mots de passe et le fichier .env pour vous — aucune édition manuelle. Tout reste privé sur le serveur.",
     httpsQ:"À « Comment y accéder ? », vos options :",o1:"Local / HTTP simple",o1d:"localhost ou une IP. Le plus simple.",o2:"Votre propre domaine",o2d:"HTTPS automatique via Let's Encrypt — vous saisissez juste le domaine.",o3:"Derrière Cloudflare",o3d:"l'assistant explique le certificat ; vous le collez, il enregistre les fichiers.",
     s3t:"Démarrer",s3d:"L'assistant affiche la commande exacte — l'une de celles-ci selon votre choix :",
-    s4t:"Récupérer le mot de passe admin",s4d:"Si vous n'en avez pas défini, le compte admin créé au premier lancement s'affiche dans les logs — cherchez la ligne « Owner account created ».",
+    s4t:"Clé de configuration privée",s4d:"Docker · Clé de configuration privée",
     s5t:"Ouvrir dans un navigateur et terminer",s5d:"Allez sur https://votre-domaine (ou http://localhost:8000). Dans l'écran initial, saisissez le nom de l'entreprise et le compte Owner. Terminé.",
     doneT:"Installation terminée.",doneD:"L'application tourne. La version s'affiche en bas de la barre latérale gauche.",
     updateT:"Mise à jour",updateD:"Quand une nouvelle version sort, une seule commande fait tout — sauvegarde, dernier code, redémarrage avec les bons réglages. Aucun indicateur à retenir.",
@@ -125,7 +125,7 @@
     s2t:"Ejecutar el asistente de configuración",s2d:"Pregunta algunas cosas (cuenta admin, cómo se accederá) y genera las contraseñas y el archivo .env por ti — sin editar archivos a mano. Todo queda privado en el servidor.",
     httpsQ:"En «¿Cómo se accederá?», tus opciones:",o1:"Local / HTTP simple",o1d:"localhost o una IP. Lo más sencillo.",o2:"Tu propio dominio",o2d:"HTTPS automático con Let's Encrypt — solo escribes el dominio.",o3:"Detrás de Cloudflare",o3d:"el asistente explica el certificado; lo pegas y él guarda los archivos.",
     s3t:"Arrancar",s3d:"El asistente muestra el comando exacto — uno de estos según tu elección:",
-    s4t:"Obtener la contraseña admin",s4d:"Si no pusiste una, la cuenta admin creada en el primer arranque aparece en los logs — busca la línea «Owner account created».",
+    s4t:"Clave de configuración privada",s4d:"Docker · Clave de configuración privada",
     s5t:"Abrir en el navegador y terminar",s5d:"Ve a https://tu-dominio (o http://localhost:8000). En la pantalla inicial, indica el nombre de la empresa y la cuenta Owner. Listo.",
     doneT:"Instalación completa.",doneD:"La app está funcionando. La versión aparece al final de la barra lateral izquierda.",
     updateT:"Actualizar",updateD:"Cuando sale una versión, un solo comando lo hace todo — copia de seguridad, último código, reinicio con la configuración correcta. Sin flags que recordar.",
@@ -141,7 +141,7 @@
     s2t:"Avviare la procedura guidata",s2d:"Chiede alcune cose (account admin, come sarà raggiunto) e genera le password e il file .env per te — nessuna modifica manuale. Tutto resta privato sul server.",
     httpsQ:"Alla domanda «Come verrà raggiunto?», le opzioni:",o1:"Locale / HTTP semplice",o1d:"localhost o un IP. Il più semplice.",o2:"Il tuo dominio",o2d:"HTTPS automatico con Let's Encrypt — basta digitare il dominio.",o3:"Dietro Cloudflare",o3d:"la procedura spiega il certificato; lo incolli e salva i file per te.",
     s3t:"Avviare",s3d:"La procedura mostra il comando esatto — uno di questi in base alla scelta:",
-    s4t:"Ottenere la password admin",s4d:"Se non l'hai impostata, l'account admin creato al primo avvio è nei log — cerca la riga «Owner account created».",
+    s4t:"Chiave di configurazione privata",s4d:"Docker · Chiave di configurazione privata",
     s5t:"Aprire nel browser e finire",s5d:"Vai su https://il-tuo-dominio (o http://localhost:8000). Nella schermata iniziale inserisci il nome dell'azienda e l'account Owner. Fatto.",
     doneT:"Installazione completata.",doneD:"L'app è in funzione. La versione è in fondo alla barra laterale sinistra.",
     updateT:"Aggiornamento",updateD:"Quando esce una nuova versione, un comando fa tutto — backup, ultimo codice, riavvio con le impostazioni giuste. Nessun flag da ricordare.",
@@ -157,7 +157,7 @@
     s2t:"Executar o assistente de configuração",s2d:"Ele pergunta algumas coisas (conta admin, como será acessado) e gera as senhas e o arquivo .env por você — sem editar arquivos manualmente. Tudo fica privado no servidor.",
     httpsQ:"Em «Como será acessado?», as opções:",o1:"Local / HTTP simples",o1d:"localhost ou um IP. O mais simples.",o2:"Seu próprio domínio",o2d:"HTTPS automático via Let's Encrypt — você só digita o domínio.",o3:"Atrás do Cloudflare",o3d:"o assistente explica o certificado; você cola e ele salva os arquivos.",
     s3t:"Iniciar",s3d:"O assistente mostra o comando exato — um destes conforme sua escolha:",
-    s4t:"Obter a senha de admin",s4d:"Se você não definiu uma, a conta admin criada no primeiro início aparece nos logs — procure a linha «Owner account created».",
+    s4t:"Chave de configuração privada",s4d:"Docker · Chave de configuração privada",
     s5t:"Abrir no navegador e concluir",s5d:"Acesse https://seu-dominio (ou http://localhost:8000). Na tela inicial, informe o nome da empresa e a conta Owner. Pronto.",
     doneT:"Instalação concluída.",doneD:"O app está rodando. A versão aparece no fim da barra lateral esquerda.",
     updateT:"Atualização",updateD:"Quando sai uma nova versão, um comando faz tudo — backup, código mais recente, reinício com as configurações certas. Sem flags para lembrar.",
@@ -173,7 +173,7 @@
     s2t:"De installatiewizard uitvoeren",s2d:"Hij vraagt een paar dingen (adminaccount, hoe het bereikt wordt) en maakt de wachtwoorden en het .env-bestand voor je — geen handmatig bewerken. Alles blijft privé op de server.",
     httpsQ:"Bij «Hoe wordt het bereikt?» heb je de keuze:",o1:"Lokaal / gewoon HTTP",o1d:"localhost of een IP. Het eenvoudigst.",o2:"Je eigen domein",o2d:"automatische HTTPS via Let's Encrypt — je typt alleen het domein.",o3:"Achter Cloudflare",o3d:"de wizard legt het certificaat uit; je plakt het en hij bewaart de bestanden.",
     s3t:"Starten",s3d:"De wizard toont het exacte commando — een van deze, afhankelijk van je keuze:",
-    s4t:"Je adminwachtwoord ophalen",s4d:"Als je er geen instelde, staat het bij de eerste start gemaakte adminaccount in de logs — zoek de regel «Owner account created».",
+    s4t:"Privé-installatiesleutel",s4d:"Docker · Privé-installatiesleutel",
     s5t:"In een browser openen en afronden",s5d:"Ga naar https://jouw-domein (of http://localhost:8000). Voer in het startscherm je bedrijfsnaam en het Owner-account in. Klaar.",
     doneT:"Installatie voltooid.",doneD:"De app draait. De versie staat onderaan de linker zijbalk.",
     updateT:"Bijwerken",updateD:"Bij een nieuwe versie doet één commando alles — back-up, nieuwste code, herstart met de juiste instellingen. Geen vlaggen om te onthouden.",
@@ -189,7 +189,7 @@
     s2t:"Uruchom kreatora instalacji",s2d:"Zapyta o kilka rzeczy (konto admina, sposób dostępu) i wygeneruje hasła oraz plik .env za Ciebie — bez ręcznej edycji. Wszystko pozostaje prywatne na serwerze.",
     httpsQ:"Przy pytaniu „Jak będzie dostępny?” masz opcje:",o1:"Lokalnie / zwykły HTTP",o1d:"localhost lub IP. Najprostsze.",o2:"Własna domena",o2d:"automatyczny HTTPS przez Let's Encrypt — wpisujesz tylko domenę.",o3:"Za Cloudflare",o3d:"kreator objaśnia certyfikat; wklejasz go, a on zapisuje pliki.",
     s3t:"Uruchom",s3d:"Kreator pokaże dokładne polecenie — jedno z tych, zależnie od wyboru:",
-    s4t:"Odczytaj hasło admina",s4d:"Jeśli nie ustawiłeś własnego, konto admina utworzone przy pierwszym starcie jest w logach — poszukaj wiersza „Owner account created”.",
+    s4t:"Prywatny klucz konfiguracji",s4d:"Docker · Prywatny klucz konfiguracji",
     s5t:"Otwórz w przeglądarce i zakończ",s5d:"Wejdź na https://twoja-domena (lub http://localhost:8000). Na ekranie startowym podaj nazwę firmy i konto Owner. Gotowe.",
     doneT:"Instalacja zakończona.",doneD:"Aplikacja działa. Wersja jest na dole lewego paska bocznego.",
     updateT:"Aktualizacja",updateD:"Gdy pojawi się nowa wersja, jedno polecenie robi wszystko — kopia zapasowa, najnowszy kod, restart z właściwymi ustawieniami. Bez flag do zapamiętania.",
@@ -205,7 +205,7 @@
     s2t:"Запустить мастер установки",s2d:"Он задаст пару вопросов (учётка администратора, способ доступа) и создаст пароли и файл .env за вас — без ручного редактирования. Всё остаётся приватным на сервере.",
     httpsQ:"На вопрос «Как будет доступен?» варианты:",o1:"Локально / простой HTTP",o1d:"localhost или IP-адрес. Самое простое.",o2:"Свой домен",o2d:"автоматический HTTPS через Let's Encrypt — вы просто вводите домен.",o3:"За Cloudflare",o3d:"мастер объяснит сертификат; вы вставляете его, он сохраняет файлы.",
     s3t:"Запустить",s3d:"Мастер покажет точную команду — одну из этих, в зависимости от выбора:",
-    s4t:"Получить пароль администратора",s4d:"Если вы не задали свой, созданная при первом запуске учётка администратора есть в логах — найдите строку «Owner account created».",
+    s4t:"Закрытый ключ настройки",s4d:"Docker · Закрытый ключ настройки",
     s5t:"Открыть в браузере и завершить",s5d:"Откройте https://ваш-домен (или http://localhost:8000). На стартовом экране укажите название компании и учётку Owner. Готово.",
     doneT:"Установка завершена.",doneD:"Приложение работает. Версия показана внизу левой боковой панели.",
     updateT:"Обновление",updateD:"Когда выходит новая версия, одна команда делает всё — резервная копия, свежий код, перезапуск с правильными настройками. Флаги запоминать не нужно.",
@@ -221,7 +221,7 @@
     s2t:"شغّل معالج الإعداد",s2d:"يسألك بضعة أشياء (حساب المسؤول، طريقة الوصول) ويولّد كلمات المرور وملف .env نيابةً عنك — دون تحرير يدوي. كل ما يكتبه يبقى خاصًا على الخادم.",
     httpsQ:"عند سؤال «كيف سيتم الوصول؟» خياراتك:",o1:"محلي / HTTP عادي",o1d:"localhost أو عنوان IP. الأبسط.",o2:"نطاقك الخاص",o2d:"HTTPS تلقائي عبر Let's Encrypt — تكتب النطاق فقط.",o3:"خلف Cloudflare",o3d:"يشرح المعالج كيفية الحصول على الشهادة؛ تلصقها ويحفظ الملفات نيابةً عنك.",
     s3t:"التشغيل",s3d:"يعرض المعالج الأمر الدقيق — أحد هذه حسب اختيارك:",
-    s4t:"احصل على كلمة مرور المسؤول",s4d:"إن لم تحدد واحدة، يظهر حساب المسؤول المُنشأ عند أول تشغيل في السجلات — ابحث عن سطر «Owner account created».",
+    s4t:"مفتاح الإعداد الخاص",s4d:"Docker · مفتاح الإعداد الخاص",
     s5t:"افتحه في المتصفح وأكمِل",s5d:"اذهب إلى https://نطاقك (أو http://localhost:8000). في الشاشة الأولى أدخل اسم الشركة وحساب Owner. تم.",
     doneT:"اكتمل التثبيت.",doneD:"التطبيق يعمل. يظهر رقم الإصدار أسفل الشريط الجانبي الأيسر.",
     updateT:"التحديث",updateD:"عند صدور إصدار جديد، أمر واحد يفعل كل شيء — نسخة احتياطية، أحدث كود، وإعادة تشغيل بالإعدادات الصحيحة. لا رايات لتتذكرها.",
@@ -237,7 +237,7 @@
     s2t:"セットアップウィザードを実行",s2d:"いくつか質問（管理者アカウント、アクセス方法）を行い、パスワードと .env ファイルを自動生成します — 手動編集は不要。書き込む内容はサーバー上で非公開のままです。",
     httpsQ:"「どうアクセスしますか？」の選択肢:",o1:"ローカル / 素の HTTP",o1d:"localhost または IP。最も簡単。",o2:"自分のドメイン",o2d:"Let's Encrypt による自動 HTTPS — ドメインを入力するだけ。",o3:"Cloudflare の背後",o3d:"証明書の取得方法を案内。貼り付けるとファイルを保存してくれます。",
     s3t:"起動",s3d:"ウィザードが正確なコマンドを表示します — 選択に応じて次のいずれか:",
-    s4t:"管理者パスワードを取得",s4d:"自分で設定しなかった場合、初回起動時に作られた管理者アカウントはログに表示されます —「Owner account created」の行を探してください。",
+    s4t:"非公開のセットアップキー",s4d:"Docker · 非公開のセットアップキー",
     s5t:"ブラウザで開いて完了",s5d:"https://あなたのドメイン（または http://localhost:8000）を開きます。初回画面で会社名と Owner アカウントを入力。以上です。",
     doneT:"セットアップ完了。",doneD:"アプリが稼働中です。バージョンは左サイドバー下部に表示されます。",
     updateT:"アップデート",updateD:"新しいバージョンが出たら、1 つのコマンドで完了 — バックアップ、最新コード、正しい設定で再起動。覚えるフラグはありません。",
@@ -257,7 +257,7 @@
     o2:"Alan adı",o2d:"Alan adını sunucunuza yönlendirin. Sihirbaza alan adını girin. Caddy, 80 ve 443 üzerinden HTTPS yapılandırır.",
     o3:"Cloudflare",o3d:"Sihirbazdaki adımlarla Origin Certificate dosyalarını kaydedin. Sunucunun 443 bağlantısını kontrol edin.",
     s3t:"Uygulamayı başlatın",s3d:"Sihirbazdaki seçiminizle eşleşen komutu ITACM klasöründe çalıştırın. İlk açılış birkaç dakika sürebilir.",
-    s4t:"Yönetici hesabını kontrol edin",s4d:"Parolayı siz belirlediyseniz sonraki adıma geçin. Boş bıraktıysanız aşağıdaki komutu özel bir terminalde çalıştırın. İlk girişte parolayı değiştirip geçici parola dosyasını silin.",
+    s4t:"Özel kurulum anahtarı",s4d:"Docker · Özel kurulum anahtarı",
     s5t:"İlk oturumu açın",s5d:"Sihirbazın gösterdiği adresi tarayıcıda açın. Şirket bilgilerinizi girin ve Owner hesabıyla kurulumu tamamlayın.",
     updateT:"Sürümü güncelleme",updateD:"Önce veritabanı ve dosya yedeğinizi kontrol edin. Ardından proje klasöründe güncelleme komutunu çalıştırın.",
     troubleT:"Yardıma mı ihtiyacınız var?",t3a:"Sunucuda örnek adresi kendi yönetici e-postanızla değiştirip komutu çalıştırın.",
@@ -269,7 +269,7 @@
     s1t:"Download the project",s1d:"Open a terminal on the installation machine and run both commands together.",
     s2t:"Configure ITACM",s2d:"Choose 1 for a new installation. Enter the administrator email, name and password. The wizard writes the settings to .env.",
     s3t:"Start the app",s3d:"Run the command for the access method you selected in the wizard. The first start can take a few minutes.",
-    s4t:"Check your account",s4d:"If you set your own password, continue to the next step. Otherwise run the command below privately. Change your password and delete the temporary password file after signing in.",
+    s4t:"Private setup key",s4d:"Docker · Private setup key",
     s5t:"Sign in",s5d:"Open the address printed by the wizard. Enter your company details and complete setup with your Owner account.",
     updateD:"Check your database and document backups first. Then run this command from the project directory.",
     t3a:"Replace the example email address with the administrator email and run this command on the server."
@@ -313,12 +313,12 @@
         <div class="shot"><video controls muted playsinline loop preload="metadata" ${matchMedia('(prefers-reduced-motion: reduce)').matches?'':'autoplay'} aria-label="${u[5]}" poster="./media/cover-${media}.jpg" src="./media/itacm-${media}.mp4"></video></div>
       </header>
       <section class="tools"><b>${esc(d.prereqTitle)}</b><span>Git</span><span>Node.js ≥ 22.13 + npm</span><span>Docker + Compose</span><span>${esc(d.p2t)} <small>${esc(d.p2tag)}</small></span></section>
-      <details class="card"><summary>Ubuntu 24.04 · Docker Compose</summary>
-      <p>${lang==='tr'?'Önce sürümü kontrol edin. Compose eksikse Ubuntu docker.io paketi için aşağıdaki kurulumu kullanın.':'Check the version first. For Ubuntu docker.io, install Compose only if missing.'}</p>
-      ${term('docker compose version || (sudo apt-get update && sudo apt-get install -y docker-compose-v2)')}
-      <p>${lang==='tr'?'Önce npm run setup ile .env oluşturun. docker.sock için izin hatası alırsanız yalnızca Docker komutlarına sudo ekleyin. Yerel HTTP kurulumu için örnek':'Create .env with npm run setup first. If docker.sock access is denied, use sudo only for Docker commands. Example for local HTTP'}</p>
-      ${term('sudo docker info >/dev/null && sudo docker compose config -q && sudo docker compose up -d && sudo docker compose ps')}
-      </details>
+      <details class="card" open><summary>Ubuntu 24.04 · ${lang==='tr'?'Hızlı kurulum':'Quick start'}</summary>
+      <p>${lang==='tr'?'Yeni kurulum için yalnızca Git ile başlayın. Bu yolu seçerseniz aşağıdaki manuel adımları atlayın.':'Start with Git on a fresh server. Skip the manual steps below if you use this installer.'}</p>
+      ${term(C.clone+'\nbash scripts/install-ubuntu.sh')}
+      <p>${lang==='tr'?'Sunucuda terminalin gösterdiği anahtar komutunu çalıştırın. Anahtarı paylaşmayın. Uzak sunucu kullanıyorsanız kendi bilgisayarınızdan SSH tüneli açın.':'Run the key command shown on the server and keep the key private. For a remote server, open an SSH tunnel from your computer.'}</p>
+      ${term('ssh -N -L 8000:127.0.0.1:8000 user@SERVER_IP')}
+      <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a></details>
       <div class="bar" id="steps"><h2>${esc(d.stepsLabel)}</h2><output></output></div>
       <div class="walk"><nav aria-label="${esc(d.stepsLabel)}">${icons.map((_,i)=>`<button data-step="${i}" aria-label="${i+1}. ${esc(d['s'+(i+1)+'t'])}"><span class="num">${i+1}</span><span>${esc(d['s'+(i+1)+'t'])}</span></button>`).join('')}</nav>
         <div id="panels"></div>
@@ -332,7 +332,7 @@
     const lang=sel.value,d=T[lang],u=ui[lang];
     const choice=`<p>${esc(d.httpsQ)}</p><div class="mode">${commands.map((_,i)=>`<button data-mode="${i}" aria-pressed="${i===mode}">${i+1} · ${esc(d['o'+(i+1)])}</button>`).join('')}</div><p>${esc(d['o'+(mode+1)+'d'])}</p>`;
     const address=mode?'https://itacm.example.com':'http://localhost:8000';
-    const extras=[term(C.clone),term(C.setup)+choice+'<p>'+esc(NI[lang])+'</p>',choice+term(commands[mode]),term((lang==='tr'||lang==='en'?'':C.logs+'\n')+'docker compose exec api cat /app/data/.itacm-bootstrap-password'),
+    const extras=[term(C.clone),term(C.setup)+choice+'<p>'+esc(NI[lang])+'</p>',choice+term(commands[mode]),term(C.key),
       `<div class="address">${address}</div><p>${esc(d.doneD)}</p><img width="100%" loading="lazy" src="screenshots/${lang==='tr'?'tr':'en'}/dashboard.png" alt="ITACM">`];
     document.getElementById('panels').innerHTML=icons.map((path,i)=>`<section class="step card" ${i===step?'':'hidden'}>
       <h3 tabindex="-1"><span class="ico"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="${path}"/></svg></span>${esc(d['s'+(i+1)+'t'])}</h3>

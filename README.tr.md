@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.16.1](https://img.shields.io/badge/release-v1.16.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.1)
+[![v1.16.2](https://img.shields.io/badge/release-v1.16.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.2)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -49,6 +49,20 @@ Yeni çalışan bilgisayarını teslim aldı, fakat monitörü ulaşmadı. Bilgi
 
 ## Hızlı kurulum
 
+### Ubuntu 24.04 · Yeni kurulum
+
+Git yüklü bir sunucuda aşağıdaki komutları çalıştırın. Betik eksik paketler için izin ister, Docker yetkisini kontrol eder ve iki servis de hazır olana kadar bekler. Sunucuya Node.js veya npm kurmanız gerekmez.
+
+```sh
+git clone https://github.com/enesyaks/ITACM.git
+cd ITACM
+bash scripts/install-ubuntu.sh
+```
+
+Sunucuda [ITACM](http://127.0.0.1:8000) adresini açın. Uzak sunucu kullanıyorsanız bilgisayarınızda `ssh -N -L 8000:127.0.0.1:8000 kullanıcı@sunucu` komutunu çalıştırıp aynı adresi açın. Terminalde belirtilen anahtar komutunu sunucuda çalıştırın. Anahtarı yalnızca kurulum ekranına yapıştırın ve yönetici hesabınızı oluşturun. Uygulama yalnızca sunucunun yerel arayüzünü dinler. Ağ erişimi için HTTPS yapılandırın.
+
+### Diğer platformlar ve alan adıyla kurulum
+
 Yerel kurulum için Git, npm ile birlikte Node.js 22.13 veya üzeri ve Compose v2 destekli Docker gerekir.
 
 ```sh
@@ -64,7 +78,7 @@ docker compose up -d
 docker compose ps
 ```
 
-**[localhost:8000](http://localhost:8000)** adresini açıp çalışma alanınızı oluşturun. Parolayı boş bıraktıysanız ilk Owner parolasını `docker compose logs api` komutuyla görüntüleyin. Bu günlükleri paylaşmayın.
+**[localhost:8000](http://localhost:8000)** adresini açıp çalışma alanınızı oluşturun. Kurulum anahtarı için sunucuda `docker compose exec api node scripts/setup-key.js` çalıştırın. Sihirbazdaki yönetici e-postasını kullanın.
 
 > Telefon kamerasıyla barkod okutmak için HTTPS kullanın. Mevcut bir kurulumu taşıyorsanız yeni çalışma alanı oluşturmadan önce [taşıma ve kurtarma rehberini](docs/operations.tr.md) inceleyin.
 

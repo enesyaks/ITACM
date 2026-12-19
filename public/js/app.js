@@ -2295,7 +2295,7 @@ function bindOnboarding() {
   const form = $('#onboarding-form');
 
   // Fetch setup key only via /api/setup/status (never from /api/config).
-  // Loopback gets the token automatically; remote clients paste from logs / SETUP_TOKEN.
+  // Loopback gets the token automatically; remote clients paste from scripts/setup-key.js / SETUP_TOKEN.
   (async () => {
     const wrap = $('#ob-setup-key-wrap');
     const input = form.elements.setupToken;
@@ -2322,7 +2322,7 @@ function bindOnboarding() {
         showSetupKeyField();
       }
     } catch {
-      // Offline / status failed — still let the user paste a key from logs.
+      // Offline / status failed — still let the user paste a key from the server.
       showSetupKeyField();
     }
   })();
@@ -2456,7 +2456,7 @@ function bindOnboarding() {
           form.elements.setupToken.required = true;
           try { form.elements.setupToken.focus(); } catch { /* ignore */ }
         }
-        throw new Error('Setup key required — open from this host, or paste the key from server logs / SETUP_TOKEN');
+        throw new Error(t('ob.setupKey') + ' · docker compose exec api node scripts/setup-key.js');
       }
       const body = {
         setupToken,
