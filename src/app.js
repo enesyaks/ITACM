@@ -282,6 +282,7 @@ function createApp() {
   });
 
   app.use('/api', require('./routes/setup.routes'));
+  app.use('/api/storage', require('./routes/storage.routes'));
   app.use('/api/migrations', require('./routes/migrations.routes'));
   app.use('/api/auth', require('./routes/auth.routes'));
   app.use('/api/dashboard', require('./routes/dashboard.routes'));

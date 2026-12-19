@@ -54,12 +54,12 @@ router.get('/stats', requirePermission('ticket', 'read'), asyncHandler(async (re
 
 // GET /api/tickets/report?from=&to= — ITIL service-desk report (before /:id)
 router.get('/report', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await ticketService.report({ from: req.query.from, to: req.query.to }) });
+  res.json({ success: true, data: await require('../utils/background').run('report',{ from: req.query.from, to: req.query.to }) });
 }));
 // GET /api/tickets/report/sla?from=&to= — one row per ticket, both SLA clocks
 // beside their targets. Feeds the SLA export; same gate as the report itself.
 router.get('/report/sla', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await ticketService.slaDetail({ from: req.query.from, to: req.query.to }) });
+  res.json({ success: true, data: await require('../utils/background').run('slaDetail',{ from: req.query.from, to: req.query.to }) });
 }));
 
 /**

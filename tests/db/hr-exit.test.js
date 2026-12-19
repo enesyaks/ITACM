@@ -39,11 +39,14 @@ test('HR approval gates, handover and timed closure', db.skipReason ? {skip:db.s
   await manager(creator,lead);
   await manager(lead,boss);
   const initial=await file(lead.emp,{closeAt:'2090-01-01T18:00+03:00'});
-  assert.equal(initial.reviewers.length,1);
+  assert.equal(initial.reviewers?.length || 0,0);
+  assert.equal((await hr.suggestedReviewer(initial,admin)).id,boss.emp);
+  assert.equal(await hr.suggestedReviewer(initial,creator),null);
   const add=(emp,user=admin)=>hr.requestExitApproval(initial.id,emp,user);
   await assert.rejects(add(other.emp,creator),/IT access/);
   await assert.rejects(add(admin.emp),/another/);
   await assert.rejects(add(lead.emp),/another/);
+  await add(boss.emp);
   await assert.rejects(add(boss.emp),/already assigned/);
   const r=await add(other.emp);
   await assert.rejects(add(other.emp),/already assigned/);
@@ -86,7 +89,7 @@ test('HR approval gates, handover and timed closure', db.skipReason ? {skip:db.s
   await assert.rejects(file(chief.emp,{...opts,orgProposal:{...orgProposal,successorId:direct.emp}}),/reporting chain/);
   const req=await file(chief.emp,opts);
   assert.equal(req.orgProposal.names[other.emp],'other');
-  await sign(req.reviewers[0],boss);
+  assert.equal(req.reviewers?.length || 0,0);
   await hr.acknowledgeRequest(req.id,owner);
   const checklist=await exit.getOffboardingChecklist(chief.emp);
   assert.equal(checklist.orgScope.rows.length,5);

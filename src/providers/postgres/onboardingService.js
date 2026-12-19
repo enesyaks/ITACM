@@ -368,7 +368,7 @@ async function scheduledDetails(ob, itUser) {
   return data;
 }
 
-async function listOnboardings({ due = false, status, employeeId, limit = 50 } = {}) {
+async function listOnboardings({ due = false, status, employeeId, limit = 50, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (due) {
@@ -383,7 +383,7 @@ async function listOnboardings({ due = false, status, employeeId, limit = 50 } =
     params.push(employeeId);
     where.push(`o.employee_id = $${params.length}`);
   }
-  params.push(Math.min(Number(limit) || 50, 200));
+  params.push(Math.min(Number(limit) || 50, 200), Math.max(0,Math.trunc(Number(offset)||0)));
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const { rows } = await query(
     `SELECT o.*, e.full_name, e.email, e.department, e.title, e.status AS employee_status,
@@ -391,8 +391,8 @@ async function listOnboardings({ due = false, status, employeeId, limit = 50 } =
      FROM employee_onboardings o
      JOIN employees e ON e.id = o.employee_id
      ${whereSql}
-     ORDER BY o.start_date ASC, e.full_name ASC
-     LIMIT $${params.length}`,
+     ORDER BY o.start_date ASC, e.full_name ASC, o.id ASC
+     LIMIT $${params.length-1} OFFSET $${params.length}`,
     params
   );
   return rows.map((r) => ({

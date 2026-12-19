@@ -4,7 +4,23 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.16.0] — 2026-12-19
+
+### Digital handovers and inventory verification
+
+- Confirm or dispute individual devices. Reuse the original incident when IT requests approval again and export confirmation evidence as a PDF.
+- Schedule verification campaigns by department or employee. Track missing and damaged devices through linked tickets.
+- Scan equipment into a shared handover basket or reserve it for onboarding.
+
+### Operations and reliability
+
+- Review storage use, disk alerts and retention settings. Scheduled backups now include matching database and document archives.
+- Follow live notifications, mute selected events and retry eligible outbound messages.
+- Start with a redesigned setup wizard, optional service desk and password confirmation. Explore updated mobile lines, consumables and repair views.
+
+### Upgrade notes
+
+Back up your database, documents and environment before updating. Rebuild the Compose services with your existing profile to apply log rotation and PostgreSQL shared memory settings. Migrations run on startup. Automatic backups remain opt-in. S3 and MinIO copies use a server-side rclone remote.
 
 ## [1.15.0] — 2026-12-18
 

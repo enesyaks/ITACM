@@ -2,7 +2,6 @@
 const {withTransaction} = require('./pool');
 const {HttpError} = require('../../utils/httpError');
 const {isUuid,mapRow} = require('./rowMapper');
-const org = require('./orgService');
 
 async function targetInfo(tx,id) {
   const {rows:[row]}=await tx.query(`SELECT e.*,u.role AS account_role,u.id AS account_id,
@@ -16,15 +15,7 @@ async function targetInfo(tx,id) {
 async function required(tx,emp,creatorId) {
   if (emp.account_role==='Owner') throw HttpError.conflict('Transfer ownership before offboarding the Owner');
   if (emp.account_id && emp.account_id===creatorId) throw HttpError.forbidden('You cannot offboard yourself');
-  const ownerOnly=['Admin','Helpdesk'].includes(emp.account_role);
-  if (!ownerOnly && emp.account_role!=='HR' && !emp.manages) return null;
-  if (!ownerOnly) {
-    const manager=await org.resolveApprover(emp.id,'manager',tx.query.bind(tx));
-    if (manager) {
-      const person=await approver(tx,manager.id);
-      if (person && person.uid!==creatorId && person.uid!==emp.account_id) return person;
-    }
-  }
+  if (!['Admin','Helpdesk'].includes(emp.account_role)) return null;
   const {rows:[owner]}=await tx.query(`SELECT u.id AS uid,coalesce(e.full_name,u.username) AS name,e.id
     FROM users u LEFT JOIN employees e ON lower(e.email)=lower(u.email) AND e.status='Active'
     WHERE u.role='Owner' AND u.status='Active' AND u.id IS DISTINCT FROM $1 LIMIT 1`,[creatorId]);
@@ -55,18 +46,18 @@ async function attach(tx,id,extra,requestedBy) {
     a = await required(tx,target,r.created_by);
     if (!a) return;
   }
-    const {rows:[approval]} = await tx.query(`INSERT INTO approval_requests
-      (type,hr_request_id,requester_name,approver_employee_id,approver_name,summary,payload)
-      VALUES ('hr_request',$1,$2,$3,$4,$5,$6) RETURNING id`,[r.id,r.created_by_name,a.id,a.name,
-      'Offboarding · '+r.full_name+' · '+r.date_label,
-      {reviewerId:a.uid,requestedBy}]);
-    await tx.query(`INSERT INTO notifications(user_id,type,title,body,link)
-      VALUES($1,'approval','HR · '||$2,$3,(SELECT CASE role WHEN 'HR' THEN '#/hr' WHEN 'Portal' THEN '#/my-tickets?approval='||$4 ELSE '#/approvals?open='||$4 END FROM users WHERE id=$1))`,
-      [a.uid,r.full_name,r.created_by_name,approval.id]);
+  const {rows:[approval]} = await tx.query(`INSERT INTO approval_requests
+    (type,hr_request_id,requester_name,approver_employee_id,approver_name,summary,payload)
+    VALUES ('hr_request',$1,$2,$3,$4,$5,$6) RETURNING id`,[r.id,r.created_by_name,a.id,a.name,
+    'Offboarding · '+r.full_name+' · '+r.date_label,
+    {reviewerId:a.uid,requestedBy}]);
+  await tx.query(`INSERT INTO notifications(user_id,type,title,body,link)
+    VALUES($1,'approval','HR · '||$2,$3,(SELECT CASE role WHEN 'HR' THEN '#/hr' WHEN 'Portal' THEN '#/my-tickets?approval='||$4 ELSE '#/approvals?open='||$4 END FROM users WHERE id=$1))`,
+    [a.uid,r.full_name,r.created_by_name,approval.id]);
 }
 async function check(tx,r,emp) {
   const mandatory=emp && await required(tx,emp,r?.created_by);
-  if(!r && mandatory) throw HttpError.conflict('An approved HR exit request is required');
+  if(!r && (mandatory || emp?.manages || emp?.account_role==='HR')) throw HttpError.conflict('An approved HR exit request is required');
   if(!r)return;
   const {rows}=await tx.query('SELECT status,payload FROM approval_requests WHERE hr_request_id=$1',[r.id]);
   if(rows.some(a=>a.status!=='approved') || (mandatory && !rows.some(a=>a.payload.reviewerId===mandatory.uid)))

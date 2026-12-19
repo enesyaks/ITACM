@@ -7,17 +7,23 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <title>AssetControl — IT Asset Control Pro</title>
-  <link rel="stylesheet" href="/css/app.css?v=1.6.14">
+
+  <link rel="stylesheet" href="/css/app.css?v=1.16.6">
   <link rel="stylesheet" href="/css/workspace.css?v=1.0.0">
   <link rel="stylesheet" href="/css/interface.css?v=1.0.3">
   <link rel="stylesheet" href="/css/modules.css?v=1.0.2">
   <link rel="stylesheet" href="/css/service-desk.css?v=1.0.2">
-  <link rel="stylesheet" href="/css/operations-ui.css?v=1">
+  <link rel="stylesheet" href="/css/operations-ui.css?v=1.16.8">
   <link rel="stylesheet" href="/css/handover-sheet.css?v=1.14.0">
-  <link rel="stylesheet" href="/css/hr.css?v=1.15.0">
+  <link rel="stylesheet" href="/css/mobile-lines.css?v=3">
+  <link rel="stylesheet" href="/css/hr.css?v=1.16.0">
+  <link rel="stylesheet" href="/css/verification.css?v=5">
+  <link rel="stylesheet" href="/css/employee-editor.css?v=1">
   <link rel="stylesheet" href="/css/profile360.css?v=1">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/css/storage.css?v=1162">
+  <link rel="stylesheet" href="/css/first-run.css?v=1162">
 </head>
 <body>
 
@@ -40,17 +46,13 @@
         <nav class="onb-tour-rail hidden" id="onb-tour-rail" aria-label="Product tour"></nav>
         <div class="onb-aside-body">
           <h2 class="onb-aside-title" data-i18n="ob.createTitle">Create your workspace</h2>
-          <ul class="onb-highlights">
-            <li><span class="ms">check_circle</span> <span data-i18n="ob.hlA">Hardware, network, licenses and lines — one system</span></li>
-            <li><span class="ms">check_circle</span> <span data-i18n="ob.hlB">Atomic handovers with printable PDF receipts</span></li>
-            <li><span class="ms">check_circle</span> <span data-i18n="ob.hlC">Self-hosted — your data stays yours</span></li>
-          </ul>
+          <div class="onb-showcase"><img src="/media/tour/en/dashboard.webp" alt=""></div>
         </div>
         <ol class="onb-steps" id="onb-steps">
           <li data-nav="choice"><span class="onb-dot"><span class="ms">fork_right</span></span> <span data-i18n="ob.choiceNav">Get started</span></li>
-          <li data-nav="tour"><span class="onb-dot"><span class="ms">auto_awesome</span></span> <span data-i18n="ob.tourNav">Product tour</span></li>
+          <li hidden data-nav="tour"><span class="onb-dot"><span class="ms">auto_awesome</span></span> <span data-i18n="ob.tourNav">Product tour</span></li>
           <li data-nav="setup" data-step="0"><span class="onb-dot"><span class="ms">apartment</span></span> <span data-i18n="ob.secCompany">Company</span></li>
-          <li data-nav="setup" data-step="1"><span class="onb-dot"><span class="ms">description</span></span> <span data-i18n="ob.secDesign">Zimmet form design</span></li>
+          <li data-nav="setup" data-step="1"><span class="onb-dot"><span class="ms">description</span></span> <span data-i18n="handover.template">Zimmet form design</span></li>
           <li data-nav="setup" data-step="2"><span class="onb-dot"><span class="ms">shield_person</span></span> <span data-i18n="ob.secOwner">Owner account</span></li>
         </ol>
       </aside>
@@ -89,12 +91,13 @@
               <span class="onb-hint" data-i18n="ob.assetTagPrefixHint">Leading text for auto tags (letters/digits). Example:</span>
               <span class="mono" id="ob-tag-sample" style="font-weight:600;margin-left:4px">IT-1001</span>
             </label>
+            <label class="onb-check ob-desk"><input type="checkbox" name="ticketingEnabled"><span data-i18n="ob.desk">Enable the service desk</span><span class="ms">support_agent</span></label>
             <p class="onb-excel"><span class="ms ms-sm">upload_file</span> <span data-i18n="ob.excelHint">Coming from Excel? After sign-in: Hardware → Import Excel/CSV migrates devices, employees and zimmet.</span></p>
           </section>
 
           <!-- STEP 1 · Handover design -->
           <section class="onb-step hidden" data-step="1">
-            <h1 class="onb-h1" data-i18n="ob.secDesign">Zimmet form design</h1>
+            <h1 class="onb-h1" data-i18n="handover.template">Zimmet form design</h1>
             <p class="onb-hint" style="margin:-2px 0 14px" data-i18n="ob.designHint">Visual look of printed handover forms — change anytime in Settings.</p>
             <div class="ob-tpl-cards" id="ob-tpl-cards" role="radiogroup" aria-label="Default zimmet design"></div>
             <div class="ob-customize" id="ob-customize">
@@ -116,6 +119,10 @@
             <label class="onb-field"><span data-i18n="login.password">Password</span> * <span class="onb-hint" data-i18n="ob.passwordHint">(min 8 characters)</span>
               <input type="password" name="adminPassword" required minlength="8" autocomplete="new-password">
             </label>
+            <label class="onb-field"><span data-i18n="ob.repeat">Confirm password</span> *
+              <input type="password" name="adminConfirm" required autocomplete="new-password">
+            </label>
+            <div class="ob-review"><span class="ms">verified_user</span><div><strong id="ob-summary"></strong><p data-i18n="ob.firstLogin"></p></div></div>
             <div id="ob-setup-key-wrap">
               <label class="onb-field">
                 <span class="ob-label-row">
@@ -366,50 +373,53 @@
   <div id="print-root" class="print-root"></div>
 
   <script src="/js/api.js?v=1.0.16"></script>
-  <script src="/js/i18n.js?v=1.15.0"></script>
+  <script src="/js/i18n.js?v=1162"></script>
   <script src="/js/money.js?v=1.0.6"></script>
-  <script src="/js/ui.js?v=1.3.28"></script>
+  <script src="/js/ui.js?v=1.16.8"></script>
   <script src="/js/barcode.js?v=1.0.6"></script>
   <script src="/js/views/core.js?v=1.12.1"></script>
-  <script src="/js/org-handover.js?v=1.15.0"></script>
-  <script src="/js/views/dashboard.js?v=1.15.0"></script>
-  <script src="/js/views/my-zimmet.js?v=1.12.1"></script>
-  <script src="/js/views/hr.js?v=1.15.0"></script>
-  <script src="/js/batch-actions.js?v=1.0.0"></script>
+  <script src="/js/org-handover.js?v=1.16.0"></script>
+  <script src="/js/views/dashboard.js?v=ml3"></script>
+  <script src="/js/verification.js?v=1.16.8"></script>
+  <script src="/js/views/my-zimmet.js?v=1.16.6"></script>
+  <script src="/js/views/hr.js?v=1.16.0"></script>
+  <script src="/js/batch-actions.js?v=1.16.9"></script>
   <script src="/js/profile360.js?v=1"></script>
-  <script src="/js/views/assets.js?v=1.13.0"></script>
+  <script src="/js/views/assets.js?v=1.16.5"></script>
   <script src="/js/views/network-viz.js?v=1.12.1"></script>
   <script src="/js/views/network.js?v=1.12.1"></script>
-  <script src="/js/views/employees.js?v=1.15.0"></script>
+  <script src="/js/views/employees.js?v=1162"></script>
   <script src="/js/views/zimmet-import.js?v=1.12.1"></script>
-  <script src="/js/views/org.js?v=1.15.0"></script>
-  <script src="/js/views/onboarding.js?v=hr106"></script>
+  <script src="/js/views/org.js?v=1.16.0"></script>
+  <script src="/js/views/onboarding.js?v=hr107"></script>
   <script src="/js/handover-studio.js?v=1.14.0"></script>
   <script src="/js/handover-pages.js?v=1.14.0"></script>
   <script src="/js/studio-preview.js?v=1.14.0"></script>
-  <script src="/js/views/handover.js?v=1.14.0"></script>
-  <script src="/js/views/maintenance.js?v=1.12.1"></script>
-  <script src="/js/views/tickets.js?v=1.12.2"></script>
+  <script src="/js/views/handover.js?v=1.16.8"></script>
+  <script src="/js/views/maintenance.js?v=1.16.8"></script>
+  <script src="/js/views/tickets.js?v=1.16.9"></script>
   <script src="/js/views/approvals.js?v=1.12.1"></script>
   <script src="/js/views/problems.js?v=1.12.1"></script>
   <script src="/js/views/changes.js?v=1.12.1"></script>
   <script src="/js/views/kb.js?v=1.12.1"></script>
   <script src="/js/views/my-kb.js?v=1.12.1"></script>
   <script src="/js/views/my-tickets.js?v=1.12.2"></script>
-  <script src="/js/views/notifications.js?v=1.12.1"></script>
+  <script src="/js/views/notifications.js?v=1.16.9"></script>
   <script src="/js/views/sd-onboarding.js?v=1.12.1"></script>
   <script src="/js/views/licenses.js?v=1.12.1"></script>
-  <script src="/js/views/consumables.js?v=1.12.1"></script>
+  <script src="/js/views/consumables.js?v=1.16.8"></script>
   <script src="/js/views/users.js?v=1.12.1"></script>
   <script src="/js/views/catalog-reports.js?v=1.14.0"></script>
   <script src="/js/views/stockcount.js?v=1.12.1"></script>
-  <script src="/js/views/lines-import.js?v=1.12.1"></script>
+  <script src="/js/views/lines-import.js?v=ml3"></script>
   <script src="/js/views/providers.js?v=1.12.1"></script>
   <script src="/js/views/audit.js?v=1.12.1"></script>
-  <script src="/js/views/integrations.js?v=1.12.1"></script>
+  <script src="/js/views/storage.js?v=1162"></script>
+  <script src="/js/views/integrations.js?v=1.16.9"></script>
   <script src="/js/views/assistant.js?v=1.12.1"></script>
   <script src="/js/workspace.js?v=1.0.2"></script>
-  <script src="/js/app.js?v=1.14.0"></script>
-  <script src="/js/mobile-shell.js?v=1.3.21"></script>
+  <script src="/js/notification-sound.js?v=1"></script>
+  <script src="/js/app.js?v=1162"></script>
+  <script src="/js/mobile-shell.js?v=1.16.4"></script>
 </body>
 </html>

@@ -338,6 +338,7 @@ Views.tickets = async function (el, params = {}) {
   };
 
   const paintBoard = (list) => {
+    visibleTickets=list;
     const box = $('#tk-content', el); if (!box) return;
     selected.clear();
     visibleTickets=list;
@@ -368,6 +369,7 @@ Views.tickets = async function (el, params = {}) {
     const card = id && el.querySelector(`.tk-card[data-id="${id}"]`);
     if (!canUpdate || !card || card.dataset.status === to || !mayMove(card.dataset.status,to,card.dataset.approval)) return;
     if(card.dataset.saving)return;
+    if(to==='cancelled')return bulkApply({status:to},tkStatusLabel(to),$('#tk-bulk',el),[visibleTickets.find(x=>x.id===id)].filter(Boolean));
     card.dataset.saving='1';
     const prevBody = card.parentNode;
     col.appendChild(card); card.dataset.status = to; updateCounts(); // optimistic
@@ -420,8 +422,8 @@ Views.tickets = async function (el, params = {}) {
     $('#tk-bulk-clear', box)?.addEventListener('click', () => { selected.clear(); el.querySelectorAll('.tk-sel, #tk-sel-all').forEach((cb) => { cb.checked = cb.indeterminate = false; }); renderBulk(); });
   }
 
-  function bulkApply(patch, label, slot) {
-    const targets = visibleTickets.filter(tk => selected.has(tk.id));
+  function bulkApply(patch, label, slot, specific) {
+    const targets = specific || visibleTickets.filter(tk => selected.has(tk.id));
     if(patch.status && targets.some(tk=>!mayMove(tk.status,patch.status,tk.approvalStatus))){
       toast(t('desk.bulkConflict'),'error');return;
     }
@@ -434,12 +436,25 @@ Views.tickets = async function (el, params = {}) {
       body: `<ul class="bulk-preview">${targets.map(tk => `<li>
         <strong>${esc(tk.number)}</strong><span>${esc(tk.subject)}</span>
         <span>${esc(before(tk))} → <strong>${esc(label)}</strong></span>
-      </li>`).join('')}</ul>`,
+      </li>`).join('')}</ul>
+      <label class="vf-confirm">${esc(t(patch.status==='cancelled'?'hr.cancelReasonPh':'live.reason'))} *
+        <textarea required id="tk-cancel-note" maxlength="8000" rows="3"></textarea></label>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
         <button class="btn btn-primary" id="tk-bulk-confirm">${esc(t('common.confirm'))}</button>`,
       onMount(overlay) {
+        const reason=$('#tk-cancel-note',overlay);
+        if(reason){
+          const ok=$('#tk-bulk-confirm',overlay);
+          ok.disabled=true;
+          reason.oninput=()=>{
+            patch.batchReason=reason.value.trim();
+            if(['cancelled','resolved','closed'].includes(patch.status))patch.resolutionNote=patch.batchReason;
+            ok.disabled=!patch.batchReason;
+          };
+          reason.focus();
+        }
         $('#tk-bulk-confirm',overlay).onclick = () => runBatch({
-          title: label, targets, slot, refresh:()=>refresh(page), identify: tk => tk.number,
+          title: label, targets, reason:patch.batchReason,slot, refresh:()=>refresh(page), identify: tk => tk.number,
           run: tk => api('/tickets/' + encodeURIComponent(tk.id), { method: 'PATCH', body: patch }),
         });
       },
@@ -2577,7 +2592,13 @@ Views.tickets = async function (el, params = {}) {
           // would otherwise go out empty when the agent resolves first and saves
           // the note a moment later.
           const pending = $('#tk-d-resnote', ov);
-          const dirty = pending && pending.value.trim() !== (tk.resolutionNote || '').trim();
+          if(next==='cancelled' && !pending?.value.trim()){
+            e.target.value=tk.status;
+            toast(t('hr.cancelReasonPh'),'error');
+            pending?.focus();
+            return;
+          }
+          const dirty = pending && (next==='cancelled' || pending.value.trim() !== (tk.resolutionNote || '').trim());
           const saved=await patch(dirty ? { status: next, resolutionNote: pending.value.trim() } : { status: next });
           if (saved && dirty) { tk.resolutionNote = pending.value.trim(); const b = $('#tk-d-resnote-save', ov); if (b) b.disabled = true; }
         });

@@ -1,0 +1,53 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const db=require('./helpers/db');
+
+test('exact scans, onboarding reservations and verification audiences',db.skipReason?{skip:db.skipReason}:{},async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const {query}=require('../../src/providers/postgres/pool');
+  const assets=require('../../src/providers/postgres/assetService');
+  const hires=require('../../src/providers/postgres/onboardingService');
+  const v=require('../../src/providers/postgres/verificationService');
+  const owner=(await query('SELECT id AS uid,username,email FROM users LIMIT 1')).rows[0];
+  owner.role='Owner';
+  const one=await db.makeAsset({assetTag:'SCAN-123'});
+  const two=await db.makeAsset({assetTag:'SCAN-1234'});
+  assert.equal((await assets.listAssets({scanCode:'SCAN-12'})).total,0);
+  assert.equal((await assets.listAssets({scanCode:'scan-123'})).items[0].id,one.id);
+  await query("UPDATE assets SET serial_number='SCAN-1234' WHERE id=$1",[one.id]);
+  assert.equal((await assets.listAssets({scanCode:'SCAN-1234'})).total,2);
+  const hire=await db.makeEmployee();
+  const scheduled=await hires.createOnboarding({employeeId:hire.id,startDate:'2028-01-02'},owner);
+  const payload={assets:[{assetId:one.id},{assetId:two.id}]};
+  await hires.addItems(scheduled.id,payload,owner);
+  await assert.rejects(hires.addItems(scheduled.id,payload,owner));
+  assert.equal((await query("SELECT id FROM assets WHERE status='Reserved' AND id=ANY($1::uuid[])",[[one.id,two.id]])).rowCount,2);
+  const people=[];
+  for(const department of ['Arts','Sales','Sales','Legal']){
+    const email='staff'+people.length+'@example.test';
+    const e=await db.makeEmployee({email,department});
+    const a=await db.makeAsset();
+    await query("INSERT INTO users(username,email,password_hash,role) VALUES ($1,$1,'x','Portal')",[email]);
+    await query("UPDATE assets SET current_employee_id=$1,status='Assigned' WHERE id=$2",[e.id,a.id]);
+    people.push(e.id);
+  }
+  const access=['Arts','Sales'];
+  const plan={months:3,departments:access,excludeIds:[people[1]]};
+  await assert.rejects(v.start(plan,owner,['Arts']));
+  await assert.rejects(v.start({...plan,includeIds:[people[3]]},owner,access));
+  await assert.rejects(v.start({...plan,onlySelected:true},owner,access));
+  assert.equal((await v.start(plan,owner,access)).count,2);
+  const first=(await v.dashboard(access)).rounds[0];
+  assert.equal((await v.detail(first.id,['Arts'])).length,0);
+  assert.equal((await v.detail(first.id,access)).length,2);
+  await assert.rejects(v.stop(first.plan,['Arts']));
+  const only={months:3,departments:access,includeIds:[people[1]]};
+  assert.equal((await v.start(only,owner,access)).count,1);
+  await assert.rejects(v.start({...only,includeIds:[people[0]]},owner,access));
+  await query("UPDATE verification_rounds SET due=now()-interval '1 minute'");
+  await query("UPDATE verification_plans SET next_run=now() WHERE id=$1",[first.plan]);
+  await v.sweep();
+  const pending=await query('SELECT employee_id FROM verification_items WHERE result IS NULL');
+  assert.deepEqual(pending.rows.map(r=>r.employee_id).sort(),[people[0],people[2]].sort());
+});

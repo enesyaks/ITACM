@@ -271,65 +271,77 @@ async function assertSmtpHostSafe(host) {
   });
 }
 
+async function prepareSmtp(smtp) {
+  if (!smtp || typeof smtp !== 'object' || Array.isArray(smtp)) throw HttpError.badRequest('smtp must be an object');
+  const cur = await getMailConfig();
+  // Decide how this mailbox authenticates BEFORE guarding the password: an
+  // OAuth method proves itself with a token and is meant to be saved with the
+  // password field empty. Checking the password first rejected exactly the
+  // configuration the OAuth options exist for.
+  const authMethod = ['oauth2_ms', 'oauth2_delegated'].includes(smtp.authMethod) ? smtp.authMethod : 'password';
+  const typedPass = smtp.pass;
+  // Empty / masked password = keep existing secret (never persist the UI placeholder).
+  const nextPassPlain = authMethod !== 'password' ? '' : isBlankOrMaskedPass(typedPass)
+    ? (cur.smtp?.pass || '')
+    : String(typedPass).slice(0, 200);
+  if (smtpNeedsTypedPassword({
+    authMethod,
+    typedPass,
+    storedPass: nextPassPlain,
+    passCorrupt: cur.smtp?.passCorrupt,
+    user: smtp.user,
+    host: smtp.host,
+  })) {
+    throw HttpError.badRequest(
+      'SMTP password is missing or could not be read — enter the mail password (app-specific for iCloud/Gmail) and Save'
+    );
+  }
+  const normalized = normalizeSmtpTransport({
+    host: String(smtp.host || '').slice(0, 200),
+    port: Math.min(65535, Math.max(1, Number(smtp.port) || 587)),
+    secure: !!smtp.secure,
+    user: String(smtp.user || '').slice(0, 200),
+    from: String(smtp.from || '').slice(0, 200),
+  });
+  if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) &&
+      (normalized.host !== cur.smtp.host || normalized.user !== cur.smtp.user)) {
+    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account');
+  }
+  if (normalized.host) await assertSmtpHostSafe(normalized.host);
+  // Keep the stored client secret when the field is blank/masked.
+  const nextOauthSecret = authMethod !== 'oauth2_ms' ? '' : isBlankOrMaskedPass(smtp.oauthClientSecret)
+    ? (cur.smtp?.oauthClientSecret || '')
+    : String(smtp.oauthClientSecret).slice(0, 400);
+  if (authMethod === 'oauth2_ms') {
+    const tenant = String(smtp.oauthTenant || '').trim();
+    const clientId = String(smtp.oauthClientId || '').trim();
+    if (nextOauthSecret && isBlankOrMaskedPass(smtp.oauthClientSecret) &&
+        (normalized.host !== cur.smtp.host || tenant !== cur.smtp.oauthTenant || clientId !== cur.smtp.oauthClientId)) {
+      throw HttpError.badRequest('Re-enter the client secret when changing the server or OAuth application');
+    }
+    if (!tenant || !clientId || !nextOauthSecret) {
+      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret');
+    }
+  }
+  return {
+    host: normalized.host,
+    port: normalized.port,
+    secure: normalized.secure,
+    user: normalized.user,
+    pass: encryptSecret(nextPassPlain),
+    from: normalized.from,
+    authMethod,
+    oauthTenant: String(smtp.oauthTenant || '').trim().slice(0, 200),
+    oauthClientId: String(smtp.oauthClientId || '').trim().slice(0, 200),
+    oauthClientSecret: nextOauthSecret ? encryptSecret(nextOauthSecret) : null,
+  };
+}
+
 async function saveMailConfig({ smtp, notify }) {
   const sets = [];
   const params = [];
   if (smtp !== undefined) {
-    if (typeof smtp !== 'object' || Array.isArray(smtp)) throw HttpError.badRequest('smtp must be an object');
-    const cur = await getMailConfig();
-    // Decide how this mailbox authenticates BEFORE guarding the password: an
-    // OAuth method proves itself with a token and is meant to be saved with the
-    // password field empty. Checking the password first rejected exactly the
-    // configuration the OAuth options exist for.
-    const authMethod = ['oauth2_ms', 'oauth2_delegated'].includes(smtp.authMethod) ? smtp.authMethod : 'password';
-    const typedPass = smtp.pass;
-    // Empty / masked password = keep existing secret (never persist the UI placeholder).
-    let nextPassPlain = isBlankOrMaskedPass(typedPass)
-      ? (cur.smtp?.pass || '')
-      : String(typedPass).slice(0, 200);
-    if (smtpNeedsTypedPassword({
-      authMethod,
-      typedPass,
-      storedPass: nextPassPlain,
-      passCorrupt: cur.smtp?.passCorrupt,
-      user: smtp.user,
-      host: smtp.host,
-    })) {
-      throw HttpError.badRequest(
-        'SMTP password is missing or could not be read — enter the mail password (app-specific for iCloud/Gmail) and Save'
-      );
-    }
-    const normalized = normalizeSmtpTransport({
-      host: String(smtp.host || '').slice(0, 200),
-      port: Math.min(65535, Math.max(1, Number(smtp.port) || 587)),
-      secure: !!smtp.secure,
-      user: String(smtp.user || '').slice(0, 200),
-      from: String(smtp.from || '').slice(0, 200),
-    });
-    if (normalized.host) await assertSmtpHostSafe(normalized.host);
-    // Keep the stored client secret when the field is blank/masked.
-    const nextOauthSecret = isBlankOrMaskedPass(smtp.oauthClientSecret)
-      ? (cur.smtp?.oauthClientSecret || '')
-      : String(smtp.oauthClientSecret).slice(0, 400);
-    if (authMethod === 'oauth2_ms') {
-      const tenant = String(smtp.oauthTenant || '').trim();
-      const clientId = String(smtp.oauthClientId || '').trim();
-      if (!tenant || !clientId || !nextOauthSecret) {
-        throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret');
-      }
-    }
-    params.push(JSON.stringify({
-      host: normalized.host,
-      port: normalized.port,
-      secure: normalized.secure,
-      user: normalized.user,
-      pass: encryptSecret(nextPassPlain),
-      from: normalized.from,
-      authMethod,
-      oauthTenant: String(smtp.oauthTenant || '').trim().slice(0, 200),
-      oauthClientId: String(smtp.oauthClientId || '').trim().slice(0, 200),
-      oauthClientSecret: nextOauthSecret ? encryptSecret(nextOauthSecret) : null,
-    }));
+    params.push(JSON.stringify(await prepareSmtp(smtp)));
     sets.push(`smtp_json = $${params.length}::jsonb`);
   }
   if (notify !== undefined) {
@@ -355,6 +367,8 @@ async function saveMailConfig({ smtp, notify }) {
       eol: notify.eol !== false,
       onboarding: notify.onboarding !== false,
       handoverCompleted: !!notify.handoverCompleted,
+      receiptInvite: !!(notify.receiptInvite ?? prevNotify.receiptInvite),
+      receiptResults: !!(notify.receiptResults ?? prevNotify.receiptResults),
       ticketUpdates: !!notify.ticketUpdates,
       hrRequests: notify.hrRequests === undefined ? prevNotify.hrRequests !== false : !!notify.hrRequests,
       hrTo: hrTo === undefined ? undefined : hrRecipients(hrTo, [], null),
@@ -446,8 +460,14 @@ function hasMailTransport(smtp) {
   return !!smtp.host || ['oauth2_delegated', 'oauth2_ms'].includes(smtp.authMethod);
 }
 
-async function sendMail({ to, subject, text, html, attachments, replyTo, blindCopy = false }) {
-  const { smtp, companyName } = await getMailConfig();
+async function sendMail(message,config=null){
+  return require('./mailHistory').track(message,()=>transmit(message,config));
+}
+async function retryMail(id,topic,uid,recipient){
+  return require('./mailHistory').retry(id,topic,uid,transmit,recipient);
+}
+async function transmit({ to, subject, text, html, attachments, replyTo, blindCopy = false }, config = null) {
+  const { smtp, companyName } = config || await getMailConfig();
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
   if (!oauth && !delegated && !smtp.host) throw HttpError.badRequest('SMTP host is required — save SMTP settings first');
@@ -498,11 +518,13 @@ async function sendMail({ to, subject, text, html, attachments, replyTo, blindCo
   return { sent: true, to: recipients };
 }
 
-async function sendTestEmail(to) {
-  const { notify, smtp, companyName } = await getMailConfig();
+async function sendTestEmail(to, draft) {
+  const config = await getMailConfig();
+  if (draft !== undefined) config.smtp = materializeSmtp(await prepareSmtp(draft));
+  const { notify, smtp, companyName } = config;
   const dest = to || (notify.to && notify.to[0]);
   if (!dest) throw HttpError.badRequest('Provide a recipient email in Recipients, then try again');
-  if (!smtp.host) throw HttpError.badRequest('Save SMTP host first');
+  if (!hasMailTransport(smtp)) throw HttpError.badRequest('SMTP host is required');
   const mail = renderEmail({
     companyName,
     eyebrow: 'SMTP configuration',
@@ -515,12 +537,12 @@ async function sendTestEmail(to) {
     ],
     footerNote: `${companyName} · ITACM notification test`,
   });
-  return sendMail({
+  return sendMail({topic:'test',
     to: dest,
     subject: `[ITACM] SMTP test — ${companyName}`,
     text: mail.text,
     html: mail.html,
-  });
+  }, config);
 }
 
 function itemRows(items, mapFn) {
@@ -531,7 +553,7 @@ async function runAlertDigest() {
   const { smtp, notify, companyName } = await getMailConfig();
   if (!notify.enabled) return { skipped: true, reason: 'notifications disabled' };
   if (!notify.to.length) return { skipped: true, reason: 'no recipients' };
-  if (!smtp.host) return { skipped: true, reason: 'smtp not configured' };
+  if (!hasMailTransport(smtp)) return { skipped: true, reason: 'smtp not configured' };
 
   const dash = await dashboardService.getDashboardStats();
   const a = dash.alerts || {};
@@ -628,7 +650,7 @@ async function runScheduledDigest(now = new Date()) {
 async function notifyHandoverCompleted(receipt) {
   try {
     const { smtp, notify, companyName } = await getMailConfig();
-    if (!notify.enabled || !notify.handoverCompleted || !notify.to.length || !smtp.host) return;
+    if (!notify.enabled || !notify.handoverCompleted || !notify.to.length || !hasMailTransport(smtp)) return;
     const emp = receipt.employee?.fullName || receipt.employee?.email || 'employee';
     const templates = await getEmailTemplates();
     const rendered = renderTemplate(templates.handover_completed, {
@@ -637,7 +659,7 @@ async function notifyHandoverCompleted(receipt) {
       itemCount: String(receipt.itemCount || 0),
       handoverId: String(receipt.handoverId || '—'),
       ackNote: receipt.ackToken
-        ? 'An acknowledgement link was generated for the employee to confirm receipt.'
+        ? 'The employee can confirm receipt in the portal.'
         : '',
       appUrl: appBaseUrl(notify),
     });
@@ -675,8 +697,8 @@ async function sendOwnerTransferEmail({ to, username, credentials }) {
 }
 
 async function getEmailTemplates() {
-  const { rows } = await query('SELECT email_templates FROM app_settings WHERE id = 1');
-  return mergeTemplates(rows[0]?.email_templates || {});
+  const { rows } = await query('SELECT email_templates, language FROM app_settings WHERE id = 1');
+  return mergeTemplates(rows[0]?.email_templates || {}, rows[0]?.language);
 }
 
 async function saveEmailTemplates(body = {}) {
@@ -776,7 +798,7 @@ async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) 
     + `<body style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#1a1a1a;max-width:640px;margin:0 auto;padding:24px">`
     + `${rendered.bodyHtml}</body></html>`;
 
-  await module.exports.sendMail({
+  await module.exports.sendMail({topic:'onboarding',
     to: recipient,
     subject: rendered.subject,
     text: rendered.bodyText,
@@ -849,7 +871,7 @@ async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, 
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({ to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'sla', to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -882,7 +904,7 @@ async function sendTicketResolved({ to, ticketId, ticketNumber, subject, resolut
       csatUrl: csatUrl(base, csatToken), ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({ to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'resolution', to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -904,7 +926,7 @@ async function sendTicketNotification({ to, ticketId, ticketNumber, subject, eve
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({ to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'ticket', to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -938,7 +960,7 @@ async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterNam
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({ to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'ticket', to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -991,7 +1013,7 @@ async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText,
     // stranded blank line; neither should reach the reader.
     const bodyHtml = rendered.bodyHtml.replace(/<p[^>]*>\s*<\/p>/g, '');
     const bodyText = rendered.bodyText.replace(/\n{3,}/g, '\n\n');
-    return await sendMail({ to, subject: rendered.subject, text: bodyText,
+    return await sendMail({topic:'reply', to, subject: rendered.subject, text: bodyText,
       html: templateHtml(bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: [...(logo ? [logo] : []), ...carried], replyTo: await intakeAddress() });
   } catch (err) {
@@ -1064,7 +1086,7 @@ async function sendApprovalDecisionEmail(request, { decision, deciderName } = {}
       appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({ to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'approval', to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined });
   } catch (err) {
@@ -1096,7 +1118,7 @@ async function sendPortalAccessEmail({ to, username, tempPassword, directory = f
     + `<body style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#1a1a1a;max-width:640px;margin:0 auto;padding:24px">`
     + `${rendered.bodyHtml}</body></html>`;
 
-  return sendMail({
+  return sendMail({topic:'access',
     to,
     subject: rendered.subject,
     text: rendered.bodyText,
@@ -1143,7 +1165,7 @@ async function sendHrRequestNotice(request, team = []) {
     const html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
       + '<body style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#1a1a1a;max-width:640px;margin:0 auto;padding:24px">'
       + `${rendered.bodyHtml}</body></html>`;
-    await sendMail({
+    await sendMail({topic:'hr',
       to: recipients,
       blindCopy: recipients.length > 1,
       subject: rendered.subject,
@@ -1157,7 +1179,7 @@ async function sendHrRequestNotice(request, team = []) {
   }
 }
 
-module.exports = {
+module.exports = { retryMail,
   hrRecipients, onboardingRecipients, appBaseUrl, hasMailTransport,
   getMailConfig, saveMailConfig, clearMailConfig, sendTestEmail, runAlertDigest, runScheduledDigest, notifyHandoverCompleted, sendMail,
   getEmailTemplates, saveEmailTemplates, sendOnboardingWelcomeEmail, sendPortalAccessEmail, sendHrRequestNotice,

@@ -1,0 +1,50 @@
+#onboarding-screen {background:var(--background);padding:clamp(12px,3vw,52px);align-items:center;justify-content:center;min-height:100dvh}
+#onboarding-screen .onb-shell {max-width:1260px;min-height:min(830px,90dvh);grid-template-columns:minmax(310px,35%) minmax(0,1fr);border:1px solid var(--outline-variant);border-radius:26px;overflow:hidden;box-shadow:0 20px 70px #11245214}
+#onboarding-screen .onb-aside {background:radial-gradient(ellipse at 85% 34%,#4439a9,transparent 65%),linear-gradient(154deg,#101b3d,#192852);gap:20px;padding:clamp(22px,3vw,44px)}
+#onboarding-screen .onb-main {min-width:0;max-height:91dvh;padding:26px clamp(24px,4vw,64px);gap:16px}
+#onboarding-screen .onb-aside-body {margin:auto 0}
+#onboarding-screen .onb-aside-title {line-height:1.25;color:white}
+#onboarding-screen .onb-showcase {position:relative;width:118%;padding:6px;background:#ffffff33;border:1px solid #ffffff55;border-radius:15px;box-shadow:0 16px 45px #0d123855}
+.onb-showcase img {display:block;width:100%;border-radius:10px}
+#onboarding-screen .onb-steps [hidden],#onboarding-screen[data-phase="choice"] #onb-nav,#onboarding-screen[data-phase="choice"] .onb-progress,#onboarding-screen[data-phase="migrate"] .onb-steps {display:none}
+#onboarding-screen[data-phase="choice"] #ob-tour {display:grid;align-content:center;padding:16px 0}
+#onboarding-screen[data-phase="choice"] .ob-slide-title {font-size:clamp(26px,3vw,40px);line-height:1.22;letter-spacing:-.04em;margin:16px 0 12px;color:var(--on-surface)}
+#onboarding-screen :is(.ob-slide-desc,.onb-sub,.onb-hint) {line-height:1.55;color:var(--on-surface-variant)}
+.ob-choice-grid {display:grid;gap:14px;margin:26px 0}
+.ob-choice-grid button {display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:16px;text-align:start;cursor:pointer;color:var(--on-surface);font:inherit;background:var(--surface);border:1px solid var(--outline-variant);padding:20px;border-radius:18px;transition:border-color .15s}
+.ob-choice-grid button:first-child {background:color-mix(in srgb,var(--primary-container) 7%,var(--surface));border-color:var(--primary-container)}
+.ob-choice-grid button:is(:hover,:focus-visible){border-color:var(--primary-container);box-shadow:0 0 0 3px #6366f125}
+.ob-choice-grid strong {font-size:17px;line-height:1.35}
+.ob-choice-grid small {display:block;line-height:1.5;margin-top:5px;color:var(--on-surface-variant)}
+.ob-choice-grid .ms:first-child {padding:12px;background:var(--surface-low);border-radius:13px}
+.ob-choice-grid button:first-child .ms:first-child {background:#5045d5;color:#fff}
+[dir=rtl] .ob-choice-grid .ms:last-child {transform:scaleX(-1)}
+#onboarding-screen .onb-nav {position:sticky;bottom:-26px;background:var(--surface);padding:16px 0;z-index:2;flex-wrap:wrap}
+#onboarding-screen .onb-h1 {line-height:1.27;margin-bottom:12px}
+#onboarding-screen .onb-field input {background:var(--surface-low);color:var(--on-surface);min-width:0;max-width:100%}
+#onboarding-screen .onb-field {line-height:1.5;min-width:0}
+.ob-review,#onboarding-screen .ob-desk {display:flex;align-items:center;gap:12px;background:var(--surface-low);color:var(--on-surface);padding:16px;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}
+.ob-review p {font-size:13px;line-height:1.55;margin:6px 0 0}
+.ob-desk .ms {margin-inline-start:auto}
+#onboarding-screen #ob-tpl-cards {grid-template-columns:repeat(2,minmax(0,1fr));max-height:38dvh;overflow:auto;padding:5px}
+#onboarding-screen .ob-tpl-card {background:var(--surface-low);color:var(--on-surface);min-width:0}
+#onboarding-screen .ob-tpl-card.selected {outline:2px solid var(--primary-container)}
+#onboarding-screen .ob-tpl-card-body {min-width:0;overflow-wrap:anywhere}
+@media(max-width:870px){
+ #onboarding-screen {padding:0;display:block}
+ #onboarding-screen.hidden {display:none!important}
+ #onboarding-screen .onb-shell {display:block;min-height:100dvh;border:none;border-radius:0}
+ #onboarding-screen .onb-aside {display:block;padding:14px 20px}
+ #onboarding-screen .onb-aside>*:not(.onb-brand) {display:none}
+ #onboarding-screen .onb-main {padding:16px;max-height:none;overflow:visible}
+ #onboarding-screen .onb-nav {bottom:0}
+ #onboarding-screen .onb-topbar {gap:8px;flex-wrap:wrap}
+ #onboarding-screen #ob-tour {overflow:visible}
+ .ob-choice-grid button {padding:15px;gap:10px}
+ .ob-choice-grid .ms:first-child {padding:8px}
+}
+@media(max-width:520px){
+ #onboarding-screen #ob-tpl-cards {grid-template-columns:minmax(0,1fr)}
+ #onboarding-screen .onb-nav .btn {flex:1;white-space:normal;height:auto}
+ #onboarding-screen .onb-form {max-width:100%;min-width:0}
+}

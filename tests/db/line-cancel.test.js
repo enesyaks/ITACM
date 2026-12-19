@@ -21,6 +21,26 @@ test('mobile line cancellation', db.skipReason ? { skip: db.skipReason } : {}, a
   const { query } = require('../../src/providers/postgres/pool');
   const lineService = require('../../src/providers/postgres/lineService');
 
+  await t.test('confidential SIM codes, atomic transfer, and one reminder per deadline', async () => {
+    const one=await db.makeEmployee(), two=await db.makeEmployee();
+    const end=new Date(Date.now()+7*86400000).toISOString().slice(0,10);
+    const line=await lineService.createLine({phoneNumber:'5551234567',puk:'01234567',simSerial:'iccid1',commitmentEnd:end});
+    assert.equal(line.pukCipher,undefined);
+    assert.equal((await lineService.revealPuk(line.id)).puk,'01234567');
+    assert.equal((await lineService.listLines({search:'iccid1'},false)).length,0);
+    assert.equal((await lineService.listLines({search:'iccid1'}))[0].commitmentEnd,end);
+    await lineService.updateLine(line.id,{simSerial:'iccid2'});
+    assert.equal((await lineService.revealPuk(line.id)).puk,null);
+    await lineService.assignLine(line.id,one.id,db.IT_USER);
+    await lineService.transferLine(line.id,one.id,two.id,db.IT_USER);
+    await assert.rejects(lineService.transferLine(line.id,one.id,two.id,db.IT_USER),/changed/);
+    await assert.rejects(lineService.unassignLine(line.id,db.IT_USER,one.id),/holder changed/);
+    assert.equal((await lineService.lineHistory(line.id)).length,3);
+    await lineService.notifyExpiring();
+    await lineService.notifyExpiring();
+    assert.equal((await query("SELECT id FROM notifications WHERE type='line_commitment' AND link=$1",['#/lines?line='+line.id])).rowCount,1);
+  });
+
   async function assignedLine() {
     const emp = await db.makeEmployee();
     const line = await db.makeLine();

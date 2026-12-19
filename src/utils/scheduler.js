@@ -34,9 +34,13 @@ function start() {
     notificationService.runScheduledDigest().catch((err) => {
       console.warn('[scheduler] digest tick failed:', err.message);
     });
+    if(ticks%1440===0)require('../providers/postgres/storageHealth').scan().catch(err=>console.warn('[storage] scan',err.message));
+    if(ticks%5===0)require('../providers/postgres/storageHealth').sample().catch(err=>console.warn('[storage]',err.message));
     backupService.runIfDue().catch((err) => {
       console.warn('[scheduler] backup tick failed:', err.message);
     });
+    if (ticks % 60 === 0) require('../providers/postgres/lineService').notifyExpiring()
+      .catch(err=>console.warn('[scheduler] mobile line reminders:',err.message));
     require('../providers/postgres/exitPlan').runDue().catch(err => console.warn('[scheduler] exits:',err.message));
     approvalService.retryWaitingTickets().catch(err => console.warn('[scheduler] approval routing:', err.message));
     ticketService.sweepSlaBreaches()
@@ -44,8 +48,14 @@ function start() {
       .catch((err) => { console.warn('[scheduler] SLA sweep failed:', err.message); });
     require('../providers/postgres/importService').drainQueue()
       .catch(err=>console.warn('[scheduler] imports:',err.message));
+    require('../providers/postgres/verificationService').sweep()
+      .catch(err => console.warn('[verification]',err.message))
+      .then(()=>require('../providers/postgres/verificationMail').drain())
+      .catch(err => console.warn('[verification mail]',err.message));
     ticks += 1;
     if (ticks === 1 || ticks % 5 === 0) {
+      require('../providers/postgres/verificationService').remind(null)
+        .catch(err => console.warn('[receipt reminder]',err.message));
       require('../providers/postgres/operationsService').run()
         .catch(err=>console.warn('[scheduler] operations:',err.message));
     }

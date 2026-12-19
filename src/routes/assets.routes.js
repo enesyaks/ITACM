@@ -156,6 +156,14 @@ router.get('/:id', asyncHandler(async (req, res) => {
   }
   const asset = await assetService.getAsset(req.params.id);
   assertAssetInScope(caps, asset);
+  if(asset.status==='Reserved' && await permissionService.checkPermission(req.user,'onboarding','read')){
+    const {rows}=await require('../providers/postgres/pool').query(`
+      SELECT e.full_name AS "fullName",o.start_date::text AS "startDate"
+      FROM onboarding_items i JOIN employee_onboardings o ON o.id=i.onboarding_id
+      JOIN employees e ON e.id=o.employee_id
+      WHERE i.asset_id=$1 AND o.status='scheduled' LIMIT 1`,[asset.id]);
+    asset.reservation=rows[0]||null;
+  }
   res.json({ success: true, data: await redactCosts(req.user, 'asset', asset) });
 }));
 

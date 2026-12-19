@@ -3,7 +3,9 @@
  * Missing keys fall back to DEFAULT_EMAIL_TEMPLATES.
  */
 
+const {verificationTemplate,keys:verificationKeys} = require('./verificationTemplates');
 const TEMPLATE_KEYS = [
+  ...verificationKeys,
   'onboarding_welcome', 'portal_access', 'hr_onboard_request', 'hr_offboard_request',
   'handover_completed', 'alert_digest', 'owner_transfer',
   'ticket_ack', 'ticket_update', 'ticket_reply', 'ticket_resolved', 'sla_breach',
@@ -358,10 +360,17 @@ function getDefaultTemplate(key) {
   return { subject: d.subject, bodyHtml: d.bodyHtml, bodyText: d.bodyText };
 }
 
-function mergeTemplates(stored) {
+for (const key of verificationKeys) {
+  const {label,placeholders,...tpl} = verificationTemplate(key,'en');
+  DEFAULT_EMAIL_TEMPLATES[key] = tpl;
+  TEMPLATE_LABELS[key] = label;
+  TEMPLATE_PLACEHOLDERS[key] = placeholders;
+}
+
+function mergeTemplates(stored, language) {
   const out = {};
   for (const key of TEMPLATE_KEYS) {
-    const def = getDefaultTemplate(key);
+    const def = verificationTemplate(key,language) || getDefaultTemplate(key);
     const raw = stored && typeof stored === 'object' ? stored[key] : null;
     out[key] = {
       subject: String((raw && raw.subject) || def.subject).slice(0, 200),
@@ -370,7 +379,7 @@ function mergeTemplates(stored) {
       isCustom: !!(raw && (raw.subject || raw.bodyHtml || raw.bodyText)),
       // Shipped with the payload so the editor lists whatever the server
       // supports instead of a copy of this list that drifts out of sync.
-      label: TEMPLATE_LABELS[key] || key,
+      label: def.label || TEMPLATE_LABELS[key] || key,
       placeholders: TEMPLATE_PLACEHOLDERS[key] || PLACEHOLDERS,
     };
   }

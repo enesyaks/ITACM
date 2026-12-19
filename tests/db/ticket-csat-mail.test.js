@@ -79,7 +79,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
   await t.test('cancelled is news: nobody should be left waiting', async () => {
     updates.length = 0;
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'cancelled' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'cancelled', resolutionNote:'Duplicate request' }, ACTOR);
     await settle();
     assert.equal(updates.length, 1);
     assert.equal(updates[0].event, 'cancelled');

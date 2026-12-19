@@ -2094,12 +2094,13 @@ async function toolOpsSorgula(args, ctx) {
     }
     const lineStatus = ['Active', 'Suspended', 'Cancelled'].includes(status) ? status : undefined;
     const scanLimit = countOnly ? 5000 : Math.max(limit, 500);
+    const canSeeSim = await services().permissionService.checkPermission(ctx.user,'line','view_confidential');
     const items = await lineService.listLines({
       status: lineStatus,
       employeeId,
       search,
       limit: scanLimit,
-    });
+    },canSeeSim);
     const total = items.length;
     const noun = emp
       ? tr(lang, 'lineNounEmployee', { name: emp.fullName })
@@ -2113,7 +2114,7 @@ async function toolOpsSorgula(args, ctx) {
           l.phoneNumber || '',
           l.operator || '',
           l.plan || '',
-          l.simSerial || '',
+          canSeeSim ? l.simSerial || '' : '',
           l.status || '',
           l.currentEmployeeName || '',
         ]),
@@ -2142,7 +2143,7 @@ async function toolOpsSorgula(args, ctx) {
         subtitle: [
           l.operator,
           l.plan,
-          l.currentEmployeeName || (l.status === 'Active' ? tr(lang, 'lineFree') : null),
+          l.currentEmployeeName || l.reservedName || (l.status === 'Active' && !l.reservedForEmployeeId ? tr(lang, 'lineFree') : null),
         ].filter(Boolean).join(' · '),
         tags: [l.status].filter(Boolean),
         href: `#/lines?search=${encodeURIComponent(l.phoneNumber || '')}`,

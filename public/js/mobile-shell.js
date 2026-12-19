@@ -22,19 +22,60 @@ function parseScannedAssetCode(raw) {
   return (m ? m[1] : s).trim();
 }
 
-async function lookupAssetByScan(raw) {
-  const needle = parseScannedAssetCode(raw);
-  if (!needle) return null;
-  const res = await api(`/assets?search=${encodeURIComponent(needle)}&limit=30`);
-  const items = (res && res.items) || [];
-  const up = needle.toUpperCase();
-  const exact = items.find((a) =>
-    String(a.assetTag || '').toUpperCase() === up
-    || String(a.serialNumber || '').toUpperCase() === up
-    || String(a.qrCodeString || '') === String(raw).trim()
-  );
-  return exact || items[0] || null;
+// The scan itself is read-only. A deliberate click transfers one asset
+// to the live basket, or to the next handover render in this session.
+let scannedTransfer = null;
+function takeScannedTransfer(){
+  const pending=scannedTransfer;
+  scannedTransfer=null;
+  return pending && pending.session===Auth.token && pending.until>Date.now()?pending.asset:null;
 }
+
+function canReserveScan(){
+  return Auth.canIam('onboarding','read') && Auth.canIam('onboarding','update');
+}
+
+async function reserveScans(assets,lines=[],afterSave=null,employeeId=null){
+  const list=[];
+  const session=Auth.token;
+  for(let offset=0;;offset+=200){
+    const res=await api('/onboardings?status=scheduled&limit=200&offset='+offset+(employeeId?'&employeeId='+encodeURIComponent(employeeId):''));
+    if(session!==Auth.token)return;
+    const page=Array.isArray(res)?res:res.items||[];
+    list.push(...page.filter(o=>o.employee?.status==='Active'));
+    if(page.length<200)break;
+  }
+  if(!list.length){toast(t('vf.noHire'),'warning');return;}
+  const names=list.map(o=>({value:o.id,label:[o.employee?.fullName||o.employeeName,o.employee?.department,o.employee?.email,fmtDate(o.startDate)].filter(Boolean).join(' · ')}));
+  formModal({title:t('vf.hire'),fields:[
+    {type:'html',full:true,html:`<div class="vf-reserve-list">${[...assets,...lines].map(i=>`<div>${esc(i.label)}</div>`).join('')}</div>`},
+    ...(names.length>6?[{type:'html',full:true,html:`<div class="search-box"><span class="ms">search</span><input type="search" data-hire-query placeholder="${esc(t('common.searchEmployee'))}"></div>`}]:[]),
+    {name:'onboarding',full:true,type:'select',label:t('handover.selectEmployee'),required:true,
+      value:employeeId && names.length===1?names[0].value:'',options:[{value:'',label:'—'},...names]},
+  ],submitLabel:t('onb.reserveSelected'),onMount(ov,form){
+    const filter=form.querySelector('[data-hire-query]');
+    if(filter)filter.oninput=()=>{
+      const hits=names.filter(n=>n.label.toLocaleLowerCase(i18nLang()).includes(filter.value.trim().toLocaleLowerCase(i18nLang())));
+      form.elements.onboarding.replaceChildren(new Option(hits.length?'—':t('common.noMatches'),''),...hits.map(n=>new Option(n.label,n.value)));
+    };
+  },async onSubmit(d){
+    await api('/onboardings/'+encodeURIComponent(d.onboarding)+'/items',{method:'POST',body:{
+      assets:assets.map(({assetId,conditionNote})=>({assetId,conditionNote})),
+      lines:lines.map(({lineId,conditionNote})=>({lineId,conditionNote}))
+    }});
+    toast(t('onb.reservedOk'),'success');
+    afterSave?.();
+  }});
+}
+
+async function lookupAssetByScan(raw) {
+  const code=parseScannedAssetCode(raw);
+  if(!code) return null;
+  const res=await api('/assets?scanCode='+encodeURIComponent(code)+'&limit=2');
+  if(res.items?.length>1) throw new Error(t('vf.ambiguous'));
+  return res.items?.[0] || null;
+}
+
 
 async function resolveScannedAsset(raw) {
   try {
@@ -53,6 +94,11 @@ function showQuickAssetCard(asset) {
   if (!asset) return;
   const canEdit = Auth.canIamOp('asset', 'update');
   const emp = asset.currentEmployee;
+  const available=asset.status==='In Stock' && !emp && !asset.currentEmployeeId && !['Network','Server'].includes(asset.category);
+  const cart=document.querySelector('[data-scan-basket]');
+  const inCart=!!cart?.hasAsset?.(asset.id);
+  const canAdd=available && Auth.canIam('handover','create') && Auth.canIam('handover','read');
+  const canReserve=available && canReserveScan() && !inCart;
   const specs = asset.specs || {};
   const specsLine = [specs.cpu, specs.ram, specs.storage].filter(Boolean).join(' · ');
 
@@ -74,6 +120,10 @@ function showQuickAssetCard(asset) {
           <div><span class="qs-label">${esc(t('qs.assignedTo'))}</span><div>${emp ? esc(emp.fullName) : '—'}</div></div>
           <div><span class="qs-label">MAC</span><div class="mono">${esc(asset.macEthernet || asset.macWifi || '—')}</div></div>
         </div>
+        ${canAdd||canReserve?`<div class="qs-delivery">
+          ${canAdd?`<button class="btn btn-primary" id="qs-basket" ${inCart?'disabled':''}><span class="ms">add_shopping_cart</span> ${esc(t(inCart?'vf.inCart':'vf.addCart'))}</button>`:''}
+          ${canReserve?`<button class="btn btn-outline" id="qs-hire"><span class="ms">person_add</span> ${esc(t('vf.hire'))}</button>`:''}
+        </div>`:''}
       </div>`,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
@@ -82,6 +132,18 @@ function showQuickAssetCard(asset) {
       ${canEdit && (asset.status === 'In Stock' || asset.status === 'Assigned')
         ? `<button class="btn btn-primary" id="qs-repair"><span class="ms">build</span> ${esc(t('common.repair'))}</button>` : ''}`,
     onMount(overlay) {
+      $('#qs-basket',overlay)?.addEventListener('click',()=>{
+        closeModal();
+        if(cart?.isConnected && cart.addAsset) cart.addAsset(asset);
+        else {
+          scannedTransfer={session:Auth.token,asset,until:Date.now()+30000};
+          location.hash='#/handover';
+        }
+      });
+      $('#qs-hire',overlay)?.addEventListener('click',()=>{
+        closeModal();
+        reserveScans([{assetId:asset.id,label:[asset.assetTag,asset.brand,asset.model].join(' · ')}],[],()=>cart?.refreshStock?.()).catch(err=>toast(err.message,'error'));
+      });
       $('#qs-detail', overlay).addEventListener('click', () => {
         closeModal();
         if (typeof showAssetDetail === 'function') showAssetDetail(asset.id);

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="ITACM · IT Asset Control Pro">
+ <defs>
+  <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#0c1831"/><stop offset=".65" stop-color="#1b2654"/><stop offset="1" stop-color="#4239ab"/></linearGradient>
+  <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.1" fill="#bbccff" opacity=".28"/></pattern>
+  <pattern id="barcode" width="19" height="40" patternUnits="userSpaceOnUse"><path d="M1 0v40m4 0V0m10 0v40" stroke="#182c4f" stroke-width="2"/><path d="M10 0v40" stroke="#182c4f" stroke-width="4"/></pattern>
+ </defs>
+ <rect width="1200" height="300" fill="url(#bg)" rx="24"/>
+ <path d="M555 0H1176Q1200 0 1200 24V276Q1200 300 1176 300H555Z" fill="url(#dots)"/>
+ <g fill="none" stroke="#92afff" opacity=".22">
+  <circle cx="921" cy="161" r="143"/><circle cx="921" cy="161" r="193"/><circle cx="921" cy="161" r="248"/>
+ </g>
+ <g font-family="Arial, Helvetica, sans-serif">
+  <g transform="translate(66 79)">
+   <rect width="98" height="98" rx="26" fill="#78eed7"/>
+   <path d="M22 30l27-14 27 14v36L49 82 22 66Z M22 30l27 16 27-16M49 46v36M36 23l27 15v13" stroke="#10213d" fill="none" stroke-linejoin="round" stroke-width="5"/>
+  </g>
+  <text x="190" y="165" font-size="111" letter-spacing="-5" font-weight="bold" fill="white">ITACM</text>
+  <text x="69" y="227" font-size="22" letter-spacing="5" font-weight="bold" fill="#b8c9ee">IT ASSET CONTROL PRO</text>
+  <g transform="rotate(-9 888 156)">
+   <rect x="738" y="57" width="318" height="193" rx="20" fill="#7776fa"/>
+   <rect x="755" y="74" width="318" height="193" rx="20" fill="#111a39" opacity=".55"/>
+   <rect x="748" y="67" width="318" height="193" rx="20" fill="#fafcff"/>
+   <text x="779" y="120" fill="#1b2654" font-size="28" font-weight="bold">IT-1048</text>
+   <path d="M780 143h218" stroke="#c1c9e4" stroke-width="8" stroke-linecap="round"/>
+   <rect x="779" y="170" width="250" height="55" fill="url(#barcode)"/>
+  </g>
+  <circle cx="1041" cy="73" r="45" fill="#78eed7" stroke="#28347b" stroke-width="7"/>
+  <path d="M1022 73l13 13 25-28" stroke="#10213d" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+ </g>
+</svg>

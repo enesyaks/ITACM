@@ -25,13 +25,45 @@ async function currentEmployee(req) {
 
 router.use(authenticate);
 
+const verification = require('../providers/postgres/verificationService');
+router.get('/verification', asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.mine(req.user)});
+}));
+router.post('/verification/:id', asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.answer(req.params.id,req.body,req.user,req.ip)});
+}));
+
+router.get('/branding', asyncHandler(async (req, res) => {
+  const { portalBrand } = require('../providers/postgres/companyService');
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ success: true, data: await portalBrand(req.user.email) });
+}));
+
 /* --- In-app notifications (bell). Any signed-in user has their own feed. --- */
+const manageMail=require('../middleware/auth').requirePermission('integration','manage');
+router.get('/mail-history',manageMail,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await require('../providers/postgres/mailHistory').list()});
+}));
+router.post('/mail-history/:id/retry',manageMail,asyncHandler(async(req,res)=>{
+  await require('../providers/postgres/notificationService').retryMail(req.params.id,req.body?.topic,req.user.uid,req.body?.recipient);
+  res.json({success:true,data:true});
+}));
+router.get('/notifications/stream',asyncHandler(require('../providers/postgres/inboxStream').open));
+router.put('/notifications/preferences',asyncHandler(async(req,res)=>{
+  const muted=req.body?.muted;
+  if(!Array.isArray(muted)||muted.length>100||muted.some(x=>typeof x!=='string'||x.length>100))throw HttpError.badRequest('Invalid preferences');
+  await query(`INSERT INTO inbox_preferences(user_id,muted) VALUES($1,$2)
+    ON CONFLICT(user_id) DO UPDATE SET muted=excluded.muted`,[req.user.uid,[...new Set(muted)]]);
+  res.json({success:true,data:true});
+}));
 router.get('/notifications', asyncHandler(async (req, res) => {
-  const [items, unread] = await Promise.all([
-    inappService.listForUser(req.user.uid, { limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
+  const [items, unread, prefs] = await Promise.all([
+    inappService.listForUser(req.user.uid, { type:req.query.type?String(req.query.type):null,limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
     inappService.unreadCount(req.user.uid),
+    query(`SELECT muted FROM inbox_preferences WHERE user_id=$1`,[req.user.uid]),
   ]);
-  res.json({ success: true, data: { items, unread } });
+  res.json({ success: true, data: { items, unread, muted:prefs.rows[0]?.muted||[],
+    types:req.query.limit==='1'?[]:(await query('SELECT DISTINCT type FROM notifications WHERE user_id=$1 ORDER BY type',[req.user.uid])).rows.map(r=>r.type) } });
 }));
 router.post('/notifications/read-all', asyncHandler(async (req, res) => {
   res.json({ success: true, data: await inappService.markAllRead(req.user.uid) });

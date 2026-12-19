@@ -413,6 +413,9 @@ CREATE TABLE IF NOT EXISTS mobile_lines (
   operator              TEXT,
   plan                  TEXT,
   sim_serial            TEXT,
+  commitment_end        DATE,
+  commitment_notified   DATE,
+  puk_cipher            TEXT,
   monthly_cost          NUMERIC(10, 2),
   status                TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Suspended', 'Cancelled')),
   current_employee_id   UUID REFERENCES employees(id),
@@ -1256,3 +1259,85 @@ ALTER TABLE handovers ADD CONSTRAINT handovers_document_type_check
 
 -- Cumulative completed waits. Prior deadlines are preserved as recorded.
 ALTER TABLE tickets ADD COLUMN IF NOT EXISTS sla_pause_ms BIGINT NOT NULL DEFAULT 0 CHECK (sla_pause_ms >= 0);
+
+-- Portal acknowledgements share the existing receipt, never its bearer URL.
+ALTER TABLE handovers ADD COLUMN IF NOT EXISTS disputed_at timestamptz;
+ALTER TABLE handovers ADD COLUMN IF NOT EXISTS dispute_reason text;
+ALTER TABLE handovers ADD COLUMN IF NOT EXISTS response_user uuid;
+ALTER TABLE handovers ADD COLUMN IF NOT EXISTS review_ticket uuid;
+CREATE TABLE IF NOT EXISTS verification_plans (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  department text,
+  months int NOT NULL,
+ next_run timestamptz,
+  created_by uuid NOT NULL,
+  created_at timestamptz DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS verification_rounds (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  plan_id uuid NOT NULL REFERENCES verification_plans,
+ started timestamptz NOT NULL DEFAULT now(),
+  due timestamptz NOT NULL DEFAULT now()+interval '14 days',
+ reminded boolean DEFAULT false,
+  escalated boolean DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS verification_items (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  round_id uuid NOT NULL REFERENCES verification_rounds,
+ employee_id uuid NOT NULL,
+  kind text NOT NULL,
+  item_id uuid NOT NULL,
+  label text NOT NULL,
+ result text CHECK(result IN ('held','missing','damaged','returned')),
+  note text,
+ answered timestamptz,
+  response_user uuid,
+  review_ticket uuid
+);
+CREATE INDEX IF NOT EXISTS verification_round_items ON verification_items(round_id);
+CREATE UNIQUE INDEX IF NOT EXISTS verification_open ON verification_items(kind,item_id) WHERE result IS NULL;
+CREATE INDEX IF NOT EXISTS verification_employee ON verification_items(employee_id,answered);
+CREATE OR REPLACE FUNCTION retire_verification() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF TG_OP='UPDATE' AND OLD.current_employee_id IS NOT DISTINCT FROM NEW.current_employee_id THEN RETURN NEW; END IF;
+ UPDATE verification_items SET result='returned', answered=now()
+ WHERE kind=TG_TABLE_NAME AND item_id=OLD.id AND result IS NULL;
+ IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS retire_asset_check ON assets;
+CREATE TRIGGER retire_asset_check AFTER UPDATE OF current_employee_id OR DELETE ON assets FOR EACH ROW EXECUTE FUNCTION retire_verification();
+DROP TRIGGER IF EXISTS retire_line_check ON mobile_lines;
+CREATE TRIGGER retire_line_check AFTER UPDATE OF current_employee_id OR DELETE ON mobile_lines FOR EACH ROW EXECUTE FUNCTION retire_verification();
+
+ALTER TABLE verification_plans ADD COLUMN IF NOT EXISTS channel text NOT NULL DEFAULT 'app'
+  CHECK(channel IN ('app','email','both'));
+
+-- Enqueue in the transaction that changes the receipt. Covers portal and link decisions.
+CREATE TABLE IF NOT EXISTS verification_mail (
+  event text NOT NULL,
+  source_id uuid NOT NULL,
+  recipient uuid NOT NULL,
+  attempts integer NOT NULL DEFAULT 0,
+  ready_at timestamptz DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (event,source_id,recipient)
+);
+CREATE OR REPLACE FUNCTION queue_receipt_mail() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE kind text;
+BEGIN
+  IF TG_OP='INSERT' AND NEW.ack_token IS NOT NULL THEN kind='handover_confirm';
+  ELSIF TG_OP='UPDATE' AND NEW.ack_at IS NOT NULL AND OLD.ack_at IS NULL THEN kind='handover_accepted';
+  ELSIF TG_OP='UPDATE' AND NEW.disputed_at IS NOT NULL AND OLD.disputed_at IS NULL THEN kind='handover_disputed';
+  ELSE RETURN NEW;
+  END IF;
+  INSERT INTO verification_mail(event,source_id,recipient)
+  SELECT kind,NEW.id,NEW.employee_id FROM app_settings WHERE id=1
+    AND notify_json->>'enabled'='true'
+    AND notify_json->>(CASE WHEN kind='handover_confirm' THEN 'receiptInvite' ELSE 'receiptResults' END)='true'
+  ON CONFLICT DO NOTHING;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS receipt_mail ON handovers;
+CREATE TRIGGER receipt_mail AFTER INSERT OR UPDATE OF ack_at,disputed_at ON handovers
+FOR EACH ROW EXECUTE FUNCTION queue_receipt_mail();

@@ -712,7 +712,7 @@ async function updateAsset(assetId, body, itUser) {
       await syncAssetParents(t, assetId, parentIds);
     }
 
-    await writeUpdateHistory(t, current, updatedRow, data, licenseIds, itUser, saleMeta);
+    await writeUpdateHistory(t, current, updatedRow, data, licenseIds, itUser, saleMeta,body.batchReason);
 
     const { rows: full } = await t.query(`${ASSET_SELECT} WHERE a.id = $1`, [assetId]);
     const lifecycles = resolveLifecycles(
@@ -722,7 +722,7 @@ async function updateAsset(assetId, body, itUser) {
   });
 }
 
-async function writeUpdateHistory(t, before, after, patch, licenseIds, itUser, saleMeta = null) {
+async function writeUpdateHistory(t, before, after, patch, licenseIds, itUser, saleMeta = null,batchReason) {
   const isInfra = INFRA_CATEGORIES.has(after.category);
   const historyEvents = [];
 
@@ -857,7 +857,7 @@ async function writeUpdateHistory(t, before, after, patch, licenseIds, itUser, s
       assetId: after.id,
       assetTag: after.asset_tag,
       actionType: ev.actionType,
-      notes: ev.notes,
+      notes:batchReason?[ev.notes,String(batchReason).trim().slice(0,600)].filter(Boolean).join(' · '):ev.notes,
       employeeId: ev.employeeId,
       employeeName: ev.employeeName,
       itUser,
@@ -885,7 +885,7 @@ function assetOrderBySql(sort, order) {
 
 async function listAssets({
   status, category, categories, employeeId, responsibleEmployeeId,
-  infraRole, search, location, companyId, sort, order, limit = 100, offset = 0,
+  infraRole, search, scanCode, location, companyId, sort, order, limit = 100, offset = 0,
 } = {}) {
   const where = [];
   const params = [];
@@ -943,6 +943,13 @@ async function listAssets({
       params.push(real);
       where.push(`a.company_id = ANY($${params.length}::uuid[])`);
     }
+  }
+  if (scanCode !== undefined) {
+    if (typeof scanCode!=='string' || !scanCode.trim() || scanCode.length>512) throw HttpError.badRequest('Invalid scan code');
+    params.push(scanCode.trim());
+    const code=`upper($${params.length}::text)`;
+    where.push(`(${code} IN (upper(a.asset_tag),upper(a.serial_number),upper(a.imei),upper(a.imei2),
+      upper(a.qr_code_string)) OR upper(a.qr_code_string)='ITACPRO|ASSET|'||${code})`);
   }
   if (search) {
     params.push(`%${search}%`);
@@ -1009,10 +1016,10 @@ async function getAsset(assetId) {
   return { ...mapAssetRow(rows[0], lifecycles), history: mapRows(history.rows) };
 }
 
-async function returnAsset(assetId, { conditionNote } = {}, itUser) {
+async function returnAsset(assetId, { conditionNote } = {}, itUser, transaction) {
   if (!isUuid(assetId)) throw HttpError.notFound(`Asset ${assetId} not found`);
 
-  return withTransaction(async (t) => {
+  const run = async (t) => {
     const { rows } = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [assetId]);
     const asset = rows[0];
     if (!asset) throw HttpError.notFound(`Asset ${assetId} not found`);
@@ -1038,7 +1045,8 @@ async function returnAsset(assetId, { conditionNote } = {}, itUser) {
     );
 
     return { id: assetId, assetTag: asset.asset_tag, status: 'In Stock' };
-  });
+  };
+  return transaction ? run(transaction) : withTransaction(run);
 }
 
 module.exports = {

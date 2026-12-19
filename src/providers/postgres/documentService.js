@@ -1,5 +1,5 @@
 /** Handover & maintenance document archive (filesystem + legacy BYTEA). */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 const docStorage = require('../../utils/docStorage');
@@ -12,9 +12,32 @@ function loadBuffer(row) {
   return row.content || null;
 }
 
-async function saveDocument({
+// Serialize only the same employee, receipt and document class. Never compare
+// filenames, extracted text or page images. Different bytes are distinct evidence.
+async function saveDocument(input) {
+  const {employeeId,handoverId,kind,buffer}=input;
+  if(!isUuid(employeeId)||!buffer)return insertDocument(input,query);
+  return withTransaction(async c=>{
+    if(handoverId && (!isUuid(handoverId) || !(await c.query('SELECT 1 FROM handovers WHERE id=$1 AND employee_id=$2',[handoverId,employeeId])).rowCount))
+      throw HttpError.badRequest('Receipt does not belong to this employee');
+    const args=[employeeId,handoverId||null,kind||'scan',buffer.length];
+    await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[JSON.stringify(args).toLowerCase()]);
+    const {rows}=await c.query(`SELECT id,storage_path,filename,created_at FROM handover_documents
+      WHERE employee_id=$1 AND handover_id IS NOT DISTINCT FROM $2::uuid AND kind=$3 AND byte_size=$4`,args);
+    for(const row of rows){
+      const existing=loadBuffer(row.storage_path?row:(await c.query('SELECT content FROM handover_documents WHERE id=$1',[row.id])).rows[0]||{});
+      if(existing && existing.equals(buffer)){
+        const {buffer:ignored,...meta}=input;
+        return {...meta,id:row.id,filename:row.filename,createdAt:row.created_at,byteSize:buffer.length,duplicate:true};
+      }
+    }
+    return insertDocument(input,c.query.bind(c));
+  });
+}
+
+async function insertDocument({
   handoverId, employeeId, employeeName, kind, filename, mime, buffer, uploadedBy, uploadedByName,
-}) {
+},query) {
   if (!employeeId || !filename || !buffer) {
     throw HttpError.badRequest('employeeId, filename and file content are required');
   }

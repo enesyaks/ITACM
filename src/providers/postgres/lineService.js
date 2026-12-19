@@ -3,17 +3,34 @@ const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 
+const {encryptSecret,decryptSecret} = require('../../utils/secretCrypto');
+
+function publicLine(row) {
+  const {puk_cipher,commitment_notified,...line}=row;
+  return mapRow(line);
+}
+
 const STATUSES = ['Active', 'Suspended', 'Cancelled'];
 
 function sanitize(body, { partial = false } = {}) {
   const { phoneNumber, operator, plan, simSerial, monthlyCost, status, notes, companyId } = body || {};
-  if (!partial && (!phoneNumber || !String(phoneNumber).trim())) {
+  if ((!partial || phoneNumber !== undefined) && (typeof phoneNumber !== 'string' || !phoneNumber.trim())) {
     throw HttpError.badRequest('phoneNumber is required');
   }
   if (status !== undefined && !STATUSES.includes(status)) {
     throw HttpError.badRequest(`status must be one of: ${STATUSES.join(', ')}`);
   }
   const data = {};
+  if (body?.commitmentEnd !== undefined) {
+    const end=body.commitmentEnd || null;
+    if (end && (!/^\d{4}-\d{2}-\d{2}$/.test(end) || !Number.isFinite(Date.parse(end)) ||
+      new Date(end).toISOString().slice(0,10)!==end)) throw HttpError.badRequest('Invalid commitment end date');
+    data.commitment_end=end;
+  }
+  if (body?.puk !== undefined && body.puk !== '') {
+    if (body.puk!==null && (typeof body.puk!=='string' || !/^\d{8}$/.test(body.puk))) throw HttpError.badRequest('PUK must contain 8 digits');
+    data.puk_cipher=body.puk===null ? null : encryptSecret(body.puk);
+  }
   if (phoneNumber !== undefined) data.phone_number = String(phoneNumber).trim();
   if (operator !== undefined) data.operator = operator ? String(operator).trim() : null;
   if (plan !== undefined) data.plan = plan ? String(plan).trim() : null;
@@ -50,7 +67,7 @@ async function assertSimSerialAvailable(simSerial, { excludeId } = {}) {
   }
 }
 
-async function listLines({ status, employeeId, search, companyId, limit = 500, offset = 0 } = {}) {
+async function listLines({ status, employeeId, search, companyId, limit = 500, offset = 0 } = {}, allowSimSearch = true) {
   const where = [];
   const params = [];
   if (status) { params.push(status); where.push(`status = $${params.length}`); }
@@ -66,18 +83,21 @@ async function listLines({ status, employeeId, search, companyId, limit = 500, o
   if (search) {
     params.push(`%${search}%`);
     where.push(`(phone_number ILIKE $${params.length} OR operator ILIKE $${params.length}
-      OR plan ILIKE $${params.length} OR sim_serial ILIKE $${params.length}
+      OR plan ILIKE $${params.length} ${allowSimSearch ? 'OR sim_serial ILIKE $'+params.length : ''}
       OR current_employee_name ILIKE $${params.length})`);
   }
   const pageSize = Number.isSafeInteger(Number(limit)) && Number(limit)>0 ? Math.min(Number(limit),5000) : 500;
   params.push(pageSize, Number.isSafeInteger(Number(offset)) && Number(offset)>0 ? Number(offset) : 0);
   const { rows } = await query(
-    `SELECT mobile_lines.*,
+    `SELECT id,phone_number,operator,plan,sim_serial,monthly_cost,status,current_employee_id,current_employee_name,
+            reserved_for_employee_id,notes,created_at,updated_at,company_id,commitment_end::text AS commitment_end,
+            (SELECT e.department FROM employees e WHERE e.id=coalesce(current_employee_id,reserved_for_employee_id)) AS department,
+            (SELECT e.full_name FROM employees e WHERE e.id=reserved_for_employee_id) AS reserved_name,
             (SELECT c.name FROM companies c WHERE c.id = mobile_lines.company_id) AS company_name
        FROM mobile_lines ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
       ORDER BY phone_number,id LIMIT $${params.length-1} OFFSET $${params.length}`, params
   );
-  return rows.map(mapRow);
+  return rows.map(publicLine);
 }
 
 async function createLine(body) {
@@ -89,16 +109,25 @@ async function createLine(body) {
   await assertSimSerialAvailable(d.sim_serial);
   try {
     const { rows } = await query(
-      `INSERT INTO mobile_lines (phone_number, operator, plan, sim_serial, monthly_cost, status, notes, company_id)
-       VALUES ($1,$2,$3,$4,$5,COALESCE($6,'Active'),$7,$8) RETURNING *`,
+      `INSERT INTO mobile_lines (phone_number, operator, plan, sim_serial, monthly_cost, status, notes, company_id, commitment_end, puk_cipher)
+       VALUES ($1,$2,$3,$4,$5,COALESCE($6,'Active'),$7,$8,$9,$10) RETURNING *`,
       [d.phone_number, d.operator || null, d.plan || null, d.sim_serial || null,
-       d.monthly_cost ?? null, d.status || null, d.notes || null, d.company_id ?? null]
+       d.monthly_cost ?? null, d.status || null, d.notes || null, d.company_id ?? null,d.commitment_end,d.puk_cipher]
     );
-    return mapRow(rows[0]);
+    return publicLine(rows[0]);
   } catch (err) {
     if (err.code === '23505') throw HttpError.conflict(`Line ${d.phone_number} is already registered`);
     throw err;
   }
+}
+
+function updateFields(cols) {
+  const fields=cols.map((c,i)=>`${c} = $${i+2}`);
+  if (cols.includes('sim_serial') && !cols.includes('puk_cipher'))
+    fields.push(`puk_cipher=CASE WHEN sim_serial IS DISTINCT FROM $${cols.indexOf('sim_serial')+2} THEN NULL ELSE puk_cipher END`);
+  if (cols.includes('commitment_end'))
+    fields.push(`commitment_notified=CASE WHEN commitment_end IS DISTINCT FROM $${cols.indexOf('commitment_end')+2} THEN NULL ELSE commitment_notified END`);
+  return fields.join(', ');
 }
 
 async function updateLine(id, body, itUser) {
@@ -118,7 +147,7 @@ async function updateLine(id, body, itUser) {
       if (!l.rows[0]) throw HttpError.notFound('Line not found');
       const row = l.rows[0];
       const cols = Object.keys(d);
-      const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ');
+      const sets = updateFields(cols);
       const upd = await t.query(
         `UPDATE mobile_lines
             SET ${sets}, current_employee_id = NULL, current_employee_name = NULL,
@@ -138,19 +167,19 @@ async function updateLine(id, body, itUser) {
             by, byName]
         );
       }
-      return mapRow(upd.rows[0]);
+      return publicLine(upd.rows[0]);
     });
   }
 
   const cols = Object.keys(d);
-  const sets = cols.map((c, i) => `${c} = $${i + 2}`).join(', ');
+  const sets = updateFields(cols);
   try {
     const { rows } = await query(
       `UPDATE mobile_lines SET ${sets}, updated_at = now() WHERE id = $1 RETURNING *`,
       [id, ...cols.map((c) => d[c])]
     );
     if (!rows[0]) throw HttpError.notFound('Line not found');
-    return mapRow(rows[0]);
+    return publicLine(rows[0]);
   } catch (err) {
     if (err.code === '23505') throw HttpError.conflict('That phone number is already registered');
     throw err;
@@ -168,7 +197,7 @@ async function assignLine(id, employeeId, itUser) {
     if (l.rows[0].reserved_for_employee_id && l.rows[0].reserved_for_employee_id !== employeeId) {
       throw HttpError.conflict(`Line ${l.rows[0].phone_number} is reserved for another employee onboarding`);
     }
-    const e = await t.query('SELECT id, full_name FROM employees WHERE id = $1', [employeeId]);
+    const e = await t.query("SELECT id, full_name FROM employees WHERE id = $1 AND status='Active' FOR UPDATE", [employeeId]);
     if (!e.rows[0]) throw HttpError.notFound('Employee not found');
     const upd = await t.query(
       `UPDATE mobile_lines SET current_employee_id = $2, current_employee_name = $3,
@@ -186,17 +215,18 @@ async function assignLine(id, employeeId, itUser) {
        [l.rows[0].operator, l.rows[0].plan].filter(Boolean).join(' · ') || '',
        by, byName]
     );
-    return mapRow(upd.rows[0]);
+    return publicLine(upd.rows[0]);
   });
 }
 
-async function unassignLine(id, itUser) {
+async function unassignLine(id, itUser, expectedHolder, transaction) {
   if (!isUuid(id)) throw HttpError.notFound('Line not found');
-  return withTransaction(async (t) => {
+  const run = async (t) => {
     const l = await t.query('SELECT * FROM mobile_lines WHERE id = $1 FOR UPDATE', [id]);
     if (!l.rows[0]) throw HttpError.notFound('Line not found');
     const row = l.rows[0];
     if (!row.current_employee_id) throw HttpError.conflict('Line is not assigned');
+    if (expectedHolder && expectedHolder!==row.current_employee_id) throw HttpError.conflict('Line holder changed');
     const upd = await t.query(
       `UPDATE mobile_lines SET current_employee_id = NULL, current_employee_name = NULL, updated_at = now()
        WHERE id = $1 RETURNING *`, [id]
@@ -211,8 +241,9 @@ async function unassignLine(id, itUser) {
        [row.operator, row.plan].filter(Boolean).join(' · ') || '',
        by, byName]
     );
-    return mapRow(upd.rows[0]);
-  });
+    return publicLine(upd.rows[0]);
+  };
+  return transaction ? run(transaction) : withTransaction(run);
 }
 
 /** Assign / take-back events for one employee (employee history timeline). */
@@ -226,4 +257,55 @@ async function listLineHistoryForEmployee(employeeId, limit = 100) {
   return mapRows(rows);
 }
 
-module.exports = { listLines, createLine, updateLine, assignLine, unassignLine, listLineHistoryForEmployee };
+async function lineHistory(id) {
+  if (!isUuid(id)) throw HttpError.notFound('Line not found');
+  return mapRows((await query(`SELECT employee_name,action_type,changed_by_name,"timestamp",phone_number
+    FROM mobile_line_history WHERE line_id=$1 ORDER BY "timestamp" DESC,action_type ASC`,[id])).rows);
+}
+
+async function revealPuk(id) {
+  if (!isUuid(id)) throw HttpError.notFound('Line not found');
+  const {rows:[line]}=await query('SELECT puk_cipher FROM mobile_lines WHERE id=$1',[id]);
+  if (!line) throw HttpError.notFound('Line not found');
+  return {puk:decryptSecret(line.puk_cipher) || null};
+}
+
+async function transferLine(id,from,to,user) {
+  if (![id,from,to].every(isUuid) || from===to) throw HttpError.badRequest('Select a different employee');
+  return withTransaction(async tx=>{
+    const {rows:[recipient]}=await tx.query("SELECT full_name FROM employees WHERE id=$1 AND status='Active' FOR UPDATE",[to]);
+    if (!recipient) throw HttpError.conflict('Recipient is not active');
+    const {rows:[old]}=await tx.query("SELECT * FROM mobile_lines WHERE id=$1 AND current_employee_id=$2 AND status='Active' AND reserved_for_employee_id IS NULL FOR UPDATE",[id,from]);
+    if (!old) throw HttpError.conflict('Line unavailable or holder changed');
+    const {rows:[updated]}=await tx.query(`UPDATE mobile_lines SET current_employee_id=$2,current_employee_name=$3,updated_at=now()
+      WHERE id=$1 RETURNING *`,[id,to,recipient.full_name]);
+    await tx.query(`INSERT INTO mobile_line_history(line_id,phone_number,employee_id,employee_name,action_type,changed_by,changed_by_name)
+      VALUES($1,$2,$3,$4,'line_unassigned',$7,$8),($1,$2,$5,$6,'line_assigned',$7,$8)`,
+      [id,old.phone_number,from,old.current_employee_name,to,recipient.full_name,user.uid||user.id,user.username||user.email]);
+    return publicLine(updated);
+  });
+}
+
+async function notifyExpiring() {
+  const {rows}=await query(`SELECT 1 FROM mobile_lines
+    WHERE status<>'Cancelled' AND commitment_end BETWEEN CURRENT_DATE AND CURRENT_DATE+30
+    AND commitment_notified IS DISTINCT FROM commitment_end LIMIT 1`);
+  if (!rows.length) return;
+  const {checkPermission}=require('./permissionService');
+  const staff=await query(`SELECT id AS uid,role,email,permission_group_id AS "permissionGroupId" FROM users
+    WHERE status='Active' AND role NOT IN ('HR','Portal')`);
+  const ids=[];
+  for (const u of staff.rows) {
+    if (await checkPermission(u,'line','read') && (await checkPermission(u,'line','manage') || await checkPermission(u,'line','update'))) ids.push(u.uid);
+  }
+  if (!ids.length) return;
+  await query(`WITH due AS (
+    UPDATE mobile_lines SET commitment_notified=commitment_end WHERE status<>'Cancelled'
+      AND commitment_end BETWEEN CURRENT_DATE AND CURRENT_DATE+30 AND commitment_notified IS DISTINCT FROM commitment_end
+      RETURNING id,phone_number,commitment_end)
+    INSERT INTO notifications(user_id,type,title,body,link)
+      SELECT recipient,'line_commitment','Mobil hat · Contract expiry',phone_number||' · '||commitment_end::text,'#/lines?line='||id
+      FROM due CROSS JOIN unnest($1::uuid[]) AS recipient`,[ids]);
+}
+
+module.exports = { transferLine,lineHistory,revealPuk,notifyExpiring,listLines, createLine, updateLine, assignLine, unassignLine, listLineHistoryForEmployee };

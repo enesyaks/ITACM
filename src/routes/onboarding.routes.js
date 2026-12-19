@@ -22,7 +22,7 @@ router.get('/', requirePermission('onboarding', 'read'), asyncHandler(async (req
     due,
     status: req.query.status,
     employeeId: req.query.employeeId,
-    limit: req.query.limit,
+    limit: req.query.limit, offset:req.query.offset,
   });
   res.json({ success: true, data });
 }));

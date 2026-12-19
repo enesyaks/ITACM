@@ -78,13 +78,13 @@ const config = {
   /**
    * Automatic nightly database backups (OFF by default). When on, the scheduler
    * runs `pg_dump | gzip` once a day at BACKUP_HOUR into BACKUP_DIR (default
-   * DATA_DIR/backups), verifies each archive is a complete, restorable dump, and
-   * keeps the newest BACKUP_KEEP files. Needs postgresql-client in the image
+   * DATA_DIR/backups), pairs it with the document archive, checks both streams and
+   * keeps the newest BACKUP_KEEP pairs. Needs postgresql-client in the image
    * (already present — the migration export uses it too).
    */
   backup: {
     enabled: flagEnv('BACKUP_ENABLED'),
-    hour: Math.min(23, Math.max(0, Number(trimmedEnv('BACKUP_HOUR')) || 3)),
+    hour: /^([01]?\d|2[0-3])$/.test(trimmedEnv('BACKUP_HOUR')) ? Number(trimmedEnv('BACKUP_HOUR')) : 3,
     keep: Math.max(1, Number(trimmedEnv('BACKUP_KEEP')) || 7),
     dir: trimmedEnv('BACKUP_DIR') || '',
   },

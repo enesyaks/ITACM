@@ -77,6 +77,12 @@ router.get('/:id', requirePermission('employee', 'read', getEmployeeContext), as
   res.json({ success: true, data: await employeeService.getEmployee(req.params.id) });
 }));
 
+router.get('/:id/receipt-status',requireAllPermissions([['employee','read'],['employee','view_inventory'],['employee','view_handover']],getEmployeeContext),
+  asyncHandler(async(req,res)=>{
+    const data=await require('../providers/postgres/verificationService').currentReceipts(req.params.id);
+    res.json({success:true,data});
+  }));
+
 // Live inventory printouts have no receipt snapshot. Only return the employee's
 // printable letterhead, never the company record or its tax/contact fields.
 router.get('/:id/letterhead', requirePermission('handover','create'),
@@ -92,7 +98,7 @@ router.get('/:id/letterhead', requirePermission('handover','create'),
 router.get('/:id/history',
   requirePermission('employee', 'view_history', getEmployeeContext),
   asyncHandler(async (req, res) => {
-    res.json({ success: true, data: await employeeService.getEmployeeHistory(req.params.id, req.query.limit) });
+    res.json({ success: true, data: await employeeService.getEmployeeHistory(req.params.id, req.query.limit, true) });
   }));
 
 /** GET /api/employees/:id/offboarding — checklist. İzin: employee:update | manage */
@@ -207,7 +213,7 @@ router.post('/:id/documents',
       kind: 'scan', filename, mime, buffer,
       uploadedBy: req.user.uid, uploadedByName: req.user.username || req.user.email,
     });
-    res.status(201).json({ success: true, data: saved });
+    res.status(saved.duplicate?200:201).json({ success: true, data: saved });
   }));
 
 module.exports = router;

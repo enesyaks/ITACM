@@ -29,10 +29,11 @@ Views.integrations = async function (el, params = {}) {
   // placeholders — no local copy of the list to drift out of sync.
   const tpls = emailTemplates || {};
   const tplKeys = Object.keys(tpls);
-  const tplLabel = (k) => (tpls[k] && tpls[k].label) || k;
+  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
+  const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (tpls[k] && tpls[k].label) || k;
   const tplPhOf = (k) => (tpls[k] && tpls[k].placeholders) || [];
   const emptyTpl = { subject: '', bodyHtml: '', bodyText: '', isCustom: false };
-  const tplKey = tplKeys[0] || '';
+  const tplKey = tpls.onboarding_welcome ? 'onboarding_welcome' : tplKeys[0] || '';
   const tpl = tpls[tplKey] || emptyTpl;
   const phList = tplPhOf(tplKey);
 
@@ -149,6 +150,8 @@ Views.integrations = async function (el, params = {}) {
           <div class="form-field full" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
             <label><input type="checkbox" id="int-notify-on" ${notify.enabled ? 'checked' : ''}${chkDis}> ${esc(t('ops.mailMaster'))}</label>
             <label title="Only for servers that require implicit TLS on 465. Leave off for iCloud (587)."><input type="checkbox" id="int-smtp-secure" ${smtp.secure ? 'checked' : ''}${chkDis}> TLS (port 465)</label>
+            <label><input type="checkbox" id="int-notify-invite" ${notify.receiptInvite ? 'checked' : ''}${chkDis}> ${esc(t('vf.invite'))}</label>
+            <label><input type="checkbox" id="int-notify-results" ${notify.receiptResults ? 'checked' : ''}${chkDis}> ${esc(t('vf.results'))}</label>
             <label><input type="checkbox" id="int-notify-ho" ${notify.handoverCompleted ? 'checked' : ''}${chkDis}> Email on handover</label>
             <label title="Notify the requester and assignee on replies, status changes and assignment."><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> ${esc(t('ops.ticketMail'))}</label>
           </div>
@@ -192,9 +195,9 @@ Views.integrations = async function (el, params = {}) {
         </div>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
           ${canManage ? `<button class="btn btn-primary" id="int-smtp-save">Save SMTP</button>
-          <button class="btn btn-outline" id="int-smtp-test">Send test email</button>
+          <button class="btn btn-outline" id="int-outbox">${esc(t('live.mail'))}</button><button class="btn btn-outline" id="int-smtp-test">Send test email</button>
           <button class="btn btn-outline" id="int-smtp-clear" style="margin-left:auto;color:var(--rose,#be123c)">Clear SMTP &amp; recipients</button>` : ''}
-          ${canRead ? `<button class="btn btn-outline" id="int-digest">Run digest now</button>` : ''}
+          ${canManage ? `<button class="btn btn-outline" id="int-digest">Run digest now</button>` : ''}
         </div>
       </section>
 
@@ -878,6 +881,16 @@ GET /api/integrations/licenses/:id/sam
   });
 
   /* ---- Directory (AD / LDAP) ---- */
+  const syncEmployees = $('#int-ldap-syncemp', el);
+  const deactivateMissing = $('#int-ldap-deactivate', el);
+  if (syncEmployees && deactivateMissing) {
+    const syncToggle = () => {
+      deactivateMissing.disabled = !canManage || !syncEmployees.checked;
+      if (!syncEmployees.checked) deactivateMissing.checked = false;
+    };
+    syncEmployees.addEventListener('change', syncToggle);
+    syncToggle();
+  }
   const ldapBody = () => ({
     enabled: !!$('#int-ldap-enabled', el)?.checked,
     url: $('#int-ldap-url', el)?.value.trim() || '',
@@ -949,10 +962,7 @@ GET /api/integrations/licenses/:id/sam
   }));
 
   $('#int-ldap-test', el)?.addEventListener('click', () => ldapRun('#int-ldap-test', async () => {
-    // Save first, so "Test" always checks what is on screen rather than what
-    // was stored on the last visit.
-    await api('/integrations/ldap', { method: 'PUT', body: ldapBody() });
-    const r = await api('/integrations/ldap/test', { method: 'POST' });
+    const r = await api('/integrations/ldap/test', { method: 'POST', body: ldapBody() });
     ldapOut(`<p class="banner banner-emerald">${esc(t('int.ldap.testOk'))} — ${esc(String(r.sampleCount))} ${esc(t('int.ldap.peopleFound'))}</p>
       ${(r.warnings || []).map((w) => `<p class="banner banner-amber" style="margin-top:8px">${esc(w)}</p>`).join('')}
       <ul class="int-ldap-samples">${(r.sample || []).map((p2) => `<li>${esc(p2.name || '—')} <span class="cell-sub">${esc(p2.email || t('int.ldap.noEmail'))}</span></li>`).join('')}</ul>`);
@@ -960,8 +970,7 @@ GET /api/integrations/licenses/:id/sam
   }));
 
   $('#int-ldap-preview', el)?.addEventListener('click', () => ldapRun('#int-ldap-preview', async () => {
-    await api('/integrations/ldap', { method: 'PUT', body: ldapBody() });
-    const r = await api('/integrations/ldap/preview', { method: 'POST' });
+    const r = await api('/integrations/ldap/preview', { method: 'POST', body: ldapBody() });
     ldapOut(`<p class="banner banner-amber">${esc(t('int.ldap.previewNote'))}</p>${ldapSummary(r)}`);
   }));
 
@@ -1262,6 +1271,8 @@ GET /api/integrations/licenses/:id/sam
             enabled: $('#int-notify-on', el).checked,
             to,
             handoverCompleted: $('#int-notify-ho', el).checked,
+            receiptInvite: $('#int-notify-invite', el).checked,
+            receiptResults: $('#int-notify-results', el).checked,
             ticketUpdates: $('#int-notify-tickets', el).checked,
             hrRequests: $('#int-hr-enable',el).checked,
             hrTo: $('#int-hr-to',el).value.split(/[,;\s]+/).filter(Boolean),
@@ -1279,11 +1290,40 @@ GET /api/integrations/licenses/:id/sam
     } catch (err) { toast(err.message, 'error'); }
   });
 
+  $('#int-outbox',el)?.addEventListener('click',()=>{
+    openModal({wide:true,title:t('live.mail'),body:`<div class="vf-actions">
+      <select id="out-state" aria-label="${esc(t('common.status'))}">${['all','queued','sent','failed'].map(v=>`<option value="${v}">${esc(t(v==='all'?'ops.all':'live.'+v))}</option>`).join('')}</select>
+      <button class="btn btn-outline" data-refresh><span class="ms">refresh</span>${esc(t('live.mail'))}</button></div>
+      <div class="vf" data-outgoing></div>`,onMount(ov){
+      const box=ov.querySelector('[data-outgoing]'),filter=ov.querySelector('#out-state');
+      let seq=0;
+      async function load(){
+        const request=++seq;
+        try{
+          const list=await api('/me/mail-history');
+          if(!ov.isConnected||request!==seq)return;
+          box.innerHTML=list.filter(x=>filter.value==='all'||x.state===filter.value).map((x)=>`<div class="vf-row">
+            <div><strong>${esc(x.topic.replaceAll('_',' '))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · #${esc((x.recipient||x.id).slice(0,8))}</small>
+            ${x.error?`<small>${esc(x.error)}</small>`:''}</div>
+            <div><span class="pill pill-${x.state==='sent'?'emerald':x.state==='failed'?'rose':'amber'}">${esc(t('live.'+x.state))}</span>
+            ${x.retry?`<button class="btn btn-outline btn-sm" data-retry="${x.id}" data-recipient="${x.recipient||''}" data-topic="${esc(x.topic)}">${esc(t('ops.retry'))}</button>`:''}</div></div>`).join('')||`<p>${esc(t('common.noResults'))}</p>`;
+        }catch(e){toast(e.message,'error');}
+      }
+      filter.onchange=load;ov.querySelector('[data-refresh]').onclick=load;
+      box.onclick=async e=>{
+        const b=e.target.closest('[data-retry]');if(!b)return;
+        b.disabled=true;
+        try{await api('/me/mail-history/'+b.dataset.retry+'/retry',{method:'POST',body:{topic:b.dataset.topic,recipient:b.dataset.recipient}});}
+        catch(err){toast(err.message,'error');}
+        await load();
+      };
+      load();
+    }});
+  });
   $('#int-smtp-test', el)?.addEventListener('click', async () => {
     const btn = $('#int-smtp-test', el);
     try {
       btn.disabled = true;
-      // Persist current form first so a freshly typed password is used.
       const toList = $('#int-notify-to', el).value.split(/[,;\s]+/).map((s) => s.trim()).filter(Boolean);
       let host = $('#int-smtp-host', el).value.trim();
       let port = Number($('#int-smtp-port', el).value) || 587;
@@ -1294,9 +1334,9 @@ GET /api/integrations/licenses/:id/sam
         $('#int-smtp-port', el).value = '587';
         $('#int-smtp-secure', el).checked = false;
       }
-      await api('/integrations/notifications', {
-        method: 'PUT',
-        body: {
+      await api('/integrations/notifications/test', {
+        method: 'POST', body: {
+          to: toList[0],
           smtp: {
             host,
             port,
@@ -1309,24 +1349,8 @@ GET /api/integrations/licenses/:id/sam
             oauthClientId: $('#int-smtp-oauth-client', el)?.value.trim() || '',
             oauthClientSecret: $('#int-smtp-oauth-secret', el)?.value || '',
           },
-          notify: {
-            enabled: $('#int-notify-on', el).checked,
-            to: toList,
-            handoverCompleted: $('#int-notify-ho', el).checked,
-            ticketUpdates: $('#int-notify-tickets', el).checked,
-            hrRequests: $('#int-hr-enable',el).checked,
-            hrTo: $('#int-hr-to',el).value.split(/[,;\s]+/).filter(Boolean),
-            ticketAck: $('#int-notify-ack', el).checked,
-            ackUnknownSenders: $('#int-notify-ack-unknown', el).checked,
-            schedule: $('#int-notify-schedule', el).value,
-            hour: Number($('#int-notify-hour', el).value),
-            weekday: Number($('#int-notify-weekday', el).value),
-          },
         },
       });
-      $('#int-smtp-pass', el).value = '';
-      $('#int-smtp-pass', el).placeholder = '••••••••  leave blank to keep';
-      await api('/integrations/notifications/test', { method: 'POST', body: { to: toList[0] } });
       toast('Test email sent — check inbox', 'success');
     } catch (err) { toast(err.message, 'error'); }
     finally { btn.disabled = false; }
@@ -1479,7 +1503,7 @@ GET /api/integrations/licenses/:id/sam
       employeeName: 'Ada Lovelace',
       employeeEmail: 'ada@example.com',
       startDate: new Date().toISOString().slice(0, 10),
-      itemList: '- IT-1001: Dell Latitude 5540\n- Line: +1 555-0100 (Operator · Plan)',
+      itemList: $('#int-tpl-key',el).value==='verification_overdue' ? 'Ada Yılmaz · 2\nCan Aras · 1' : '- IT-1001: Dell Latitude 5540\n- Line: +1 555-0100 (Operator · Plan)',
       appUrl: (typeof location !== 'undefined' && location.origin) || 'http://localhost:8000',
       accessInstructions: 'Sign in with your company email. Contact IT Helpdesk if you need help getting access.',
       tempPassword: 'Xy7-sample-pass',

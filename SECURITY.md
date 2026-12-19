@@ -45,7 +45,7 @@ bounty programme.
 
 Fixes land on the latest release. This is self-hosted software with no
 auto-update: **updating is your responsibility.** See
-[Updating](README.md#%EF%B8%8F-updating). Enable `UPDATE_CHECK=1` to be told
+[Updating](docs/operations.en.md#updating). Enable `UPDATE_CHECK=1` to be told
 when a newer release exists.
 
 ## Scope

@@ -1060,16 +1060,19 @@ async function listTickets(opts = {}) {
   }
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
 
-  const sortCol = SORT_SQL[opts.sort] || SORT_SQL.created;
+  const sortCol = Object.hasOwn(SORT_SQL,opts.sort) ? SORT_SQL[opts.sort] : SORT_SQL.created;
   const dir = String(opts.order).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
   const orderSql = `ORDER BY ${sortCol} ${dir} NULLS LAST, t.created_at DESC, t.id`;
 
   const limit = Math.min(Math.max(Number(opts.limit) || 200, 1), 5000);
   params.push(limit, Math.max(0, Math.trunc(Number(opts.offset)) || 0));
-  const { rows } = await query(
-    `SELECT ${SELECT_COLS} ${FROM_JOINS} ${whereSql} ${orderSql} LIMIT $${params.length - 1} OFFSET $${params.length}`,
-    params
-  );
+  // Page the base table before loading display metadata. Search and
+  // approval filters depend on joined tables, so retain the full query there.
+  const page = `${whereSql} ${orderSql} LIMIT $${params.length-1} OFFSET $${params.length}`;
+  const source = opts.search || opts.queue==='waiting'
+    ? `${FROM_JOINS} ${page}`
+    : FROM_JOINS.replace('FROM tickets t',()=>`FROM (SELECT t.* FROM tickets t ${page}) t`)+' '+orderSql;
+  const {rows}=await query(`SELECT ${SELECT_COLS} ${source}`,params);
   return rows.map(decorateSla);
 }
 
@@ -1360,7 +1363,7 @@ async function agentReport({ userId, from, to } = {}) {
   };
 }
 
-async function updateTicket(id, patch, user) {
+async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
   const a = actor(user);
   // `assign` is a distinct IAM action from `update`; the PATCH route only gates
@@ -1384,10 +1387,20 @@ async function updateTicket(id, patch, user) {
     const cur = rows[0];
     if (!cur) throw HttpError.notFound('Ticket not found');
 
+    if(confirmedUnit){
+      if(cur.status!=='pending'||cur.linked_to_id||patch.status!=='resolved')throw HttpError.conflict('Manual review required');
+      const proof=await t.query(`SELECT 1 FROM receipt_units r WHERE r.id=$1 AND r.review_ticket=$2
+        AND r.ack_at IS NOT NULL AND r.employee_id=$3 AND r.dispute_log->-1->>'action'='resend'`,[confirmedUnit,id,cur.requester_employee_id]);
+      if(!proof.rowCount)throw HttpError.conflict('Receipt not confirmed');
+    }
     const sets = [];
     const vals = [];
     const set = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
     const acts = [];
+    if(patch.batchReason!==undefined){
+      if(typeof patch.batchReason!=='string'||!patch.batchReason.trim())throw HttpError.badRequest('Reason required');
+      acts.push(['batch',patch.batchReason.trim().slice(0,8000)]);
+    }
     let statusTo = null;
     let newAssigneeId = null;
     // Fields a duplicate inherits from this ticket (see adoptFromMaster).
@@ -1439,6 +1452,10 @@ async function updateTicket(id, patch, user) {
     if (patch.resolutionCode !== undefined) {
       if (patch.resolutionCode && !RESOLUTION_CODES.has(patch.resolutionCode)) throw HttpError.badRequest('Invalid resolutionCode');
       set('resolution_code', patch.resolutionCode || null);
+    }
+    if ((patch.status==='cancelled' && cur.status!=='cancelled') ||
+        (cur.status==='cancelled' && patch.resolutionNote!==undefined)) {
+      if(typeof patch.resolutionNote!=='string'||!patch.resolutionNote.trim())throw HttpError.badRequest('Cancellation reason required');
     }
     if (patch.resolutionNote !== undefined) set('resolution_note', patch.resolutionNote ? String(patch.resolutionNote).trim().slice(0, 8000) : null);
     if (patch.assetId !== undefined) {
@@ -1643,12 +1660,14 @@ async function addComment(id, body, user, { ownEmployeeId = null } = {}) {
 
 /* -------------------------- self-service (Portal) -------------------------- */
 
-async function createMyTicket(body, user) {
+async function createMyTicket(body, user, verifiedAssetId = null) {
   const emp = await employeeForUser(user);
   if (!emp) throw HttpError.forbidden('No employee record is linked to your account');
   // createTicket resolves the optional template (type=request + category) and
   // opens its amount-gated approval chain, routed from this employee.
   const ticket = await createTicket({
+    // Trusted verification reference only. Portal body.assetId is never used.
+    assetId: verifiedAssetId,
     type: body && body.type,
     templateId: body && body.templateId,
     subject: body && body.subject,

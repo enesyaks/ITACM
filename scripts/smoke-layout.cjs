@@ -36,6 +36,7 @@ async function visit(page, hash) {
     await p.fill('#login-form [name=password]', process.env.SEED_DEMO_PASSWORD || 'Demo123!');
     await p.click('#login-btn');
     await p.waitForSelector('.location-ring');
+    await p.addLocatorHandler(p.locator('#obn-due-later'), b=>b.click());
     await p.addLocatorHandler(p.locator('#sdob-skip'), (button) => button.click());
     await p.click('[data-dist]');
     await p.waitForSelector('.modal');
@@ -63,7 +64,15 @@ async function visit(page, hash) {
     await p.route('**/*', readOnly);
     await p.route('**/api/assets/*/return', mock);
     await p.click('button[form="bulk-fields"]');
+    assert.equal(requests,0);
+    await p.fill('#bulk-fields [name=reason]','QA return');
+    await p.click('button[form="bulk-fields"]');
     await p.waitForSelector('.modal-body strong + p');
+    const download=p.waitForEvent('download');
+    await p.click('[data-batch-csv]');
+    const report=require('node:fs').readFileSync(await (await download).path(),'utf8');
+    assert.equal(report.trim().split('\n').length,3);
+    assert.match(report,/QA return/);
     assert.equal(requests, 2);
     assert.match(await p.locator('.modal-body strong + p').innerText(), /1$/);
     await p.keyboard.press('Escape');

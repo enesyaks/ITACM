@@ -1,0 +1,308 @@
+'use strict';
+const Verification = (() => {
+  const label = k => t('vf.'+k);
+  const date = d => new Date(d).toLocaleDateString(i18nLang(),{day:'numeric',month:'short',year:'numeric'});
+  const icon = i => `<span class="ms" aria-hidden="true">${i}</span>`;
+  const button = (k,i,primary=false) => `<button type="button" data-v="${k}" class="btn ${primary?'btn-primary':'btn-outline'}">${icon(i)}${label(k)}</button>`;
+  const ref = id => 'HF-'+id.slice(0,8).toUpperCase();
+  const row = (a,b) => `<div class="vf-row"><div>${a}</div><div>${b}</div></div>`;
+  function failure(el,err,retry) {
+    el.innerHTML=`<div class="vf">${esc(err.message)} ${button('retry','refresh')}</div>`;
+    el.querySelector('button').onclick=retry;
+  }
+  async function mine(el) {
+    try {
+      const {receipts,checks,history}=await api('/me/verification');
+      if (!receipts.length && !checks.length && !history.length) {el.innerHTML='';return;}
+      el.innerHTML=`<section class="vf">
+        <header>${icon('fact_check')}<strong>${label('check')}</strong><b>${checks.length+receipts.length}</b></header>
+        ${receipts.map((r,n)=>`<details class="vf-part" ${n===0?'open':''}><summary>${label('receipt')} · ${ref(r.receiptId||r.id)} · ${esc(r.labels[0]?.split(' · ')[0])} <small>${date(r.date)}</small></summary>
+          <ul>${r.labels.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>
+          <div class="vf-actions" data-id="${r.id}" data-name="${ref(r.receiptId||r.id)} · ${esc(r.labels.join(' · '))}">${button('accept','done',true)}${button('dispute','report_problem')}</div></details>`).join('')}
+        ${checks.map(r=>`<div class="vf-part"><strong>${icon(r.kind==='assets'?'devices':'sim_card')} ${esc(r.label)}</strong>
+          <small>${label('due')} · ${date(r.due)}</small>
+          <div class="vf-actions" data-id="${r.id}" data-name="${esc(r.label)}">${button('held','check_circle',true)}${button('missing','help_outline')}${button('damaged','build')}</div></div>`).join('')}
+        ${history.length?`<details class="vf-part"><summary>${label('history')} · ${history.length}</summary>${history.map(h=>row(esc(['accept','dispute'].includes(h.result)?[ref(h.id),h.label].filter(Boolean).join(' · '):h.label),label(h.result)+' · '+date(h.at))).join('')}</details>`:''}
+      </section>`;
+      el.querySelectorAll('[data-v]').forEach(btn=>btn.onclick=()=>{
+        const result=btn.dataset.v;
+        const {id,name}=btn.parentElement.dataset;
+        const issue=!['accept','held'].includes(result);
+        openModal({title:label(result),body:`<div class="vf-confirm"><strong>${esc(name)}</strong>
+          ${issue?`<p>${AppConfig.ticketingEnabled?label('ticketHint'):''}</p><label>${label('reason')}<textarea required maxlength="600" rows="4"></textarea></label>`:`<p>${result==='accept'?label('ask'):label('held')}</p>`}</div>`,
+          foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>${button('confirm','done',true)}`,
+          onMount(ov){
+            const save=ov.querySelector('[data-v]');
+            save.onclick=async()=>{
+              const note=ov.querySelector('textarea')?.value.trim();
+              if(issue&&!note){ov.querySelector('textarea').focus();return;}
+              save.disabled=true;
+              try{
+                const data=await api('/me/verification/'+id,{method:'POST',body:{result,note}});
+                if(ov.isConnected) closeModal();
+                toast(label(data.ticketFailed?'failed':'saved'),data.ticketFailed?'error':'success');
+                if(el.isConnected && el.closest('#view') && ['accept','dispute'].includes(result)){
+                  await Views.myZimmet(el.closest('#view'));
+                }else await mine(el);
+              }catch(err){toast(err.message,'error');save.disabled=false;}
+            };
+          }});
+      });
+    }catch(err){failure(el,err,()=>mine(el));}
+  }
+
+  const stamp=d=>new Date(d).toLocaleString(i18nLang(),{dateStyle:'medium',timeStyle:'short'});
+  function localTime(d){
+    return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+  }
+  function report(round,rows){
+    const headers=[t('hr.fullName'),t('hr.department'),t('common.assets'),t('common.status'),label('answerDate'),t('hr.notes'),label('ticket'),t('common.status')];
+    const data=rows.map(r=>[r.name,r.department,r.label,label(r.result||'pending'),r.answered?stamp(r.answered):'',r.note,r.number,r.status]);
+    const title=(round.department||label('all'))+' · '+audienceSummary(round);
+    const period=stamp(round.started)+' — '+stamp(round.due);
+    const counts=['held','missing','damaged','returned','expired','pending'].map(k=>[label(k),rows.filter(r=>(r.result||'pending')===k).length]);
+    const summary=counts.map(([l,n])=>l+' · '+n).join('  /  ');
+    const html=`<div class="vf-report"><h2>${esc(title)}</h2><p>${esc(period)}</p><p>${esc(summary)}</p>
+      <div class="table-wrap"><table class="data"><thead><tr>${headers.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead>
+      <tbody>${data.map(line=>`<tr>${line.map(v=>`<td>${esc(v||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>`;
+    openModal({title:label('report'),xwide:true,body:html,
+      foot:`<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+        <button class="btn btn-outline" data-csv>${icon('download')} CSV</button>
+        <button class="btn btn-primary" data-print-report>${icon('print')} ${esc(t('common.print'))} / PDF</button>`,
+      onMount(ov){
+        ov.querySelector('[data-csv]').onclick=()=>{
+          const csv=[[title,period,round.id],...counts,[],headers,...data].map(line=>line.map(v=>'"'+csvCell(v).replace(/"/g,'""')+'"').join(';')).join('\r\n');
+          const a=document.createElement('a');
+          a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));
+          a.download='verification-'+round.id+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+        };
+        ov.querySelector('[data-print-report]').onclick=()=>{
+          const frame=document.createElement('iframe');
+          frame.style.cssText='position:fixed;width:1px;height:1px;bottom:0;border:0';
+          frame.onload=()=>{frame.contentWindow.print();setTimeout(()=>frame.remove(),60000);};
+          frame.srcdoc=`<!doctype html><html dir="${document.documentElement.dir||'ltr'}"><title>${esc(label('report'))}</title>
+            <style>@page{size:A4 landscape;margin:12mm}body{font:12px/1.45 Arial;color:#142340}h2{border-top:4px solid #4944bd;padding-top:14px}
+            table{width:100%;border-collapse:collapse;table-layout:fixed}tr{break-inside:avoid}th,td{padding:7px;text-align:start;vertical-align:top;overflow-wrap:anywhere;border-bottom:1px solid #bbc6d5}th{color:#39369e}</style>
+            <body>${esc(label('report'))} · ${esc(round.id)}${html}</body></html>`;
+          document.body.append(frame);
+        };
+      }});
+  }
+
+  function audienceFields(scope){
+    const departments=[...new Set(scope||AppConfig.departments||[])];
+    return {type:'html',full:true,html:`<div class="vf-audience">
+      <details><summary>${esc(t('hr.department'))} · <span data-count></span></summary>
+        <div class="vf-depts">
+          <label><input data-all type="checkbox" checked>${esc(label(scope?'everyone':'all'))}</label>
+          ${departments.map(d=>`<label><input type="checkbox" data-dept-choice value="${esc(d)}">${esc(d)}</label>`).join('')}
+        </div>
+      </details>
+      <label>${esc(label('audience'))}
+        <select data-mode>${['everyone','except','only'].map(k=>`<option value="${k}">${esc(label(k))}</option>`).join('')}</select>
+      </label>
+      <div data-people hidden><div data-chips></div><div data-picker></div></div>
+    </div>`};
+  }
+
+  function mountAudience(form,scope){
+    const host=form.querySelector('.vf-audience');
+    const selected=new Map();
+    const mode=host.querySelector('[data-mode]');
+    const all=host.querySelector('[data-all]');
+    const boxes=[...host.querySelectorAll('[data-dept-choice]')];
+    const departments=()=>all.checked?(scope||[]):boxes.filter(b=>b.checked).map(b=>b.value);
+    const chips=host.querySelector('[data-chips]');
+    function render(){
+      const deps=departments();
+      host.querySelector('[data-count]').textContent=all.checked?label(scope?'everyone':'all'):deps.join(' · ');
+      host.querySelector('[data-people]').hidden=mode.value==='everyone';
+      chips.innerHTML=[...selected.values()].map(e=>`<button type="button" data-remove="${esc(e.id)}" title="${esc(e.email)}">${esc(e.fullName)} · ${esc(e.department||'—')} ${icon('close')}</button>`).join('');
+      chips.querySelectorAll('button').forEach(b=>b.onclick=()=>{selected.delete(b.dataset.remove);render();});
+    }
+    function resetSearch(){
+      const input=host.querySelector('[data-q]');
+      input.value='';
+      input.dispatchEvent(new Event('input'));
+      render();
+    }
+    all.onchange=()=>{all.checked=true;boxes.forEach(b=>b.checked=false);resetSearch();};
+    boxes.forEach(b=>b.onchange=()=>{all.checked=!boxes.some(x=>x.checked);resetSearch();});
+    mode.onchange=()=>{selected.clear();resetSearch();};
+    const picker=mountEmployeeSearchField(host.querySelector('[data-picker]'),{
+      name:'campaignPerson',
+      searchUrl:()=>'/employees?status=Active&department='+encodeURIComponent(departments().join(',')),
+      filterEmployee:e=>!selected.has(e.id) && (!departments().length || departments().includes(e.department)),
+      onChange(employee){
+        if(!employee)return;
+        const deps=departments();
+        if(deps.length && !deps.includes(employee.department))toast(label('outOfScope'),'error');
+        else selected.set(employee.id,employee);
+        picker.clear();render();
+      }
+    });
+    render();
+    return ()=>{
+      const deps=departments();
+      const ids=[...selected.keys()];
+      if(mode.value!=='everyone'&&!ids.length)throw new Error(label('pickPerson'));
+      if(deps.length&&[...selected.values()].some(e=>!deps.includes(e.department)))throw new Error(label('outOfScope'));
+      return {departments:deps,onlySelected:mode.value==='only',includeIds:mode.value==='only'?ids:[],excludeIds:mode.value==='except'?ids:[]};
+    };
+  }
+  function audienceSummary(r){
+    return r.included?label('only')+' · '+r.included:r.excluded?label('except')+' · '+r.excluded:label('everyone');
+  }
+
+  function admin(el){
+    const host=el.querySelector('[data-verify-admin]');
+    if (!Auth.canIam('handover','read') || !Auth.canIam('employee','read')) return;
+    const grid=el.querySelector('.ho-grid');
+    const manage=Auth.canIam('handover','update');
+    host.innerHTML=`<div class="vf-tabs">${button('basket','assignment',true)}${button('desk','fact_check')}</div><div data-dashboard></div>`;
+    const panel=host.querySelector('[data-dashboard]');
+    host.querySelectorAll('.vf-tabs button').forEach(btn=>btn.onclick=()=>{
+      const active=btn.dataset.v==='desk';
+      grid.style.display=active?'none':'';
+      const sub=el.querySelector('.draft-chip')?.closest('header, .page-head')?.querySelector('p');
+      if (sub) sub.hidden=active;
+      const draft=el.querySelector('.draft-chip');
+      if (draft) draft.style.display=active?'none':'';
+      panel.hidden=!active;
+      host.querySelectorAll('.vf-tabs button').forEach(b=>{
+        b.classList.toggle('btn-primary',b===btn);b.classList.toggle('btn-outline',b!==btn);
+        b.setAttribute('aria-pressed',String(b===btn));
+      });
+      if(active) load();
+    });
+    if (location.hash.includes('verification=1')) host.querySelector('[data-v=desk]').click();
+    async function load(){
+      try{
+        const {rounds,issues,scope,mailReady,pending=[],scheduled=[]}=await api('/handovers/verification');
+        const total=rounds.reduce((n,r)=>n+r.total-r.returned,0);
+        const done=rounds.reduce((n,r)=>n+r.done-r.returned,0);
+        const plans=new Set();
+        const channels = (selected='app') => ({type:'html',full:true,html:`<fieldset class="vf-channel">
+          <legend>${label('channel')}</legend>
+          ${['app','email','both'].map((v,i)=>`<label><input type="radio" name="vfChannel" value="${v}" ${v===selected?'checked':''} ${i&&!mailReady?'disabled':''}>
+            ${icon(['notifications','mail','mark_email_read'][i])} ${label(v)}</label>`).join('')}
+          ${mailReady?'':`<small>${label('setup')}</small>`}</fieldset>`});
+        const channelForm = (config,submit) => {
+          let form,readAudience;
+          formModal({...config,onMount(ov,f){
+            form=f;
+            if(f.querySelector('.vf-audience')) readAudience=mountAudience(f,scope);
+            const start=f.elements.startAt,end=f.elements.endAt;
+            if(start){
+              const sync=()=>{const first=start.value?new Date(start.value):new Date();
+                if(!Number.isFinite(+first))return;
+                end.min=localTime(new Date(+first+60000));
+                if(!end.value||end.value<=start.value) end.value=localTime(new Date(+first+14*86400000));
+              };
+              start.min=localTime(new Date());start.onchange=sync;sync();
+            }
+          },async onSubmit(d){
+            const channel=form.elements.vfChannel.value;
+            if (!mailReady && channel!=='app') throw new Error(label('setup'));
+            await submit(d,channel,readAudience?.());
+            await load();
+          }});
+        };
+        panel.innerHTML=`<section class="vf"><header>${icon('fact_check')}<strong>${label('desk')}</strong>${manage?button('start','add',true):''}</header>
+          <div class="vf-part">${label('info')}</div>
+          <div class="vf-stats">${[[rounds.length,'rounds'],[rounds.filter(r=>!r.finished).reduce((n,r)=>n+r.total-r.done,0),'pending'],[done+'/'+total,'progress']].map(([n,k])=>`<div><strong>${n}</strong>${label(k)}</div>`).join('')}</div>
+          </section>
+          ${pending.length?`<section class="vf"><header>${icon('pending_actions')}<strong>${label('digital')} · ${pending.length}</strong></header>
+          ${pending.map(h=>row(`<strong>${esc(h.employee_name)}</strong><small>${ref(h.id)} · ${stamp(h.transaction_date)}</small>
+            ${h.reminded_at?`<small>${label('receiptReminder')} · ${stamp(h.reminded_at)}</small>`:''}`,
+            manage&&(!h.reminded_at||Date.now()-Date.parse(h.reminded_at)>=3600000)?`<div data-id="${h.id}">${button('send','notifications_active')}</div>`:label('pending'))).join('')}</section>`:''}
+          ${scheduled.length?`<section class="vf"><header>${icon('calendar_month')}<strong>${esc(t('dash.scheduled'))}</strong></header>
+            ${scheduled.map(r=>row(`<strong>${esc(r.department||label('all'))}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.next_run)} — ${stamp(r.due)} · ${label(r.channel)}</small>`,
+            manage?`<div class="vf-actions" data-plan="${r.plan}">${button('channel','tune')}${button('stop','event_busy')}</div>`:'')).join('')}</section>`:''}
+          <div class="vf-columns"><section class="vf"><header>${icon('event_repeat')}<strong>${label('rounds')}</strong></header>
+          ${rounds.map(r=>{
+            const first=!plans.has(r.plan);plans.add(r.plan);
+            const n=r.total-r.returned,answered=r.done-r.returned;
+            return `<article class="vf-part"><strong>${esc(r.department||label('all'))}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.started)} — ${stamp(r.due)}</small>
+              ${first?`<small>${label('channel')} · ${label(r.channel||'app')}</small>`:''}
+              ${r.finished?`<small>${esc(t('dash.completed'))} · ${label('expired')} ${r.expired||0}</small>`:''}
+              <progress value="${answered}" max="${n||1}"></progress>
+              <small>${n ? Math.round(answered*100/n)+'% · ' : ''}${answered} / ${n} ${label('progress')} · ${r.issues} ${label('issues')}${r.returned?' · '+r.returned+' '+label('returned'):''}</small>
+              ${first&&r.next_run?`<small>${label('next')} · ${date(r.next_run)} (${r.months} ${label('month')})</small>`:''}
+              <div class="vf-actions" data-id="${r.id}" data-plan="${r.plan}">${button(r.finished?'report':'open','list')}${manage&&first?button('channel','tune'):''}${manage&&first&&r.next_run?button('stop','event_busy'):''}</div></article>`;
+          }).join('')||`<div class="vf-part">${label('empty')}</div>`}</section>
+          <section class="vf"><header>${icon('flag')}<strong>${label('issues')}</strong></header>
+          ${issues.map(i=>`<article class="vf-part" data-issue="${i.id}"><strong>${esc(i.name||'—')}</strong>
+            <small>${label(i.result)} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
+            ${i.labels?`<div class="cell-sub" style="overflow-wrap:anywhere">${esc(i.labels.join(' · '))}</div>`:''}
+            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
+            ${manage && i.result==='dispute' && (!i.review_ticket||Auth.canIam('ticket','update'))?
+              `<div class="vf-actions" data-id="${i.id}">${button('resend','forward_to_inbox',true)}${i.labels.length===1?button('reclaim','assignment_return'):''}</div>`:''}</article>`).join('')||`<div class="vf-part">${label('none')}</div>`}</section></div>`;
+        const focus=new URLSearchParams(location.hash.split('?')[1]).get('dispute');
+        if(focus && /^[a-f0-9-]{36}$/i.test(focus)){
+          const target=panel.querySelector(`[data-issue="${focus}"]`);
+          if(target){target.style.boxShadow='inset 4px 0 var(--primary)';target.scrollIntoView({block:'center'});}
+        }
+        panel.querySelectorAll('[data-v]').forEach(btn=>btn.onclick=async()=>{
+          const {plan,id}=btn.parentElement.dataset;
+          const action=btn.dataset.v;
+          if(['resend','reclaim'].includes(action)){
+            const issue=issues.find(i=>i.id===id);
+            const reclaim=action==='reclaim';
+            return formModal({title:label(action),submitLabel:label(action),fields:[
+              {type:'html',full:true,html:`<div class="vf-confirm"><strong>${esc(issue.name)} · ${ref(issue.receipt_id||id)}</strong>
+                <p>${esc(issue.labels.join(' · '))}</p><p>${esc(issue.note)}</p></div>`},
+              {name:'note',type:'textarea',full:true,required:true,label:label('publicNote')},
+              ...(reclaim?[{name:'confirmed',type:'checkbox',full:true,label:label('receivedAll')}]:[])
+            ],async onSubmit(d){
+              if(reclaim&&!d.confirmed)throw new Error(label('receivedAll'));
+              const data=await api('/handovers/verification/'+id+'/decision',{method:'POST',
+                body:{action,note:d.note,confirmed:!!d.confirmed,version:issue.version}});
+              toast(label(data.manual?'manualStatus':'saved'),data.manual?'warning':'success');
+              if(reclaim){
+                await Views.handover(el);
+                el.querySelector('[data-v=desk]')?.click();
+              }else await load();
+            }});
+          }
+          if(btn.dataset.v==='channel') return channelForm({title:label('channel'),fields:[channels([...scheduled,...rounds].find(r=>r.plan===plan).channel)]},
+            (d,channel)=>api('/handovers/verification/'+plan,{method:'PUT',body:{channel}}));
+          if(btn.dataset.v==='send') return channelForm({title:label('send'),fields:[channels(mailReady?'both':'app')],submitLabel:label('send')},
+            (d,channel)=>api('/handovers/verification/'+id+'/remind',{method:'POST',body:{channel}}));
+          if(btn.dataset.v==='start') return channelForm({title:label('start'),wide:true,fields:[
+            audienceFields(scope),
+            {name:'startAt',type:'datetime-local',full:true,label:t('dash.startDate')+' · '+label('immediate')},
+            {name:'endAt',type:'datetime-local',full:true,label:label('due'),required:true},
+            {name:'months',type:'select',label:label('every'),full:true,options:[0,1,3,6,12].map(n=>({value:n,label:n?n+' '+label('month'):label('once')}))},
+            channels(),{type:'html',full:true,html:`<p class="cell-sub">${label('info')}</p>`}
+          ],submitLabel:label('start')},(d,channel,audience)=>{
+            const startAt=d.startAt?new Date(d.startAt):null,endAt=new Date(d.endAt),months=Number(d.months);
+            const duration=endAt-(startAt||Date.now());
+            if(duration<60000||duration>366*86400000) throw new Error(label('invalid'));
+            return api('/handovers/verification',{method:'POST',body:{...audience,months,channel,startAt,endAt}})
+              .catch(err=>{if(err.message.includes('Invalid campaign interval')) throw new Error(label('invalid'));throw err;});
+          });
+          if(btn.dataset.v==='stop') return confirmModal(label('stopAsk'),async()=>{
+            await api('/handovers/verification/'+plan,{method:'DELETE'});await load();
+          });
+          try{
+            const rows=await api('/handovers/verification/'+id);
+            report(rounds.find(r=>r.id===id),rows);
+          }catch(err){toast(err.message,'error');}
+        });
+      }catch(err){failure(panel,err,load);}
+    }
+  }
+  function receiptBadge(states,id){
+    const s=states?.find(item=>item.id===id);
+    if(!s)return '';
+    const tone=s.disputedAt?'rose':s.ackAt?'emerald':'amber';
+    const text=s.disputedAt?label('dispute'):s.ackAt?label('accepted'):t('ch.status.pending_approval');
+    const when=s.disputedAt||s.ackAt;
+    return `<div style="margin-top:5px;white-space:normal;font-family:var(--font,sans-serif)">
+      <span class="pill pill-${tone}">${esc(text)}</span>
+      ${when?`<div class="cell-sub">${esc(fmtDateTime(when))}</div>`:''}
+      ${s.number?`<strong class="cell-sub">${esc(s.number)}</strong>`:''}</div>`;
+  }
+  return {mine,admin,label,receiptBadge};
+})();

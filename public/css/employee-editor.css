@@ -1,0 +1,24 @@
+.modal.employee-editor { width: min(680px, 100%); }
+.employee-editor .form-grid { gap: 14px 18px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.employee-editor .form-field { min-width: 0; }
+.employee-editor .ee-identity {
+  display:flex; align-items:center; gap:14px; padding:18px;
+  border:1px solid var(--outline-variant); border-radius:16px;
+  background:linear-gradient(110deg,color-mix(in srgb,var(--primary) 12%,var(--surface)),var(--surface-low));
+  overflow-wrap:anywhere;
+}
+.ee-avatar { display:grid; place-items:center; flex:0 0 48px; height:48px; border-radius:15px; background:#4843bd; color:white; font-weight:800; }
+.ee-name { font-size:18px; letter-spacing:-.4px; color:var(--on-surface); }
+.ee-org { margin-top:3px; font-size:13px; color:var(--on-surface-variant); }
+.ee-vip { margin-inline-start:auto; background:#ffedbc; color:#704000; padding:4px 9px; font-size:11px; font-weight:800; border-radius:20px; }
+.employee-editor .form-field:has([name="vip"]) {
+  padding:13px 16px; border:1px solid var(--outline-variant); background:var(--surface-low); border-radius:14px;
+}
+.employee-editor .form-field:has([name="vip"]:checked) { border-color:var(--primary); }
+.employee-editor .form-field:has(.emp-search-host) { border-top:1px solid var(--outline-variant); padding-top:14px; }
+.employee-editor .form-field:has(.emp-search-host) + .form-field { margin-top:-8px; }
+@media(max-width:600px) {
+  .modal.employee-editor .form-grid { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .employee-editor .ee-identity { padding:12px; gap:10px; }
+  .employee-editor .form-field :is(input:not([type=checkbox]),select) { font-size:16px; }
+}

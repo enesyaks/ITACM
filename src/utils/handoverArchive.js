@@ -3,7 +3,7 @@
  * per-employee document archive. Shared by the /pdf endpoint and the
  * auto-archive step that runs after every handover.
  */
-const { renderHandoverPdfBuffer } = require('./handoverPdf');
+const renderHandoverPdfBuffer = opts => require('./background').run('pdf',opts);
 
 async function buildReceiptPdf(handoverId, currentUserName, lang, templateIdOverride) {
   const { handoverService, employeeService, settingsService, companyService } = require('../services');

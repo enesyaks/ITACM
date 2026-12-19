@@ -6,7 +6,7 @@ const { query } = require('./pool');
 const { rateLimitIp } = require('../../utils/setupAccess');
 
 const SENSITIVE_KEYS = new Set([
-  'password', 'adminpassword', 'token', 'setuptoken', 'authorization',
+  'puk', 'puk_cipher', 'simserial', 'password', 'adminpassword', 'token', 'setuptoken', 'authorization',
   'licensekey', 'secret', 'apikey', 'key', 'personalemail', 'personal_email', 'invite_hash',
 ]);
 
@@ -124,6 +124,7 @@ function describeRequest(req) {
       summary: () => `Uploaded license document ${body.filename || ''}`.trim() },
     { m: 'POST', re: /^\/api\/lines$/, action: 'line.create', source: 'lines', summary: () => `Created line ${body.phoneNumber || ''}`.trim() },
     { m: 'POST', re: /^\/api\/lines\/[^/]+\/assign$/, action: 'line.assign', source: 'lines', summary: () => 'Assigned mobile line' },
+    { m: 'POST', re: /^\/api\/lines\/[^/]+\/transfer$/, action: 'line.transfer', source: 'lines', summary: () => 'Transferred mobile line' },
     { m: 'POST', re: /^\/api\/lines\/[^/]+\/unassign$/, action: 'line.unassign', source: 'lines', summary: () => 'Unassigned mobile line' },
     { m: 'POST', re: /^\/api\/consumables$/, action: 'consumable.create', source: 'consumables', summary: () => `Created consumable ${body.name || ''}`.trim() },
     { m: 'POST', re: /^\/api\/consumables\/[^/]+\/adjust$/, action: 'consumable.adjust', source: 'consumables', summary: () => 'Adjusted consumable stock' },
@@ -404,6 +405,13 @@ function buildUnion({ source = '', q = '', from = '', to = '', actor = '', limit
   return { countSql, listSql, params };
 }
 
+// Share only concurrent unfiltered counts, never retain results across requests.
+let pendingCount;
+function countEvents(q,base){
+  if(Object.values(base).some(Boolean))return query(q.countSql,q.params);
+  pendingCount??=query(q.countSql,q.params).finally(()=>{pendingCount=null;});
+  return pendingCount;
+}
 async function listEvents(opts = {}) {
   const lim = Math.min(200, Math.max(1, Number(opts.limit) || 50));
   const off = Math.max(0, Number(opts.offset) || 0);
@@ -417,7 +425,7 @@ async function listEvents(opts = {}) {
   const countQ = buildUnion(base);
   const listQ = buildUnion({ ...base, limit: lim, offset: off });
   const [countRes, listRes] = await Promise.all([
-    query(countQ.countSql, countQ.params),
+    countEvents(countQ,base),
     query(listQ.listSql, listQ.params),
   ]);
   return {
@@ -507,7 +515,6 @@ async function loadRelated(ids) {
   if (ids.lineIds.length) {
     jobs.push(query(
       `SELECT id::text, phone_number AS "phoneNumber", operator, plan, status,
-              sim_serial AS "simSerial",
               current_employee_name AS "currentEmployeeName"
        FROM mobile_lines WHERE id = ANY($1::uuid[])`,
       [ids.lineIds]

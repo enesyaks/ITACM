@@ -12,12 +12,12 @@
  * outstanding job comes first, which makes the page a call list in order.
  */
 Views.maintenance = async function (el, params = {}) {
-  const openOnly = params.open !== 'false';
+  const filter=el.querySelector('.mnt-work [data-op-filter][aria-pressed=true]')?.dataset.opFilter || (params.open==='false'?'all':'open');
   const canEdit = Auth.canIam('maintenance', 'update') || Auth.canIam('maintenance', 'manage');
   const canViewCosts = Auth.canIam('maintenance', 'view_confidential') || Auth.can('canViewMaintenanceCosts');
   const term=el.querySelector('#mnt-find')?.value;
   const generation=el.dataset.navGen;
-  const logs = await api('/maintenance' + (openOnly ? '?open=true' : ''));
+  const logs = await api('/maintenance');
 
   if (generation!==el.dataset.navGen)return;
   const DAY = 86400000;
@@ -28,11 +28,11 @@ Views.maintenance = async function (el, params = {}) {
 
   const openRow = (m) => {
     const days = daysOut(m);
-    return `<div class="mnt-row" data-find="${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
+    return `<div class="mnt-row" data-group="open" data-find="${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
       <span class="mnt-age"><b>${days}</b><i>${esc(t('mnt.daysUnit'))}</i></span>
       <span class="mnt-main">
         <span class="mnt-issue">${esc(m.issueDescription || '—')}</span>
-        <span class="mnt-meta"><span class="mono">${esc(m.assetTag || '—')}</span></span>
+        <span class="mnt-meta"><span class="mono">${esc(m.assetTag || '—')}</span><span>${esc(t('mnt.sentOn').replace('{date}',fmtDate(m.sentDate)))}</span></span>
       </span>
       ${canViewCosts ? `<span class="mnt-cost">${m.cost != null ? esc(fmtMoney(m.cost)) : ''}</span>` : ''}
       <span class="mnt-act">
@@ -42,11 +42,11 @@ Views.maintenance = async function (el, params = {}) {
     </div>`;
   };
 
-  const doneRow = (m) => `<div class="mnt-row is-done" data-find="${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
+  const doneRow = (m) => `<div class="mnt-row is-done" data-group="done" data-find="${esc(((m.assetTag || '') + ' ' + (m.serviceCompany || '') + ' ' + (m.issueDescription || '')).toLowerCase())}">
       <span class="mnt-age is-past"><b>${daysBetween(m.sentDate, m.returnDate)}</b><i>${esc(t('mnt.daysUnit'))}</i></span>
       <span class="mnt-main">
         <span class="mnt-issue">${esc(m.issueDescription || '—')}</span>
-        <span class="mnt-meta"><span class="mono">${esc(m.assetTag || '—')}</span><span>${esc(m.serviceCompany || '—')}</span></span>
+        <span class="mnt-meta"><span class="mono">${esc(m.assetTag || '—')}</span><span>${esc(m.serviceCompany || '—')}</span><span>${fmtDate(m.sentDate)} → ${fmtDate(m.returnDate)}</span></span>
       </span>
       ${canViewCosts ? `<span class="mnt-cost">${m.cost != null ? esc(fmtMoney(m.cost)) : ''}</span>` : ''}
       <span class="mnt-act">${noteCount(m) ? `<button type="button" class="mnt-icon" data-notes="${esc(m.id)}" aria-label="${esc(t('mnt.notes'))} (${noteCount(m)})"><span class="ms ms-sm">chat</span><span class="mnt-n">${noteCount(m)}</span></button>` : ''}</span>
@@ -65,13 +65,11 @@ Views.maintenance = async function (el, params = {}) {
 
   const outCost = open.reduce((n, m) => n + (Number(m.cost) || 0), 0);
 
-  el.innerHTML = `
+  el.innerHTML = `<div class="mnt-work">
     ${pageHead('mnt.pageTitle', 'mnt.pageSub', `
       <input type="search" id="mnt-find" class="mnt-find" placeholder="${esc(t('mnt.findPh'))}" aria-label="${esc(t('mnt.findPh'))}">
-      <select id="mn-filter" class="mnt-filter">
-        <option value="true" ${openOnly ? 'selected' : ''}>${esc(t('mnt.openRepairs'))}</option>
-        <option value="false" ${!openOnly ? 'selected' : ''}>${esc(t('mnt.allLogs'))}</option>
-      </select>`)}
+      `)}
+    ${operationFilters([['all','history','mnt.allLogs',logs.length],['open','build','mnt.openRepairs',open.length],['done','task_alt','mnt.doneTitle',done.length]],filter)}
     ${open.length === 0 && done.length === 0 ? `
       <div class="card card-pad mnt-empty">
         <p>${esc(t('mnt.noLogs'))}</p>
@@ -93,14 +91,15 @@ Views.maintenance = async function (el, params = {}) {
         <p class="mnt-h-sub">${esc(t('mnt.doneSub'))}</p>
         <div class="mnt-list">${done.map(doneRow).join('')}</div>
       </section>` : ''}
-      <p class="mnt-nohits" id="mnt-nohits" hidden>${esc(t('mnt.noHits'))}</p>`}`;
+      <p class="mnt-nohits" id="mnt-nohits" hidden>${esc(t('mnt.noHits'))}</p>`}</div>`;
 
   const find = $('#mnt-find', el);
   find?.addEventListener('input', () => {
+    const active=el.querySelector('[data-op-filter][aria-pressed=true]').dataset.opFilter;
     const q = find.value.trim().toLowerCase();
     let hits = 0;
     el.querySelectorAll('.mnt-row').forEach((r) => {
-      const on = !q || r.dataset.find.includes(q);
+      const on = (active==='all'||active===r.dataset.group) && (!q || r.dataset.find.includes(q));
       r.hidden = !on;
       if (on) hits += 1;
     });
@@ -108,11 +107,13 @@ Views.maintenance = async function (el, params = {}) {
       b.hidden = ![...b.querySelectorAll('.mnt-row')].some((r) => !r.hidden);
     });
     const none = $('#mnt-nohits', el);
-    if (none) none.hidden = hits > 0;
+    const good=el.querySelector('.mnt-allback');
+    if(good)good.hidden=!!q||active==='done';
+    if (none) none.hidden = hits > 0 || (good&&!good.hidden);
   });
 
   if(term && find){find.value=term;find.dispatchEvent(new Event('input'));}
-  $('#mn-filter', el).addEventListener('change', (e) => Views.maintenance(el, { open: e.target.value }));
+  bindOperationFilters(el,find);
   bindView(el, (e) => {
     const nb = e.target.closest('[data-notes]');
     if (nb) {

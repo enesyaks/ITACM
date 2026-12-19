@@ -36,6 +36,7 @@ async function visit(page, hash) {
     await p.fill('#login-form [name=password]', process.env.SEED_DEMO_PASSWORD || 'Demo123!');
     await p.click('#login-btn');
     await p.waitForSelector('.location-ring');
+    await p.addLocatorHandler(p.locator('#obn-due-later'), b=>b.click());
     await p.addLocatorHandler(p.locator('#sdob-skip'), (button) => button.click());
     // Read the demo, but keep this suite independent of writes or a real portal account.
     const posts = [];

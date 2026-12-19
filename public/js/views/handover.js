@@ -42,6 +42,7 @@ Views.handover = async function (el) {
   el.innerHTML = `
     ${pageHead(t('page.handover.title'), t('page.handover.sub'),
       `<span class="draft-chip">${esc(t('handover.draftMode'))}</span>`)}
+    <div data-verify-admin></div>
     <div class="ho-grid">
       <div>
         <div class="card card-pad" style="margin-bottom:20px">
@@ -98,7 +99,8 @@ Views.handover = async function (el) {
               ${past.length === 0 ? `<tr><td colspan="5" class="table-empty">${esc(t('handover.noReceipts'))}</td></tr>` :
                 past.map((h) => `
                 <tr><td class="cell-title">${esc(h.employeeName)}</td><td>${(h.items || []).length}</td>
-                  <td>${fmtDateTime(h.transactionDate)}</td><td class="cell-sub">${esc(h.documentType)}</td>
+                  <td>${fmtDateTime(h.transactionDate)}</td><td class="cell-sub">${esc(h.documentType)}
+                    <div>${h.parts?.length?h.parts.map(p=>`<div class="cell-sub">${esc(p.tag)} · ${esc(t(p.disputedAt?'vf.dispute':p.ackAt?'vf.accepted':p.reclaimedAt?'vf.returned':'vf.pending'))}</div>`).join(''):h.disputedAt ? esc(Verification.label('dispute')) : h.acknowledged ? esc(t('po.received')) : h.ackPending ? esc(Verification.label('pending')) : ''}</div></td>
                   <td class="actions"><button class="btn btn-outline btn-sm" data-print="${esc(h.id)}"><span class="ms">print</span> ${esc(t('common.print'))}</button></td></tr>`).join('')}
             </tbody>
           </table></div>
@@ -116,7 +118,16 @@ Views.handover = async function (el) {
           </div>
           <span class="basket-count" id="ho-basket-count">0</span>
         </div>
+        <div class="qs-delivery" data-scan-basket>
+          ${canDo && Auth.canIam('asset','read') ? `<button type="button" class="btn btn-outline" id="ho-scan"><span class="ms">qr_code_scanner</span> ${esc(t('qs.scanAsset'))}</button>`:''}
+          <button type="button" hidden class="btn btn-outline" id="ho-hire"><span class="ms">person_add</span> ${esc(t('vf.hire'))}</button>
+        </div>
         <div class="basket-body" id="ho-basket-items"></div>
+        <div class="vf-mode">
+          <label><input type="radio" name="deliveryMode" value="form" checked><span class="ms">print</span>${esc(t('vf.paper'))}</label>
+          <label><input type="radio" name="deliveryMode" value="digital"><span class="ms">verified_user</span>${esc(t('vf.digital'))}</label>
+        </div>
+        <div id="ho-digital" hidden><label>${esc(t('vf.auto'))}<input type="number" min="0" max="90" value="3" required id="ho-days"></label></div>
         <div class="doc-gen">
           <h4>${esc(t('handover.docGeneration'))}</h4>
           ${typeof handoverTplSelectHtml === 'function' ? handoverTplSelectHtml(
@@ -148,6 +159,70 @@ Views.handover = async function (el) {
         </div>
       </div>
     </div>`;
+
+  Verification.admin(el);
+  const scanBox=$('[data-scan-basket]',el);
+  scanBox.hasAsset=id=>basket.has(id);
+  scanBox.refreshStock=()=>loadStock().catch(err=>toast(err.message,'error'));
+  const shared=canDo && Auth.canIam('asset','read');
+  const pending=new Set();
+  let revision=0;
+  async function selectDevice(id,selected){
+    if(!shared)return true;
+    if(pending.has(id))return false;
+    pending.add(id);
+    revision++;
+    try{
+      await api('/handovers/basket/'+encodeURIComponent(id),{method:'PUT',body:{selected}});
+      return scanBox.isConnected;
+    }catch(error){
+      toast(error.message,'error');
+      if(scanBox.isConnected)renderStock();
+      return false;
+    }finally{
+      pending.delete(id);
+      revision++;
+    }
+  }
+  let failed=false;
+  async function syncDevices(){
+    if(!shared || pending.size || !scanBox.isConnected || document.hidden)return;
+    const seq=++revision;
+    try{
+      const devices=await api('/handovers/basket');
+      failed=false;
+      if(seq!==revision || !scanBox.isConnected || $('#ho-basket-items',el).contains(document.activeElement))return;
+      if(devices.length===basket.size && devices.every(a=>basket.has(a.id)))return;
+      const notes=new Map([...basket].map(([id,v])=>[id,v.note]));
+      basket.clear();
+      for(const asset of devices)basket.set(asset.id,{asset,note:notes.get(asset.id)||''});
+      renderStock();
+      renderBasket();
+    }catch(error){
+      if(!failed && scanBox.isConnected)toast(error.message,'error');
+      failed=true;
+    }
+  }
+  scanBox.addAsset=async asset=>{
+    if(!canDo || basket.has(asset.id)) return;
+    if(!await selectDevice(asset.id,true))return;
+    basket.set(asset.id,{asset,note:''});
+    renderBasket();
+    renderStock();
+    if(!scanBox.getClientRects().length) $('[data-v=basket]',el)?.click();
+    scanBox.scrollIntoView({block:'center'});
+    toast(asset.assetTag+' · '+t('handover.basket'),'success');
+  };
+  $('#ho-scan',el)?.addEventListener('click',()=>startQuickScan().catch(err=>toast(err.message,'error')));
+  $('#ho-hire',el).onclick=()=>{
+    const devices=[...basket.values()].map(({asset,note})=>({assetId:asset.id,conditionNote:note,label:asset.assetTag+' · '+asset.model}));
+    const lines=[...lineBasket.values()].map(({line,note})=>({lineId:line.id,conditionNote:note,label:line.phoneNumber}));
+    reserveScans(devices,lines,()=>{
+      if(generation!==el.dataset.navGen)return;
+      basket.clear();lineBasket.clear();renderBasket();
+      Promise.all([loadStock(),loadLines()]).catch(err=>toast(err.message,'error'));
+    },state.emp).catch(err=>toast(err.message,'error'));
+  };
 
   /* ---- partial renderers ---- */
   function basketTotal() { return basket.size + lineBasket.size; }
@@ -257,9 +332,10 @@ Views.handover = async function (el) {
           <td style="text-align:right" class="cell-sub">${esc(x.category)}</td>
         </tr>`).join('')) +
       (stock.length > 200 ? `<tr><td colspan="4" class="cell-sub" style="padding:10px 16px">${esc(t('handover.showingStock').replace('{n}', stock.length))}</td></tr>` : '');
-    tbody.querySelectorAll('[data-hw]').forEach((r) => r.addEventListener('click', () => {
+    tbody.querySelectorAll('[data-hw]').forEach((r) => r.addEventListener('click', async () => {
       if (!canDo) return;
       const id = r.dataset.hw;
+      if(!await selectDevice(id,!basket.has(id)))return;
       if (basket.has(id)) basket.delete(id);
       else {
         const asset = stock.find((x) => x.id === id);
@@ -376,6 +452,7 @@ Views.handover = async function (el) {
     $('#ho-basket-sub', el).textContent = subBase
       + (lineBasket.size ? ` · ${lineBasket.size} ${t('handover.lines').toLowerCase()}` : '');
     $('#ho-basket-count', el).textContent = total;
+    $('#ho-hire',el).hidden=!total || !canReserveScan();
 
     const body = $('#ho-basket-items', el);
     if (total === 0) {
@@ -413,7 +490,8 @@ Views.handover = async function (el) {
       body.innerHTML = assetBlocks.join('') + lineBlocks.join('');
     }
 
-    body.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', () => {
+    body.querySelectorAll('[data-remove]').forEach((b) => b.addEventListener('click', async () => {
+      if(!await selectDevice(b.dataset.remove,false))return;
       basket.delete(b.dataset.remove);
       renderStock();
       renderBasket();
@@ -473,7 +551,20 @@ Views.handover = async function (el) {
   el.querySelectorAll('[data-print]').forEach((b) => b.addEventListener('click', async () => {
     printHandover(await api('/handovers/' + b.dataset.print));
   }));
-  $('#ho-submit', el).addEventListener('click', async () => {
+  const submit=$('#ho-submit',el);
+  const printLabel=submit.innerHTML;
+  let digital=false;
+  el.querySelectorAll('[name=deliveryMode]').forEach(input=>input.onchange=()=>{
+    digital=input.value==='digital';
+    $('#ho-digital',el).hidden=!digital;
+    $('.doc-gen',el).style.display=digital?'none':'';
+    $('.basket-caption',el).style.display=digital?'none':'';
+    submit.innerHTML=digital?`<span class="ms">send</span> ${esc(t('vf.request'))}`:printLabel;
+  });
+  submit.addEventListener('click', async () => {
+    const days=$('#ho-days',el);
+    if(digital&&!days.reportValidity()) return;
+    submit.disabled=true;
     const items = [...basket.values()].map(({ asset, note }) => ({ assetId: asset.id, conditionNote: note }));
     const lines = [...lineBasket.values()].map(({ line, note }) => ({ lineId: line.id, conditionNote: note }));
     const tplSel = $('#ho-tpl-select', el);
@@ -481,34 +572,22 @@ Views.handover = async function (el) {
     try {
       const receipt = await api('/handovers', {
         method: 'POST',
-        body: { employeeId: state.emp, documentType: state.docType, items, lines, templateId },
+        body: { employeeId: state.emp, documentType: digital?'single':state.docType, items, lines,
+          deliveryMode:digital?'digital':'form',reminderDays:Number(days.value),templateId:digital?null:templateId },
       });
       const bits = [];
       if (receipt.assetCount) bits.push(t('handover.nAssets').replace('{n}', receipt.assetCount));
       if (receipt.lineCount) bits.push(t('handover.nLines').replace('{n}', receipt.lineCount));
       const itemsStr = bits.join(' + ') || t('handover.nItems').replace('{n}', receipt.itemCount);
       toast(t('handover.recorded').replace('{items}', itemsStr).replace('{name}', receipt.employee.fullName), 'success');
-      if (receipt.ackToken) {
-        const ackUrl = `${location.origin}/ack.html?token=${encodeURIComponent(receipt.ackToken)}`;
-        openModal({
-          title: t('handover.ackTitle'),
-          body: `<p class="cell-sub">${esc(t('handover.ackBody'))}</p>
-                 <p class="mono" style="word-break:break-all;font-size:13px">${esc(ackUrl)}</p>
-                 <button class="btn btn-outline btn-sm" id="ack-copy">${esc(t('handover.copyLink'))}</button>`,
-          foot: `<button class="btn btn-primary" data-close>${esc(t('handover.continuePrint'))}</button>`,
-          onMount(ov) {
-            $('#ack-copy', ov)?.addEventListener('click', async () => {
-              try { await navigator.clipboard.writeText(ackUrl); toast(t('handover.copied'), 'success'); }
-              catch { toast(t('handover.copyFailed'), 'error'); }
-            });
-          },
-        });
+      if (!receipt.ackToken) {
+        const full = await api('/handovers/' + receipt.handoverId);
+        printHandover(full);
       }
-      const full = await api('/handovers/' + receipt.handoverId);
-      printHandover(full);
       Views.handover(el); // reload lists
     } catch (err) {
-      const detail = err.details ? ' — ' + err.details.map((d) => `${d.assetTag || d.phoneNumber || d.assetId || d.lineId}: ${d.reason}`).join('; ') : '';
+      renderBasket();
+      const detail = Array.isArray(err.details) ? ' — ' + err.details.map((d) => `${d.assetTag || d.phoneNumber || d.assetId || d.lineId}: ${d.reason}`).join('; ') : '';
       toast(err.message + detail, 'error');
     }
   });
@@ -516,7 +595,19 @@ Views.handover = async function (el) {
   renderEmps();
   renderSelEmp();
   renderBasket();
-  await Promise.all([loadStock(), loadLines()]);
+  const incoming=takeScannedTransfer();
+  await Promise.all([loadStock(), loadLines(),syncDevices()]);
+  if(!scanBox.isConnected)return;
+  if(incoming) await scanBox.addAsset(incoming);
+  if(shared){
+    const timer=setInterval(()=>{
+      if(!scanBox.isConnected){
+        clearInterval(timer);
+        document.removeEventListener('visibilitychange',syncDevices);
+      }else syncDevices();
+    },5000);
+    document.addEventListener('visibilitychange',syncDevices);
+  }
 };
 
 /* Printable receipt — matches the print_preview_handover_form mockup */

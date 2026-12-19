@@ -471,14 +471,15 @@ async function openHrRequestModal(requestId, el) {
       ${r.closeAt ? `<section><h4>${esc(t('hr.cutoff'))}</h4>${esc(new Date(r.closeAt).toLocaleString())}</section>` : ''}
       ${r.reviewers?.length ? `<section><h4>${esc(t('nav.approvals'))}</h4>${hrReviewSummary(r)}
         ${mine ? `<button class="btn btn-primary btn-sm" id="hr-sign">${esc(t('hr.reviewer'))} · ${esc(t('hr.approve'))}</button>` : ''}</section>` : ''}
-      ${isOffboard && r.orgProposal?.rows?.length ? '<div id="hr-org-proposal"></div>' : ''}
       ${canRefer ? `<section class="hr-refer">
         <h4>${esc(t('hr.reviewer'))} · ${esc(t('common.optional'))}</h4>
+        ${r.suggestedReviewer ? `<button type="button" id="hr-manager" class="btn btn-sm btn-outline" style="margin-bottom:10px;white-space:normal"><span class="ms">account_tree</span>${esc(t('hr.manager'))} · ${esc(r.suggestedReviewer.fullName)}</button>` : ''}
         <div class="hr-refer-controls">
           <div id="hr-review-picker"></div>
           <button type="button" class="btn btn-outline" id="hr-refer" disabled><span class="ms">send</span>${esc(t('tk.sendToApproval'))}</button>
         </div>
       </section>` : ''}
+      ${isOffboard && r.orgProposal?.rows?.length ? '<div id="hr-org-proposal"></div>' : ''}
       ${itemsHtml}
       ${r.notes?`<section><h4>${esc(t('hr.notes'))}</h4><p>${esc(r.notes)}</p></section>`:''}
       ${emailInputHtml}
@@ -494,10 +495,22 @@ async function openHrRequestModal(requestId, el) {
       if(proposal) mountOrgHandover(proposal,r.orgProposal,r.orgProposal,'review');
       const refer = overlay.querySelector('#hr-refer');
       if (refer) {
-        const picker = mountEmployeeSearchField(overlay.querySelector('#hr-review-picker'), {
+        const selectionChanged = person => {
+          refer.disabled = !person;
+          const approveButton=overlay.querySelector('#hr-approve');
+          if (approveButton) approveButton.disabled = !!person || waiting.length>0;
+        };
+        const choose = selected => mountEmployeeSearchField(overlay.querySelector('#hr-review-picker'), {
+          selected,
           name:'approverEmployeeId', searchUrl:'/hr/approvers/search', excludeIds:[r.employeeId],
-          placeholder:t('hr.searchEmp'), onChange: person => { refer.disabled = !person; },
+          placeholder:t('hr.searchEmp'), onChange: selectionChanged,
         });
+        let picker=choose(null);
+        const managerButton=overlay.querySelector('#hr-manager');
+        if (managerButton) managerButton.onclick=()=>{
+          picker=choose(r.suggestedReviewer);
+          selectionChanged(r.suggestedReviewer);
+        };
         refer.onclick = async () => {
           const approverEmployeeId = picker.getId();
           if (!approverEmployeeId) return;

@@ -197,7 +197,8 @@ test('linked duplicate tickets', db.skipReason ? { skip: db.skipReason } : {}, a
 
     await classify(master.id);
     await svc.updateTicket(master.id, { status: 'open' }, ACTOR);
-    await svc.updateTicket(master.id, { status: 'cancelled' }, ACTOR);
+    await assert.rejects(svc.updateTicket(master.id,{status:'cancelled',resolutionNote:'  '},ACTOR),/reason/);
+    await svc.updateTicket(master.id, { status: 'cancelled', resolutionNote:'Duplicate request' }, ACTOR);
     assert.equal(await statusOf(done.id), 'cancelled');
   });
 

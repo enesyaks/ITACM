@@ -17,10 +17,10 @@
     </button>`;
   }
 
-  function assetsCard(assets) {
+  function assetsCard(assets,states) {
     const rows = assets.length
       ? assets.map((a) => `<tr>
-          <td class="mono">${esc(a.assetTag || '—')}</td>
+          <td class="mono">${esc(a.assetTag || '—')}${Verification.receiptBadge(states,a.id)}</td>
           <td><span class="ms" style="vertical-align:-4px;font-size:18px">${catIcon(a.category)}</span> ${esc(a.category || '—')}</td>
           <td>${esc([a.brand, a.model].filter(Boolean).join(' ') || '—')}</td>
           <td class="mono">${esc(a.serialNumber || '—')}</td>
@@ -57,10 +57,10 @@
     </div>`;
   }
 
-  function linesCard(lines) {
+  function linesCard(lines,states) {
     const rows = lines.length
       ? lines.map((m) => `<tr>
-          <td class="mono">${esc(m.phoneNumber || '—')}</td>
+          <td class="mono">${esc(m.phoneNumber || '—')}${Verification.receiptBadge(states,m.id)}</td>
           <td>${esc(m.operator || '—')}</td>
           <td>${esc(m.plan || '—')}</td>
           <td>${esc(m.status || '—')}</td>
@@ -98,9 +98,11 @@
           ${metricTile('blue', 'workspace_premium', d.counts.licenses, 'myz.licenses')}
           ${metricTile('amber', 'sim_card', d.counts.lines, 'myz.lines')}
         </div>`
-      + assetsCard(d.assets || [])
+      + '<div data-verify-mine></div>'
+      + assetsCard(d.assets || [],d.receiptStatus)
       + licensesCard(d.licenses || [])
-      + linesCard(d.lines || []);
+      + linesCard(d.lines || [],d.receiptStatus);
+    Verification.mine(el.querySelector('[data-verify-mine]'));
     el.querySelectorAll('[data-jump]').forEach(btn=>btn.onclick=()=>{
       const section=document.getElementById(btn.dataset.jump);
       section?.focus({preventScroll:true});

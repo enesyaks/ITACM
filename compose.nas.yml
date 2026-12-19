@@ -1,0 +1,12 @@
+# Optional external backup destination. NAS_BACKUP_PATH must already be
+# mounted and writable by the container's node user. No fallback directory.
+services:
+  api:
+    environment:
+      BACKUP_DIR: /mnt/itacm-backups
+    volumes:
+      - type: bind
+        source: ${NAS_BACKUP_PATH:?Set NAS_BACKUP_PATH to the mounted backup directory}
+        target: /mnt/itacm-backups
+        bind:
+          create_host_path: false

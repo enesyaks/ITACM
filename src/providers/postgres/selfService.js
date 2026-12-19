@@ -108,6 +108,7 @@ async function getMyZimmet(user) {
 
   return {
     linked: true,
+    receiptStatus:await require('./verificationService').currentReceipts(emp.id),
     employee: {
       id: emp.id,
       fullName: emp.full_name,

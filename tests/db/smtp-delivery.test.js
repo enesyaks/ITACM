@@ -90,4 +90,10 @@ test('smtp delivery', db.skipReason ? { skip: db.skipReason } : {}, async (t) =>
     assert.match(raw, /Content-Type: multipart\/alternative/i, 'html + text alternatives');
     assert.match(raw, /^Message-ID: </m);
   });
+  await t.test('testing a draft transport does not change saved mail settings', async () => {
+    const before = await svc.getMailConfig();
+    await svc.sendTestEmail('ops@itacm.test',{host:'127.0.0.1',port,user:'desk',from:'draft@itacm.test'});
+    assert.match(received[1], /^From: .*draft@itacm\.test/m);
+    assert.deepEqual(await svc.getMailConfig(),before);
+  });
 });

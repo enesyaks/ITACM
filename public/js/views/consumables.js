@@ -19,6 +19,7 @@ Views.consumables = async function (el) {
   const canUpdate = Auth.canIam('consumable', 'update') || Auth.canIam('consumable', 'manage');
   const canDelete = Auth.canIam('consumable', 'delete') || Auth.canIam('consumable', 'manage');
   const term=el.querySelector('#con-find')?.value;
+  const filter=el.querySelector('.con-work [aria-pressed=true]')?.dataset.opFilter||'all';
   const generation=el.dataset.navGen;
   const items = await api('/consumables');
   await Companies.load().catch(() => {});
@@ -38,7 +39,7 @@ Views.consumables = async function (el) {
   const gauge = (c) => {
     const min = Number(c.minimumStockAlertLevel) || 0;
     const stock = Number(c.totalStock) || 0;
-    const short = min > 0 && stock <= min;
+    const short = stock <= min;
     return `<span class="con-gauge${short ? ' is-short' : ''}${min > 0 ? '' : ' no-min'}"
         style="--fill:${fillPct(stock, min).toFixed(1)}%;--min:${MIN_AT}%"
         role="img" aria-label="${esc(min > 0
@@ -53,8 +54,8 @@ Views.consumables = async function (el) {
   const row = (c) => {
     const min = Number(c.minimumStockAlertLevel) || 0;
     const stock = Number(c.totalStock) || 0;
-    const short = min > 0 && stock <= min;
-    return `<div class="con-row${short ? ' is-short' : ''}" data-find="${esc(c.itemName.toLowerCase())}" data-id="${esc(c.id)}">
+    const short = stock <= min;
+    return `<div class="con-row${short ? ' is-short' : ''}" data-group="${isShort(c)?'low':'ok'}" data-find="${esc([c.itemName,c.companyName].join(' ').toLowerCase())}"  data-id="${esc(c.id)}">
       <span class="con-name">${esc(c.itemName)}${showCo && c.companyName ? `<span class="con-co">${esc(c.companyName)}</span>` : ''}</span>
       ${gauge(c)}
       <span class="con-min">${min > 0 ? esc(t('con.minShort').replace('{n}', min)) : esc(t('con.noMin'))}</span>
@@ -74,16 +75,17 @@ Views.consumables = async function (el) {
   };
 
   const byName = (a, b) => a.itemName.localeCompare(b.itemName, 'tr');
-  const isShort = (c) => Number(c.minimumStockAlertLevel) > 0 && Number(c.totalStock) <= Number(c.minimumStockAlertLevel);
+  const isShort = c=>Number(c.totalStock)<=Number(c.minimumStockAlertLevel||0);
   // Shortest against its own threshold first: that is the order somebody orders in.
   const shortItems = items.filter(isShort)
-    .sort((a, b) => (a.totalStock / a.minimumStockAlertLevel) - (b.totalStock / b.minimumStockAlertLevel));
+    .sort((a, b) => (a.totalStock / (Number(a.minimumStockAlertLevel)||1)) - (b.totalStock / (Number(b.minimumStockAlertLevel)||1)));
   const restItems = items.filter((c) => !isShort(c)).sort(byName);
 
-  el.innerHTML = `
+  el.innerHTML = `<div class="con-work">
     ${pageHead('con.pageTitle', 'con.pageSub', `
       <input type="search" id="con-find" class="con-find" placeholder="${esc(t('con.findPh'))}" aria-label="${esc(t('con.findPh'))}">
       ${canCreate ? `<button class="btn btn-primary" id="con-new"><span class="ms">add</span> ${esc(t('con.newItem'))}</button>` : ''}`)}
+    ${operationFilters([['all','inventory_2','ops.all',items.length],['low','production_quantity_limits','con.lowStock',shortItems.length],['ok','check_circle','con.stockedTitle',restItems.length]],filter)}
     ${items.length === 0 ? `
       <div class="card card-pad con-empty">
         <p>${esc(t('con.noItems'))}</p>
@@ -98,14 +100,15 @@ Views.consumables = async function (el) {
         <h2 class="con-h">${esc(t('con.stockedTitle'))}</h2>
         <div class="con-list">${restItems.map(row).join('')}</div>
       </section>` : ''}
-      <p class="con-nohits" id="con-nohits" hidden>${esc(t('con.noHits'))}</p>`}`;
+      <p class="con-nohits" id="con-nohits" hidden>${esc(t('con.noHits'))}</p>`}</div>`;
 
   const find = $('#con-find', el);
   find?.addEventListener('input', () => {
+    const active=el.querySelector('[data-op-filter][aria-pressed=true]').dataset.opFilter;
     const q = find.value.trim().toLowerCase();
     let hits = 0;
     el.querySelectorAll('.con-row').forEach((r) => {
-      const on = !q || r.dataset.find.includes(q);
+      const on = (active==='all'||active===r.dataset.group) && (!q || r.dataset.find.includes(q));
       r.hidden = !on;
       if (on) hits += 1;
     });
@@ -115,9 +118,10 @@ Views.consumables = async function (el) {
     const none = $('#con-nohits', el);
     if (none) none.hidden = hits > 0;
     const good = el.querySelector('.con-allgood');
-    if (good) good.hidden = !!q;
+    if (good) good.hidden = !!q || active!=='all';
   });
 
+  bindOperationFilters(el,find);
   if(term && find){find.value=term;find.dispatchEvent(new Event('input'));}
   if (canCreate) {
     const openNew = () => formModal({

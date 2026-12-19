@@ -8,11 +8,8 @@
  * newest existing backup's date as "already ran today", so it survives restarts
  * without a separate state file and never double-dumps.
  *
- * Each dump is streamed `pg_dump --clean --if-exists | gzip` to
- * <BACKUP_DIR|DATA_DIR/backups>/itacm-YYYY-MM-DD_HH-mm-ss.sql.gz, then VERIFIED
- * by fully decompressing it and confirming the pg_dump header — proving the
- * archive is complete and restorable, not silently truncated. Old backups beyond
- * BACKUP_KEEP are pruned. Every outcome is written to the audit log.
+ * Each .sql.gz is paired with a .documents.tar.gz of the same base name.
+ * Stream checks detect broken archives. Restore drills are still required.
  */
 const fs = require('fs');
 const path = require('path');
@@ -64,26 +61,18 @@ function listBackups() {
 
 async function dumpTo(filePath) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const out = fs.createWriteStream(filePath);
-  const gzip = createGzip();
-  const dump = spawn('pg_dump', ['--clean', '--if-exists', config.databaseUrl], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    env: process.env,
+  const dump = spawn('pg_dump', ['--clean','--if-exists',config.databaseUrl], {
+    stdio:['ignore','pipe','pipe'],env:process.env,
   });
-  let stderr = '';
-  dump.stderr.on('data', (c) => { stderr += c; });
-  await new Promise((resolve, reject) => {
-    dump.on('error', (err) => reject(new Error(
-      `pg_dump failed to start (${err.message}). Install postgresql-client in the API image.`
-    )));
-    let pipeErr = null;
-    pipeline(dump.stdout, gzip, out).catch((err) => { pipeErr = err; });
-    dump.on('close', (code) => {
-      if (pipeErr) reject(pipeErr);
-      else if (code === 0) resolve();
-      else reject(new Error(`pg_dump exited ${code}: ${stderr.slice(0, 400)}`));
-    });
+  let stderr='';
+  dump.stderr.on('data',c=>{if(stderr.length<400)stderr+=c;});
+  const exit=new Promise((resolve,reject)=>{
+    dump.once('error',reject);
+    dump.once('close',code=>code===0?resolve():reject(new Error(`pg_dump exited ${code}: ${stderr.slice(0,400)}`)));
   });
+  const stream=pipeline(dump.stdout,createGzip(),fs.createWriteStream(filePath,{mode:0o600,flags:'wx'}));
+  const results=await Promise.allSettled([exit,stream]);
+  for(const r of results)if(r.status==='rejected')throw r.reason;
 }
 
 /**
@@ -124,20 +113,35 @@ let running = false;
 async function runBackup() {
   if (running) return { skipped: 'in-progress' };
   running = true;
-  const file = path.join(backupDir(), `itacm-${stamp()}.sql.gz`);
+  const file = path.join(backupDir(), `itacm-${stamp()}-${Date.now()}.sql.gz`);
+  const docs = file.replace('.sql.gz','.documents.tar.gz');
+  const partial = file+'.partial';
   try {
-    await dumpTo(file);
-    const bytes = fs.existsSync(file) ? fs.statSync(file).size : 0;
-    const verified = await verifyBackup(file);
+    await dumpTo(partial);
+    const bytes = fs.statSync(partial).size;
+    const verified = await verifyBackup(partial);
     if (!verified) {
       await audit('backup.failed', `Database backup could not be verified: ${path.basename(file)}`,
         { file: path.basename(file), bytes, verified: false });
       running = false;
       return { ok: false, file, bytes, verified: false };
     }
+    // Publish the SQL file last so incomplete pairs never trigger retention.
+    await require('./migrationService').packDocuments(docs+'.partial');
+    await new Promise((resolve,reject)=>{
+      const tar=spawn('tar',['tzf',docs+'.partial'],{stdio:'ignore'});
+      tar.once('error',reject);
+      tar.once('close',code=>code===0?resolve():reject(new Error('Unreadable document archive')));
+    });
+    fs.chmodSync(docs+'.partial',0o600);
+    fs.renameSync(docs+'.partial',docs);
+    fs.renameSync(partial,file);
     const removed = toPrune(listBackups().map((b) => b.name), config.backup.keep);
     for (const name of removed) {
-      try { fs.unlinkSync(path.join(backupDir(), name)); } catch { /* ignore */ }
+      try {
+        fs.unlinkSync(path.join(backupDir(), name));
+        fs.rmSync(path.join(backupDir(), name.replace('.sql.gz','.documents.tar.gz')),{force:true});
+      } catch { /* ignore */ }
     }
     await audit('backup.created',
       `Database backup created and verified (${(bytes / 1048576).toFixed(1)} MB)`,
@@ -145,10 +149,13 @@ async function runBackup() {
     running = false;
     return { ok: true, file, bytes, verified: true, pruned: removed };
   } catch (err) {
-    try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch { /* ignore */ }
+    if (!fs.existsSync(file)) fs.rmSync(docs,{force:true});
     await audit('backup.failed', `Database backup failed: ${err.message}`, { error: String(err.message).slice(0, 400) });
     running = false;
     throw err;
+  } finally {
+    running=false;
+    for(const tmp of [partial,docs+'.partial'])fs.rmSync(tmp,{force:true});
   }
 }
 

@@ -273,7 +273,8 @@ async function completeSetup(setupToken, fields, adminFn) {
          handover_templates = COALESCE($4::jsonb, handover_templates),
          handover_template = COALESCE($5::jsonb, handover_template),
          company_address = $6,
-         asset_tag_prefix = $7
+         asset_tag_prefix = $7,
+         ticketing_enabled = COALESCE($8,ticketing_enabled)
        WHERE id = 1`,
       [
         companyName,
@@ -283,6 +284,7 @@ async function completeSetup(setupToken, fields, adminFn) {
         defaultMirror ? JSON.stringify(defaultMirror) : null,
         addressClean,
         tagPrefixClean,
+        typeof fields.ticketingEnabled === "boolean" ? fields.ticketingEnabled : null,
       ]
     );
 

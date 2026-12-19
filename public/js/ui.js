@@ -669,6 +669,7 @@ function mountEmployeeSearchField(container, {
   required = false,
   placeholder,
   excludeIds = [],
+  filterEmployee,
   onChange,
   // Override the source of candidates. Anything returning
   // [{ id, fullName, email, department }] works — e.g. the IT-user form points
@@ -746,7 +747,7 @@ function mountEmployeeSearchField(container, {
   }
 
   function renderList(emps) {
-    const list = (emps || []).filter((p) => !excluded.has(p.id));
+    const list = (emps || []).filter((p) => !excluded.has(p.id) && (!filterEmployee || filterEmployee(p)));
     if (!list.length) {
       results.innerHTML = `<div class="cell-sub">${esc(t('common.noMatches') || 'No matching employees.')}</div>`;
       return;
@@ -777,7 +778,7 @@ function mountEmployeeSearchField(container, {
       const qParam = term
         ? `&search=${encodeURIComponent(term)}`
         : '';
-      const base = searchUrl || '/employees?status=Active';
+      const base = typeof searchUrl==='function' ? searchUrl() : searchUrl || '/employees?status=Active';
       const sep = base.includes('?') ? '&' : '?';
       const res = await api(`${base}${sep}limit=40${qParam}`);
       if (my !== seq) return;
@@ -1675,4 +1676,19 @@ function tableSortBy(list, key, order, getters) {
     if (c) return c * mul;
     return tableSortCmp(tie(a), tie(b), 'text') * mul;
   });
+}
+
+function operationFilters(options,selected){
+  return `<div class="op-filters">${options.map(([key,icon,label,n])=>`
+    <button type="button" data-op-filter="${key}" aria-pressed="${selected===key}">
+      <span class="ms">${icon}</span><span>${esc(t(label))}</span><b>${n}</b>
+    </button>`).join('')}</div>`;
+}
+function bindOperationFilters(el,find){
+  const filters=el.querySelectorAll('[data-op-filter]');
+  filters.forEach(button=>button.onclick=()=>{
+    filters.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+    find.dispatchEvent(new Event('input'));
+  });
+  find.dispatchEvent(new Event('input'));
 }

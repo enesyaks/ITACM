@@ -105,8 +105,8 @@ function normalizeGroupMap(input) {
 }
 
 /** Effective config with the bind password decrypted. Server-side only. */
-async function getConfig() {
-  const db = await readRaw();
+async function getConfig(draft = null) {
+  const db = draft || await readRaw();
   const cfg = {
     ...DEFAULTS,
     ...db,
@@ -183,7 +183,7 @@ async function assertSyncWriteRights(payload, user) {
   }
 }
 
-async function saveConfig(input, user = null) {
+async function prepareConfig(input, user) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw HttpError.badRequest('ldap must be an object');
   }
@@ -196,6 +196,9 @@ async function saveConfig(input, user = null) {
   const url = String(input.url || '').trim().slice(0, 300);
   const bindDn = String(input.bindDn || '').trim().slice(0, 400);
   const baseDn = String(input.baseDn || '').trim().slice(0, 400);
+  if (curPassword && isBlankOrMasked(input.bindPassword) && (url !== cur.url || bindDn !== cur.bindDn || (cur.tlsRejectUnauthorized !== false && input.tlsRejectUnauthorized === false))) {
+    throw HttpError.badRequest('Re-enter the bind password when changing the server, bind DN or lowering TLS verification');
+  }
   const enabled = !!input.enabled;
   const schedule = SCHEDULES.includes(input.syncSchedule) ? input.syncSchedule : 'off';
 
@@ -232,12 +235,17 @@ async function saveConfig(input, user = null) {
     syncEmployees: input.syncEmployees !== false,
     createUsers: !!input.createUsers,
     createPortalUsers: !!input.createPortalUsers,
-    deactivateMissing: !!input.deactivateMissing,
+    deactivateMissing: input.syncEmployees !== false && !!input.deactivateMissing,
     groupRoleMap: normalizeGroupMap(input.groupRoleMap),
     syncSchedule: schedule,
     syncHour: Math.max(0, Math.min(23, Math.floor(Number(input.syncHour)) || 0)),
   };
   await assertSyncWriteRights(payload, user);
+  return payload;
+}
+
+async function saveConfig(input, user = null) {
+  const payload = await prepareConfig(input, user);
   await query('UPDATE app_settings SET ldap_json = $1::jsonb WHERE id = 1', [JSON.stringify(payload)]);
   return getForUi();
 }
@@ -265,8 +273,9 @@ function personAttributes(cfg) {
 }
 
 /** Verify the service account can bind and see people. Never writes anything. */
-async function testConnection() {
-  const cfg = await getConfig();
+async function testConnection(input, user) {
+  const cfg = await getConfig(input && Object.keys(input).length ? await prepareConfig(input, user) : null);
+  ldap.assertUrl(cfg.url);
   if (!cfg.url || !cfg.bindDn || !cfg.bindPassword || !cfg.baseDn) {
     throw HttpError.badRequest('Fill in the URL, bind DN, password and search base first');
   }
@@ -443,8 +452,8 @@ function roleForPerson(person, cfg, groupMembers = null) {
  */
 const DEACTIVATE_SAFETY_RATIO = 0.3;
 
-async function runSync({ dryRun = false, trigger = 'manual', actorName = null, user = null } = {}) {
-  const cfg = await getConfig();
+async function runSync({ dryRun = false, trigger = 'manual', actorName = null, user = null, draft } = {}) {
+  const cfg = await getConfig(dryRun && draft && Object.keys(draft).length ? await prepareConfig(draft, user) : null);
   if (!cfg.ready) throw HttpError.badRequest('The directory integration is not configured or not enabled');
   // Triggering a run performs the same writes as saving the switches, so the
   // person pressing the button is held to the same rights.
@@ -490,11 +499,12 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
   const seenGuids = [];
   const dnToEmployee = new Map(); // directory DN → employee id, for the manager pass
 
-  for (const p of people) {
+  for (const p of cfg.syncEmployees ? people : []) {
     if (!p.guid) { skip('noObjectId'); continue; }
+    // A missing address/name does not mean a person left the directory.
+    seenGuids.push(p.guid);
     if (!p.email) { skip('noEmail'); continue; }
     if (!p.fullName) { skip('noName'); continue; }
-    seenGuids.push(p.guid);
 
     // Match on the immutable object id first, then adopt an existing row by
     // email — that is how an install with hand-entered employees gets linked up
@@ -549,7 +559,7 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
 
   // Manager pass — runs second because a manager may have been created in the
   // same run. Feeds the approval chain, which routes on manager_employee_id.
-  if (!dryRun) {
+  if (cfg.syncEmployees && !dryRun) {
     for (const p of people) {
       if (!p.managerDn || !p.guid) continue;
       const selfId = dnToEmployee.get(p.dn.toLowerCase());
@@ -582,7 +592,7 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
   }
 
   // Leavers: previously synced, absent from this run.
-  if (cfg.deactivateMissing && seenGuids.length) {
+  if (cfg.syncEmployees && cfg.deactivateMissing && seenGuids.length && people.every(p => p.guid)) {
     const { rows: goneRows } = await query(
       `SELECT id, full_name, email FROM employees
         WHERE ldap_guid IS NOT NULL AND status = 'Active'
@@ -652,7 +662,12 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
       if (!p.email || !p.guid) continue;
       const role = roleForPerson(p, cfg, groupMembers);
       if (!role) continue;
-      const existing = (await query('SELECT id, role, ldap_guid FROM users WHERE ldap_guid = $1 OR lower(email) = $2 LIMIT 1', [p.guid, p.email])).rows[0];
+      const matches = (await query('SELECT id, role, ldap_guid FROM users WHERE ldap_guid = $1 OR lower(email) = $2', [p.guid, p.email])).rows;
+      const existing = matches[0];
+      if (matches.length > 1 || (existing?.ldap_guid && existing.ldap_guid !== p.guid)) {
+        result.warnings.push('Conflicting directory identity. Role assignment skipped for ' + p.email);
+        continue;
+      }
       if (!existing) {
         result.users.created += 1;
         if (dryRun) continue;

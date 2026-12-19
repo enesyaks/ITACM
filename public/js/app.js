@@ -10,7 +10,7 @@ const ROUTES = {
   '#/zimmetlerim': { title: 'My Assets', view: 'myZimmet', icon: 'inventory_2' },
   '#/my-tickets': { title: 'My Tickets', view: 'myTickets', icon: 'support_agent', module: 'ticketing', portalOnly: true },
   '#/my-kb': { title: 'Help Center', view: 'myKb', icon: 'menu_book', module: 'ticketing', portalOnly: true },
-  // Portal users have no topbar bell, so their notifications live on a page.
+  // Portal bell opens the personal notification feed.
   '#/notifications': { title: 'Notifications', view: 'notifications', icon: 'notifications' },
   // HR-only screen. IT never opens this page — they review and approve tickets
   // from the Dashboard HR card, so the filing surface and the approving surface
@@ -57,6 +57,7 @@ const ROUTES = {
   '#/stockcount': { title: 'Stock Count', view: 'stockcount', icon: 'fact_check' },
   '#/reports': { title: 'Reports', view: 'reports', icon: 'summarize' },
   '#/audit': { title: 'Audit Log', view: 'audit', icon: 'history', perm: 'canViewAudit' },
+  '#/storage': { title: 'System health', view: 'storage', icon: 'monitor_heart' },
   '#/integrations': { title: 'Integrations', view: 'integrations', icon: 'hub', perm: 'canAccessIntegrations' },
   '#/users': { title: 'IT Users', view: 'users', icon: 'vpn_key', perm: 'canManageUsers' },
 };
@@ -164,6 +165,7 @@ function permittedNavEntries() {
   return Object.entries(ROUTES).filter(([hash, r]) => {
     if (isPortalUser()) return hash === PORTAL_HASH || isSelfServiceHash(hash);
     if (isHrConfined()) return HR_ALLOWED_HASHES.has(hash) || isSelfServiceHash(hash);
+    if (hash === '#/storage') return ['Owner','Admin'].includes(Auth.profile?.role);
     if (hash === '#/notifications') return false; // staff use the bell
     if (r.portalOnly) return false; // self-service-only routes never show for staff
     // Optional module (e.g. Service Desk): hidden unless the Owner enabled it.
@@ -251,7 +253,7 @@ function bindModuleFilter(host, links) {
 }
 
 function renderNav() {
-  // Portal users get a bare topbar: search/scan/notifications/help/settings are
+  // Portal users get a bare topbar: search/scan/help/settings are
   // IT tools their role cannot use anyway (CSS hides them via .is-portal).
   document.body.classList.toggle('is-portal', isPortalUser());
   document.body.classList.toggle('is-hr', isHrUser());
@@ -444,7 +446,7 @@ async function navigate() {
   // Dashboard, and this page is scoped to the people who file the tickets.
   if (route.hrOnly && !isHrUser()) { location.hash = homeHash; return; }
   // A route the user isn't permitted to open → 403 screen (clearer than a silent bounce).
-  if ((route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
+  if ((route.view==='storage'&&!['Admin','Owner'].includes(Auth.profile?.role)) || (route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
     markActiveNav(null);
     view.dataset.navGen = String(gen);
     renderErrorState(view, {
@@ -498,13 +500,16 @@ function toggleNav() {
 }
 
 /* ---- branding (company name + logo, used in UI and print forms) ---- */
+let portalBrand = null;
 function applyBranding() {
-  const name = AppConfig.companyName || 'AssetControl';
+  const brand = isPortalUser() ? portalBrand : null;
+  const name = brand?.name || AppConfig.companyName || 'AssetControl';
+  const logo = brand ? brand.logo : AppConfig.companyLogo;
   document.title = `${name} — IT Asset Control`;
   $$('[data-brand-name]').forEach((el) => { el.textContent = name; });
   $$('[data-brand-logo]').forEach((el) => {
-    el.innerHTML = AppConfig.companyLogo
-      ? `<img src="${esc(AppConfig.companyLogo)}" alt="logo">`
+    el.innerHTML = logo
+      ? `<img src="${esc(logo)}" alt="${esc(name)}">`
       : '<span class="ms">inventory_2</span>';
   });
 }
@@ -741,6 +746,14 @@ async function showApp() {
     showMandatoryOwnerMfa();
     return;
   }
+  portalBrand = null;
+  if (isPortalUser()) {
+    const session = Auth.token;
+    const brand = await api('/me/branding').catch(() => ({ name: 'ITACM', logo: null }));
+    if (!session || session !== Auth.token) return;
+    portalBrand = brand;
+    applyBranding();
+  }
   $('#onboarding-screen').classList.add('hidden');
   $('#login-screen').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -780,6 +793,9 @@ async function showApp() {
     window.__mobileShellReady = true;
     initMobileShell();
   }
+  startInboxStream();
+  NotificationSound.start(Auth.profile);
+  refreshNotifBadge();
   renderNav();
   // Warm the company list so asset/employee forms and filters can render their
   // picker without a round trip. Failure is non-fatal — the forms await it too.
@@ -830,6 +846,11 @@ async function showApp() {
 }
 
 function showLogin() {
+  inboxConnection?.abort();
+  NotificationSound.reset();
+  notifSequence++;
+  _lastNotifUnread=null;
+  portalBrand = null;
   hideBootSplash();
   $('#app').classList.add('hidden');
   $('#onboarding-screen').classList.add('hidden');
@@ -916,7 +937,7 @@ const HANDOVER_DESIGN_CATALOG = [
   },
 ];
 
-let obDefaultTplId = 'terminal';
+let obDefaultTplId = 'a4-navy';
 let obLogoDataUrl = null;
 /** Cached one-time setup key when revealed by a trusted (loopback) client. */
 let obSetupToken = null;
@@ -929,12 +950,12 @@ function designSwatchesHtml(swatches) {
 function renderObTplCards() {
   const box = $('#ob-tpl-cards');
   if (!box) return;
-  box.innerHTML = HANDOVER_DESIGN_CATALOG.filter(d=>!HandoverStudio.find(d.id)).map((p) => `
+  box.innerHTML = HANDOVER_DESIGN_CATALOG.map((p) => `
     <label class="ob-tpl-card ${obDefaultTplId === p.id ? 'selected' : ''}">
       <input type="radio" name="obTpl" value="${esc(p.id)}" ${obDefaultTplId === p.id ? 'checked' : ''}>
       <span class="ob-tpl-card-body">
-        <strong>${esc(p.name)} ${designSwatchesHtml(p.swatches)}</strong>
-        <span>${esc(p.desc)}</span>
+        <strong>${esc(i18nLang()==='tr'&&HandoverStudio.find(p.id)?p.desc:p.name)}</strong>
+        ${designSwatchesHtml(p.swatches)}
       </span>
     </label>`).join('');
   box.querySelectorAll('input[name="obTpl"]').forEach((inp) => {
@@ -975,12 +996,13 @@ function renderObTplOptions() {
     'Equipment columns': 'ob.optEquipment',
     'Sections': 'ob.optSections',
   };
+  const labels={showLogo:'ob.companyLogoLabel',showEmployeeId:'handover.employeeId',showDepartment:'hr.department',showTitle:'hr.title',colCategory:'asset.f.category',colSerial:'asset.f.serial',colMac:'handover.colMac',colCondition:'handover.colCondition',colOwnerCompany:'handover.colOwnerCompany',showTerms:'handover.terms',showReturnSection:'handover.returnSection'};
   box.innerHTML = OB_TPL_TOGGLES.map(([grp, items]) => {
     const i18nKey = groupI18n[grp] || '';
     return `<fieldset class="ob-opt-group">
-      <legend${i18nKey ? ` data-i18n="${i18nKey}"` : ''}>${esc(grp)}</legend>
+      <legend>${esc(i18nKey?t(i18nKey):grp)}</legend>
       <div class="ob-opt-grid">${items.map(([k, l]) =>
-        `<label class="ob-opt-check"><input type="checkbox" data-ob-tpl="${esc(k)}" ${opts[k] ? 'checked' : ''}> ${esc(l)}</label>`
+        `<label class="ob-opt-check"><input type="checkbox" data-ob-tpl="${esc(k)}" ${opts[k] ? 'checked' : ''}> ${esc(t(labels[k])||l)}</label>`
       ).join('')}</div>
     </fieldset>`;
   }).join('');
@@ -1946,23 +1968,24 @@ function validateObStep(step) {
   };
   if (err) err.classList.add('hidden');
   if (step === 0) {
-    if (!f.companyName.value.trim()) return fail('Company name is required.', f.companyName);
+    if (!f.companyName.value.trim()) return fail(t('ob.companyNameLabel')+' *', f.companyName);
     if (f.assetTagPrefix) {
-      const p = String(f.assetTagPrefix.value || '').trim().replace(/[^A-Za-z0-9]/g, '');
-      if (p && (p.length < 1 || p.length > 12)) {
-        return fail('Asset tag prefix must be 1–12 letters or digits.', f.assetTagPrefix);
+      const p = f.assetTagPrefix.value.trim();
+      if (p && !/^[A-Za-z0-9]{1,12}$/.test(p)) {
+        return fail(t('ob.invalidPrefix'), f.assetTagPrefix);
       }
     }
   } else if (step === 2) {
-    if (!f.adminUsername.value.trim()) return fail('Display name is required.', f.adminUsername);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail('A valid email address is required.', f.adminEmail);
-    if ((f.adminPassword.value || '').length < 8) return fail('Password must be at least 8 characters.', f.adminPassword);
+    if (!f.adminUsername.value.trim()) return fail(t('ob.displayName')+' *', f.adminUsername);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail(t('login.email')+' · owner@example.com', f.adminEmail);
+    if ((f.adminPassword.value || '').length < 8) return fail(t('login.password')+' '+t('ob.passwordHint'), f.adminPassword);
+    if (f.adminPassword.value!==f.adminConfirm.value)return fail(t('account.pwdMismatch'),f.adminConfirm);
     if (!obSetupToken && !(f.setupToken && f.setupToken.value.trim())) {
       const wrap = $('#ob-setup-key-wrap');
       if (wrap) wrap.classList.remove('hidden');
       if (f.setupToken) f.setupToken.required = true;
       return fail(
-        'Setup key is required — open from this host, or paste it from the server logs.',
+        t('ob.migrateNeedToken'),
         f.setupToken
       );
     }
@@ -2119,6 +2142,10 @@ function renderObSetupStep() {
   const last = obStep === OB_SETUP_STEPS - 1;
   const next = $('#onb-next'); if (next) next.classList.toggle('hidden', last);
   const done = $('#onboarding-btn'); if (done) done.classList.toggle('hidden', !last);
+  if(obStep===2){
+    const design=HANDOVER_DESIGN_CATALOG.find(d=>d.id===obDefaultTplId);
+    $('#ob-summary').textContent=[form.elements.companyName.value.trim(),$('#ob-tag-sample').textContent,i18nLang()==='tr'&&HandoverStudio.find(design.id)?design.desc:design.name,form.elements.ticketingEnabled.checked?t('nav.tickets'):''].filter(Boolean).join(' · ');
+  }
   if (obStep === 1) { renderObTplCards(); renderObTplOptions(); }
   const rail = $('#onb-tour-rail'); if (rail) rail.classList.add('hidden');
   const asideBody = $('.onb-aside-body'); if (asideBody) asideBody.classList.remove('hidden');
@@ -2147,27 +2174,16 @@ function renderObChoice() {
       <span class="ob-slide-badge"><span class="ms ms-sm">fork_right</span> ${esc(t('ob.choiceNav'))}</span>
       <h2 class="ob-slide-title">${esc(t('ob.choiceTitle'))}</h2>
       <p class="ob-slide-desc">${esc(t('ob.choiceDesc'))}</p>
-      <div class="ob-choice-grid" style="display:grid;gap:12px;margin-top:20px;max-width:520px">
-        <button type="button" class="btn btn-primary" id="ob-choice-new" style="justify-content:flex-start;padding:14px 18px;text-align:left">
-          <span class="ms">rocket_launch</span>
-          <span style="display:flex;flex-direction:column;align-items:flex-start;margin-left:8px">
-            <strong>${esc(t('ob.choiceNew'))}</strong>
-            <span style="font-weight:400;font-size:12px;line-height:1.35;margin-top:2px;color:rgba(255,255,255,.88)">${esc(t('ob.choiceNewHint'))}</span>
-          </span>
-        </button>
-        <button type="button" class="btn btn-outline" id="ob-choice-migrate" style="justify-content:flex-start;padding:14px 18px;text-align:left">
-          <span class="ms">cloud_download</span>
-          <span style="display:flex;flex-direction:column;align-items:flex-start;margin-left:8px">
-            <strong>${esc(t('ob.choiceMigrate'))}</strong>
-            <span class="cell-sub" style="font-weight:400;opacity:.85">${esc(t('ob.choiceMigrateHint'))}</span>
-          </span>
-        </button>
+      <div class="ob-choice-grid">
+        ${[['new','add_business','ob.choiceNew'],['migrate','cloud_download','ob.choiceMigrate']].map(([id,icon,key])=>`
+          <button type="button" id="ob-choice-${id}">
+            <span class="ms">${icon}</span><span><strong>${esc(t(key))}</strong><small>${esc(t(key+'Hint'))}</small></span><span class="ms">arrow_forward</span>
+          </button>`).join('')}
       </div>
-      <p class="onb-hint" style="margin-top:16px">${esc(t('ob.choiceJwtHint'))}</p>
+      <button type="button" class="btn btn-outline" id="ob-choice-tour"><span class="ms">play_circle</span> ${esc(t('ob.tourNav'))}</button>
     </div>`;
-  $('#ob-choice-new', host)?.addEventListener('click', () => {
-    obPhase = 'tour'; obTourIdx = 0; renderTour();
-  });
+  $('#ob-choice-new',host).onclick=()=>{obPhase='setup';obStep=0;renderTour();};
+  $('#ob-choice-tour',host).onclick=()=>{obPhase='tour';obTourIdx=0;renderTour();};
   $('#ob-choice-migrate', host)?.addEventListener('click', () => {
     obPhase = 'migrate'; renderTour();
   });
@@ -2264,6 +2280,8 @@ async function submitObMigrate(host) {
 function renderTour() {
   const scr = $('#onboarding-screen');
   if (!scr) return;
+  scr.dataset.phase=obPhase;
+  $('.onb-main',scr).scrollTop=0;
   const nav = $('#onb-nav');
   if (nav) nav.classList.toggle('is-tour', obPhase === 'tour');
   if (obPhase === 'choice') renderObChoice();
@@ -2339,7 +2357,7 @@ function bindOnboarding() {
 
   const obGoSetup = () => { obPhase = 'setup'; obStep = 0; renderTour(); };
   const obNext = () => {
-    if (obPhase === 'choice') { obPhase = 'tour'; obTourIdx = 0; renderTour(); return; }
+    if (obPhase === 'choice') { obGoSetup(); return; }
     if (obPhase === 'tour') {
       if (obTourIdx >= OB_TOUR.length - 1) obGoSetup();
       else { obTourIdx++; renderTour(); }
@@ -2352,7 +2370,7 @@ function bindOnboarding() {
       else { obPhase = 'choice'; renderTour(); }
     } else if (obPhase === 'setup') {
       if (obStep > 0) { obStep--; renderTour(); }
-      else { obPhase = 'tour'; obTourIdx = OB_TOUR.length - 1; renderTour(); }
+      else { obPhase = 'choice'; renderTour(); }
     }
   };
 
@@ -2420,7 +2438,8 @@ function bindOnboarding() {
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
-    obPhase = 'setup';
+    if(obPhase!=='setup'||$('#onboarding-btn').disabled)return;
+    if(obStep<2){obNext();return;}
     if (!validateObStep(0)) { obStep = 0; renderTour(); return; }
     if (!validateObStep(2)) { obStep = 2; renderTour(); return; }
     const btn = $('#onboarding-btn');
@@ -2442,6 +2461,7 @@ function bindOnboarding() {
       const body = {
         setupToken,
         companyName: form.elements.companyName.value.trim(),
+        ticketingEnabled: form.elements.ticketingEnabled.checked,
         companyLogo: obLogoDataUrl,
         companyAddress: (form.elements.companyAddress && form.elements.companyAddress.value || '').trim(),
         assetTagPrefix: (form.elements.assetTagPrefix && form.elements.assetTagPrefix.value || 'IT').trim() || 'IT',
@@ -2466,7 +2486,7 @@ function bindOnboarding() {
       if (!res.ok || json.success === false) throw new Error(json.error || 'Setup failed');
 
       await loadAppConfig();
-      toast(`Welcome, ${body.companyName}! Sign in with your new Admin account.`, 'success');
+      toast(`${body.companyName} · ${t('login.lead')}`, 'success');
       $('#login-form').elements.email.value = body.adminEmail;
       showLogin();
     } catch (err) {
@@ -2709,15 +2729,51 @@ function notifIcon(type) {
 
 // Poll the unread count, paint the bell badge, and pop a toast when new ones land.
 let _lastNotifUnread = null;
-let notifOwner, notifSequence=0;
+let notifOwner, notifSequence=0, newestNotice, polling=false;
+let inboxConnection,streaming=false;
+function startInboxStream(){
+  if(typeof TextDecoderStream==='undefined')return;
+  inboxConnection?.abort();
+  const connection=new AbortController();
+  inboxConnection=connection;
+  const {signal}=connection;
+  streaming=false;
+  async function listen(){
+    if(signal.aborted)return;
+    try{
+      const response=await fetch('/api/me/notifications/stream',{signal,headers:{Authorization:'Bearer '+Auth.token}});
+      if(!response.ok || !response.body)throw new Error('Stream unavailable');
+      const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer='';
+      while(!signal.aborted){
+        const {value,done}=await reader.read();
+        if(done)break;
+        buffer+=value;
+        const events=buffer.split('\n\n');
+        buffer=events.pop();
+        if(events.some(e=>e.startsWith('data:'))){
+          streaming=true;
+          await refreshNotifBadge();
+        }
+      }
+    }catch{/* fallback polling continues on unsupported browsers */}
+    if(!signal.aborted){streaming=false;setTimeout(listen,3000);}
+  }
+  listen();
+}
 async function refreshNotifBadge() {
   if (!Auth.profile) return;
   const profile=Auth.profile;
   const sequence=++notifSequence;
   if(notifOwner!==profile.uid){notifOwner=profile.uid;_lastNotifUnread=null;}
   try {
-    const d = await api('/me/notifications?unread=1&limit=1');
+    const d = await api('/me/notifications?limit=1');
     if(sequence!==notifSequence || profile!==Auth.profile)return;
+    const latest=d?.items?.[0];
+    const fresh=_lastNotifUnread!=null && latest && !latest.readAt && latest.id!==newestNotice;
+    newestNotice=latest?.id;
+    const quiet=d.muted?.includes('*')||d.muted?.includes(latest?.type);
+    NotificationSound.observe(quiet&&latest?{...latest,readAt:true}:latest);
     const n = (d && d.unread) || 0;
     const badge = document.getElementById('notif-badge');
     if (badge) { badge.textContent = n > 9 ? '9+' : String(n); badge.classList.toggle('hidden', !n); }
@@ -2727,16 +2783,23 @@ async function refreshNotifBadge() {
       count.textContent=n>99?'99+':String(n);
       count.hidden=!n;
     });
-    if (_lastNotifUnread != null && n > _lastNotifUnread) {
-      const diff = n - _lastNotifUnread;
-      toast(diff === 1 ? t('notif.one') : t('notif.many').replace('{n}', String(diff)), 'info');
+    if (fresh || (_lastNotifUnread != null && n > _lastNotifUnread)) {
+      const diff = Math.max(1,n - _lastNotifUnread);
+      document.querySelector('.ops-feed')?.dispatchEvent(new Event('notice'));
+      const mine=document.querySelector('[data-verify-mine]');
+      if(mine && ['handover','verification'].includes(latest?.type))Views.myZimmet($('#view')).catch(e=>toast(e.message,'error'));
+      const feed=document.getElementById('notif-feed');
+      if(feed && !document.querySelector('.modal-stacked'))showNotifications(feed).catch(()=>{});
+      if(!quiet)toast(diff === 1 ? t('notif.one') : t('notif.many').replace('{n}', String(diff)), 'info');
     }
     _lastNotifUnread = n;
   } catch { /* badge refresh is best-effort */ }
 }
 
-async function showNotifications() {
+async function showNotifications(previous=null) {
+  if(isPortalUser()){location.hash='#/notifications';return;}
   const [d,inapp] = await Promise.all([api('/dashboard/stats').catch(()=>null), api('/me/notifications?limit=20')]);
+  if(previous && (!previous.isConnected || document.querySelector('.modal-stacked')))return;
   if (!d?.alerts) { location.hash = '#/notifications'; return; }
   const inappItems = (inapp.items || []).map((n) => ({
     id: `inapp:${n.id}`,
@@ -2791,9 +2854,10 @@ async function showNotifications() {
     body: items.length ? items.map((n,i)=>`<div class="ops-alert ${n.unread?'is-unread':''}">
       <button class="ops-note" data-note="${i}">${iconChip(n.icon,n.tone)}<span>${esc(n.label||n.text)}</span></button>
       ${!n.id.startsWith('inapp:')?`<button class="btn btn-ghost" data-dismiss="${i}" aria-label="${esc(t('common.close'))}"><span class="ms">close</span></button>`:''}</div>`).join('') : `<div class="table-empty">${esc(t('notif.none'))}</div>`,
-    foot: `${alerts.length ? `<button class="btn btn-outline" id="notif-clear-all">${esc(t('ops.clear'))}</button>`:''}
+    foot: `${NotificationSound.button()}${alerts.length ? `<button class="btn btn-outline" id="notif-clear-all">${esc(t('ops.clear'))}</button>`:''}
       <button class="btn btn-primary" id="notif-feed">${esc(t('notif.title'))} · ${esc(t('ops.all'))}</button>`,
     onMount(overlay) {
+      NotificationSound.paint();
       $('#notif-feed',overlay).onclick=()=>{closeModal();location.hash='#/notifications';};
       const dismiss = list => {
         dismissNotifIds(list.map(n=>n.id));
@@ -2814,7 +2878,8 @@ async function showNotifications() {
           openOnboardingDueModal({ force: true, focusId: n.onboardId }).catch((err) => toast(err.message, 'error'));
           return;
         }
-        if (n.go) location.hash = n.go;
+        if (n.go && n.go===location.hash && n.go.includes('dispute='))await navigate();
+        else if(n.go)location.hash=n.go;
       }));
     },
   });
@@ -3169,6 +3234,7 @@ async function showSettings() {
     xwide: true,
     body: `
       <div class="settings-shell">
+        ${['Owner','Admin'].includes(Auth.profile?.role)?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
         <div class="settings-intro">
           <p class="settings-lede">Workspace identity, zimmet look, and barcode labels used across the app.</p>
           <span class="draft-chip">Owner only</span>
@@ -3920,8 +3986,12 @@ async function init() {
       bell.appendChild(b);
     }
   })();
-  setInterval(() => { if (Auth.profile) refreshNotifBadge(); }, 60000);
-  setTimeout(() => { if (Auth.profile) refreshNotifBadge(); }, 1500);
+  setInterval(async()=>{
+    if(streaming || document.hidden || !Auth.profile || polling)return;
+    polling=true;
+    try{await refreshNotifBadge();}finally{polling=false;}
+  },5000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Auth.profile) refreshNotifBadge();});
   $('#btn-help').addEventListener('click', showHelp);
   $('#btn-settings').addEventListener('click', () => { if (Auth.profile) showSettings(); });
   $('#topbar-avatar').addEventListener('click', () => { if (Auth.profile) showProfile(); });

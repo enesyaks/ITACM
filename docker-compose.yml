@@ -21,8 +21,16 @@
 # After `git pull`, UI updates apply immediately because ./public is bind-mounted.
 # If the API image itself must refresh: FRONTEND_DIGEST=$(git rev-parse HEAD) docker compose up -d --build
 
+x-log-policy: &bounded-logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   db:
+    shm_size: 256mb
+    logging: *bounded-logs
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -41,6 +49,7 @@ services:
     #   - "5432:5432"
 
   api:
+    logging: *bounded-logs
     build:
       context: .
       args:
@@ -87,8 +96,8 @@ services:
       LOGIN_FAIL_LIMIT: ${LOGIN_FAIL_LIMIT:-10}
       LOGIN_LOCK_MIN: ${LOGIN_LOCK_MIN:-15}
       RATE_LIMIT_TRUSTED_CIDRS: ${RATE_LIMIT_TRUSTED_CIDRS:-}
-      # Automatic nightly DB backups (off by default). Files land in DATA_DIR/backups
-      # (the api-data volume), verified and pruned to BACKUP_KEEP copies.
+      # Nightly SQL + document archive pairs (off by default).
+      # Keep the most recent BACKUP_KEEP pairs in DATA_DIR/backups.
       BACKUP_ENABLED: ${BACKUP_ENABLED:-}
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
@@ -139,6 +148,7 @@ services:
   # (With the proxy in front you no longer need to publish the api port — set
   #  API_PORT=127.0.0.1:8000 in .env to keep it host-local.)
   caddy:
+    logging: *bounded-logs
     image: caddy:2-alpine
     restart: unless-stopped
     profiles: ["tls"]
@@ -166,6 +176,7 @@ services:
   # origin.pem / origin.key, set APP_DOMAIN + TRUST_PROXY=1, and keep the api port
   # host-local (API_PORT=127.0.0.1:8000). Cloudflare reaches the origin on 443.
   caddy-cf:
+    logging: *bounded-logs
     image: caddy:2-alpine
     restart: unless-stopped
     profiles: ["cloudflare"]

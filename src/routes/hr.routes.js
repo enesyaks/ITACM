@@ -59,6 +59,7 @@ router.get('/requests', requirePermission('hr_request', 'read'), asyncHandler(as
 router.get('/requests/:id', requirePermission('hr_request', 'read'), asyncHandler(async (req, res) => {
   const data = await hrRequestService.getRequest(req.params.id);
   hrRequestService.assertCanSeeRequest(data, req.user);
+  data.suggestedReviewer = await hrRequestService.suggestedReviewer(data,req.user);
   res.json({ success: true, data });
 }));
 

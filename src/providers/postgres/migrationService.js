@@ -503,6 +503,7 @@ async function importFromArchive(archivePath, setupToken) {
 }
 
 module.exports = {
+  packDocuments,
   FORMAT,
   MIN_UPLOAD_BYTES,
   createExportPackage,

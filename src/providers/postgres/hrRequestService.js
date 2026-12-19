@@ -637,7 +637,18 @@ async function requestExitApproval(id, employeeId, user) {
   return getRequest(id);
 }
 
+async function suggestedReviewer(request,user) {
+  if (!isStaff(user) || request.type!=='offboard' || request.status!=='pending') return null;
+  const manager = await require('./orgService').resolveApprover(request.employeeId);
+  if (!manager) return null;
+  const person = await require('./hrApproval').approver({query},manager.id);
+  if (!person || [actor(user).id,request.createdBy].includes(person.uid)
+    || request.reviewers?.some(a=>a.reviewerId===person.uid)) return null;
+  return manager;
+}
+
 module.exports = {
+  suggestedReviewer,
   previewHandover: require('./orgHandover').preview,
   requestExitApproval,
   EQUIPMENT_CATEGORIES,

@@ -51,7 +51,7 @@ test('ticket notifications', db.skipReason ? { skip: db.skipReason } : {}, async
       await svc.updateTicket(tk.id,{assigneeUserId:desk.uid},ACTOR);
       await svc.addComment(tk.id,{body:'Please check'},portal,{ownEmployeeId:emp.id});
       svc.notifyInboundReply({id:tk.id,actorName:'Requester',actorEmail:portal.email,body:'Sent by mail'});
-      await svc.updateTicket(tk.id,{status:'cancelled'},desk);
+      await svc.updateTicket(tk.id,{status:'cancelled', resolutionNote:'Duplicate request'},desk);
       for(let i=0;i<40 && updates.length<5;i++)await new Promise(r=>setTimeout(r,50));
       assert.deepEqual(updates.map(x=>x.to).sort(),[desk.email,desk.email,desk.email,portal.email,ACTOR.email].sort());
       const {rows}=await query('SELECT user_id,type,link FROM notifications WHERE link LIKE $1',['%'+tk.id]);

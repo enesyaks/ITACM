@@ -7,13 +7,13 @@ function bindAssetBatchActions(slot, pick, refresh) {
       run: (x, fields) =>
         api(`/assets/${x.id}`, {
           method: 'PUT',
-          body: { location: fields.location, responsibleEmployeeId: fields.responsibleEmployeeId },
+          body: { batchReason:fields.reason,location: fields.location, responsibleEmployeeId: fields.responsibleEmployeeId },
         }),
     },
     return: {
       label: 'hw.stockReturn',
       statuses: ['Assigned'],
-      run: (x) => api(`/assets/${x.id}/return`, { method: 'POST', body: { conditionNote: t('hw.stockReturn') } }),
+      run: (x,fields) => api(`/assets/${x.id}/return`, { method: 'POST', body: { conditionNote: fields.reason } }),
     },
     repair: {
       label: 'network.bulkRepair',
@@ -23,7 +23,7 @@ function bindAssetBatchActions(slot, pick, refresh) {
     scrap: {
       label: 'network.bulkScrapConfirm',
       statuses: ['In Stock', 'In Repair'],
-      run: (x) => api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Scrap' } }),
+      run: (x,fields) => api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Scrap',batchReason:fields.reason } }),
     },
   };
   for (const [key, action] of Object.entries(actions)) {
@@ -66,7 +66,7 @@ function bindAssetBatchActions(slot, pick, refresh) {
             ? `
             <label class="form-field">${esc(t('mnt.colServiceCompany'))}<input required name="serviceCompany"></label>
             <label class="form-field">${esc(t('mnt.colIssue'))}<textarea required name="issueDescription"></textarea></label>`
-            : ''
+            : `<label class="form-field">${esc(t('live.reason'))} *<textarea required name="reason" maxlength="600"></textarea></label>`
         }</form>`,
         foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
             <button class="btn ${key === 'scrap' ? 'btn-danger' : 'btn-primary'}" type="submit" form="bulk-fields">${esc(title)} (${targets.length})</button>`,
@@ -81,6 +81,7 @@ function bindAssetBatchActions(slot, pick, refresh) {
           $('#bulk-fields', overlay).onsubmit = async (event) => {
             event.preventDefault();
             const fields = Object.fromEntries(new FormData(event.currentTarget));
+            if(!String(fields.reason||fields.issueDescription||'').trim())return toast(t('live.reason'),'error');
             if (owner) {
               if (!owner.validate()) return toast(t('network.ownerRequired'), 'error');
               fields.responsibleEmployeeId = owner.getId();
@@ -88,7 +89,7 @@ function bindAssetBatchActions(slot, pick, refresh) {
             await runBatch({
               title,
               targets,
-              skipped: skipped.length,
+              skipped: skipped.length,skippedItems:skipped,reason:fields.reason||fields.issueDescription,
               slot,
               refresh,
               identify: (x) => x.assetTag,
@@ -101,12 +102,13 @@ function bindAssetBatchActions(slot, pick, refresh) {
   }
 }
 
-async function runBatch({ title, targets, skipped = 0, slot, refresh, identify, run }) {
+async function runBatch({ title, targets, skipped = 0, skippedItems=[],reason="", slot, refresh, identify, run }) {
   const progress = openModal({
     title,
     dismissible: false,
     body: `<progress class="batch-progress" max="${targets.length}" value="0"></progress><p role="status"></p>`,
   });
+  const report=skippedItems.map(x=>[identify(x),t('imp.skipped'),reason]);
   const failures = [];
   let pending = 0,
     ok = 0;
@@ -114,9 +116,11 @@ async function runBatch({ title, targets, skipped = 0, slot, refresh, identify, 
     $('[role=status]', progress).textContent = identify(x);
     try {
       const result = await run(x);
+      report.push([identify(x),result?.pendingApproval?t('mtk.apPending'):t('common.done'),reason]);
       if (result?.pendingApproval) pending++;
       else ok++;
     } catch (err) {
+      report.push([identify(x),err.message,reason]);
       failures.push(`<li>${esc(identify(x))} · ${esc(err.message)}</li>`);
     }
     $('progress', progress).value++;
@@ -132,6 +136,15 @@ async function runBatch({ title, targets, skipped = 0, slot, refresh, identify, 
     body: `<strong>${esc(t('tk.bulkDone').replace('{ok}', ok).replace('{fail}', failures.length))}</strong>
                   <p>${esc(t('mtk.apPending'))} · ${pending}</p><p>${esc(t('imp.skipped'))} · ${skipped}</p>
                   <ul class="bulk-preview">${failures.join('')}</ul>`,
-    foot: `<button class="btn btn-primary" data-close>${esc(t('common.close'))}</button>`,
+    onMount(ov){
+      ov.querySelector('[data-batch-csv]').onclick=()=>{
+        const rows=[[title,t('common.status'),t('live.reason')],...report];
+        const csv=rows.map(r=>r.map(v=>'"'+csvCell(String(v)).replace(/"/g,'""')+'"').join(',')).join('\r\n');
+        const a=document.createElement('a');a.download='ITACM-batch.csv';
+        a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));a.click();
+        setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+      };
+    },
+    foot: `<button class="btn btn-outline" data-batch-csv>${esc(t('rep.exportCsv'))}</button><button class="btn btn-primary" data-close>${esc(t('common.close'))}</button>`,
   });
 }

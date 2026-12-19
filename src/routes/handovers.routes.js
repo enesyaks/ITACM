@@ -1,9 +1,68 @@
 const router = require('express').Router();
-const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
+const { authenticate, requireCapability, requirePermission } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { handoverService } = require('../services');
 
 router.use(authenticate);
+
+const {query,withTransaction}=require('../providers/postgres/pool');
+const {isUuid}=require('../providers/postgres/rowMapper');
+const {HttpError}=require('../utils/httpError');
+const basketAccess=[requirePermission('handover','create'),requirePermission('asset','read')];
+router.get('/basket', ...basketAccess, asyncHandler(async(req,res)=>{
+  const {rows}=await query(`SELECT a.id,a.asset_tag AS "assetTag",a.brand,a.model,a.category,a.notes,a.company_id AS "companyId"
+    FROM handover_device_basket b JOIN assets a ON a.id=b.asset_id
+    WHERE b.user_id=$1 AND a.status='In Stock' AND a.category NOT IN ('Network','Server')
+    ORDER BY b.added_at,a.id`,[req.user.uid]);
+  res.set('Cache-Control','no-store').json({success:true,data:rows});
+}));
+router.put('/basket/:id', ...basketAccess, asyncHandler(async(req,res)=>{
+  const {id}=req.params;
+  if(!isUuid(id)||typeof req.body?.selected!=='boolean')throw HttpError.badRequest('Invalid basket selection');
+  const args=[req.user.uid,id];
+  if(!req.body.selected){
+    await query('DELETE FROM handover_device_basket WHERE user_id=$1 AND asset_id=$2',args);
+  }else{
+    await withTransaction(async tx=>{
+      await tx.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[req.user.uid]);
+      const result=await tx.query(`SELECT id FROM assets WHERE id=$1 AND status='In Stock'
+        AND category NOT IN ('Network','Server') FOR SHARE`,[id]);
+      if(!result.rowCount)throw HttpError.conflict('Device unavailable');
+      const {rows}=await tx.query('SELECT count(*) AS n FROM handover_device_basket WHERE user_id=$1 AND asset_id<>$2',args);
+      if(Number(rows[0].n)>=100)throw HttpError.conflict('Basket limit: 100');
+      await tx.query('INSERT INTO handover_device_basket(user_id,asset_id) VALUES($1,$2) ON CONFLICT DO NOTHING',args);
+    });
+  }
+  res.json({success:true,data:true});
+}));
+
+const verification = require('../providers/postgres/verificationService');
+router.use('/verification', requireCapability('employee','read'), asyncHandler(async (req,res,next) => {
+  req.verificationScope = await require('../services').permissionService.getConstraintScope(req.user,'employee','read','department');
+  next();
+}));
+router.post('/verification/:id/decision',requirePermission('handover','update'),asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await verification.decide(req.params.id,req.body,req.user,req.verificationScope)});
+}));
+router.post('/verification/:id/remind',requirePermission('handover','update'),asyncHandler(async(req,res)=>{
+  const data=await verification.remind(req.params.id,req.verificationScope,req.body?.channel || 'app');
+  res.json({success:true,data});
+}));
+router.get('/verification', requirePermission('handover','read'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.dashboard(req.verificationScope)});
+}));
+router.get('/verification/:id', requirePermission('handover','read'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.detail(req.params.id,req.verificationScope)});
+}));
+router.post('/verification', requirePermission('handover','update'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.start(req.body,req.user,req.verificationScope)});
+}));
+router.put('/verification/:id', requirePermission('handover','update'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.setChannel(req.params.id,req.body?.channel,req.verificationScope)});
+}));
+router.delete('/verification/:id', requirePermission('handover','update'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.stop(req.params.id,req.verificationScope)});
+}));
 
 /**
  * POST /api/handovers — execute the atomic Handover Basket transaction. İzin: handover:create
@@ -37,6 +96,12 @@ router.get('/', requirePermission('handover', 'read'), asyncHandler(async (req, 
 /** GET /api/handovers/:id/ack-link — staff-only token for employee acknowledgement URL. */
 router.get('/:id/ack-link', requirePermission('handover', 'update'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await handoverService.getAckLink(req.params.id) });
+}));
+
+router.get('/:id/evidence',requirePermission('handover','read'),requireCapability('employee','read'),asyncHandler(async(req,res)=>{
+  const scope=await require('../services').permissionService.getConstraintScope(req.user,'employee','read','department');
+  const pdf=await require('../utils/receiptEvidence').evidence(req.params.id,scope,req.query.lang);
+  res.set({'Content-Type':'application/pdf','Cache-Control':'no-store','Content-Disposition':'attachment; filename="HF-'+req.params.id+'-evidence.pdf"'}).send(pdf);
 }));
 
 /** GET /api/handovers/:id/pdf — download the receipt as a real PDF file. İzin: handover:read */

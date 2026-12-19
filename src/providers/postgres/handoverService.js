@@ -14,7 +14,7 @@ const { HttpError } = require('../../utils/httpError');
 
 const MAX_BASKET_SIZE = 100;
 
-async function executeHandover({ employeeId, documentType = 'single', items = [], lines = [], templateId = null }, itUser, opts = {}) {
+async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3, documentType = 'single', items = [], lines = [], templateId = null }, itUser, opts = {}) {
   const allowReservedForEmployeeId = opts.allowReservedForEmployeeId || null;
   if (!employeeId || !isUuid(employeeId)) throw HttpError.badRequest('A valid employeeId is required');
   if (!['single', 'separate', 'per_company'].includes(documentType)) {
@@ -53,6 +53,10 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
 
   // An onboarding already holds a connection and has loaded its settings.
   // Never open a nested transaction or borrow a second pool connection here.
+  const digital=deliveryMode==='digital';
+  if (!['form','digital'].includes(deliveryMode) || (digital && (!Number.isInteger(reminderDays) || reminderDays<0 || reminderDays>90))) {
+    throw HttpError.badRequest('Invalid delivery mode or reminder interval');
+  }
   if (opts.client) return writeReceipt(opts.client, opts.groupSettings);
   const settings = await require('./settingsService').getSettings();
   return withTransaction((client) => writeReceipt(client, settings));
@@ -65,6 +69,9 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
       throw HttpError.conflict(`Employee ${employee.full_name} is inactive — cannot receive assets`);
     }
 
+    if (digital && !(await t.query("SELECT 1 FROM users WHERE lower(email)=lower($1) AND status='Active'",[employee.email])).rowCount) {
+      throw HttpError.conflict('Digital confirmation requires an active portal account');
+    }
     const conflicts = [];
     const byAsset = new Map();
     if (assetIds.length) {
@@ -272,17 +279,20 @@ async function executeHandover({ employeeId, documentType = 'single', items = []
       || templates[0];
     if (chosen) branding.receiptTemplate = chosen;
     const chosenId = chosen?.id || null;
-    const ackToken = require('crypto').randomBytes(24).toString('hex');
+    const ackToken = digital ? require('crypto').randomBytes(24).toString('hex') : null;
     const handoverRes = await t.query(
       `INSERT INTO handovers (employee_id, employee_name, it_user_id, it_user_name, document_type, items,
-                              template_id, ack_token, company_id, company_snapshot)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb) RETURNING id, ack_token`,
+                              template_id, ack_token, company_id, company_snapshot, delivery_mode, reminder_days)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10::jsonb, $11, $12) RETURNING id, ack_token`,
       [employee.id, employee.full_name, itUser.uid, itUser.username || itUser.email || null,
        documentType, JSON.stringify(receiptItems),
        chosenId, ackToken,
-       headerCompanyId, branding ? JSON.stringify(branding) : null]
+       headerCompanyId, branding ? JSON.stringify(branding) : null, deliveryMode,digital ? reminderDays : null]
     );
 
+    if (digital) await t.query(`INSERT INTO notifications(user_id,type,title,link)
+      SELECT id,'handover','Zimmet teslim onayı · Confirm receipt','#/zimmetlerim'
+      FROM users WHERE status='Active' AND lower(email)=(SELECT lower(email) FROM employees WHERE id=$1)`,[employee.id]);
     return {
       handoverId: handoverRes.rows[0].id,
       ackToken: handoverRes.rows[0].ack_token,
@@ -306,7 +316,9 @@ async function getHandover(handoverId) {
   // Join the assigner's account so reprints can show the ORIGINAL name — and
   // only fall back to the current user when that account is disabled/deleted.
   const { rows } = await query(
-    `SELECT h.*, (u.id IS NOT NULL AND u.status = 'Active') AS it_user_active
+    `SELECT h.*, (SELECT jsonb_agg(jsonb_build_object('id',p.id,'tag',coalesce(p.items->0->>'phoneNumber',p.items->0->>'assetTag'),
+              'ackAt',p.ack_at,'disputedAt',p.disputed_at,'reclaimedAt',p.reclaimed_at,'reason',p.dispute_reason))
+              FROM receipt_parts p WHERE p.parent_id=h.id) AS parts, (u.id IS NOT NULL AND u.status = 'Active') AS it_user_active
      FROM handovers h
      LEFT JOIN users u ON u.id::text = h.it_user_id
      WHERE h.id = $1`,
@@ -336,6 +348,9 @@ async function listHandovers({ employeeId, companyId, limit = 50, offset = 0 } =
   params.push(Math.min(Number(limit) || 50, 200), Number.isSafeInteger(start) && start > 0 ? start : 0);
   const { rows } = await query(
     `SELECT handovers.*,
+            (SELECT jsonb_agg(jsonb_build_object('id',p.id,'tag',coalesce(p.items->0->>'phoneNumber',p.items->0->>'assetTag'),
+              'ackAt',p.ack_at,'disputedAt',p.disputed_at,'reclaimedAt',p.reclaimed_at,'reason',p.dispute_reason))
+              FROM receipt_parts p WHERE p.parent_id=handovers.id) AS parts,
             (SELECT c.name FROM companies c WHERE c.id = handovers.company_id) AS company_name
        FROM handovers ${where} ORDER BY transaction_date DESC, id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params
@@ -349,9 +364,10 @@ async function listHandovers({ employeeId, companyId, limit = 50, offset = 0 } =
  */
 function redactHandoverSecrets(h) {
   if (!h) return h;
-  const pending = !!h.ackToken && !h.ackAt;
+  const pending = h.parts?h.parts.some(p=>!p.ackAt&&!p.disputedAt&&!p.reclaimedAt):!!h.ackToken && !h.ackAt;
   delete h.ackToken;
   delete h.ackIp;
+  if(h.parts?.length && h.parts.every(p=>p.ackAt))h.ackAt=h.parts.map(p=>p.ackAt).sort().pop();
   h.ackPending = pending;
   h.acknowledged = !!h.ackAt;
   return h;
@@ -361,7 +377,7 @@ function redactHandoverSecrets(h) {
 async function getAckLink(handoverId) {
   if (!isUuid(handoverId)) throw HttpError.notFound(`Handover ${handoverId} not found`);
   const { rows } = await query(
-    `SELECT id, ack_token, ack_at FROM handovers WHERE id = $1`,
+    `SELECT id, ack_token, ack_at FROM handovers WHERE id = $1 AND NOT EXISTS(SELECT FROM receipt_parts WHERE parent_id=$1)`,
     [handoverId]
   );
   if (!rows[0]) throw HttpError.notFound(`Handover ${handoverId} not found`);
@@ -376,7 +392,7 @@ async function getAckLink(handoverId) {
 async function getByAckToken(token) {
   const tok = String(token || '').trim();
   if (!tok || tok.length < 16) throw HttpError.notFound('Acknowledgement link not found');
-  const { rows } = await query('SELECT * FROM handovers WHERE ack_token = $1', [tok]);
+  const { rows } = await query('SELECT * FROM handovers h WHERE ack_token = $1 AND NOT EXISTS(SELECT FROM receipt_parts WHERE parent_id=h.id)', [tok]);
   if (!rows[0]) throw HttpError.notFound('Acknowledgement link not found');
   const h = mapRow(rows[0]);
   return {
@@ -403,11 +419,13 @@ async function confirmAck(token, { name } = {}, meta = {}) {
   const nm = String(name || preview.employeeName || 'Employee').trim().slice(0, 120);
   const { rows } = await query(
     `UPDATE handovers SET ack_at = now(), ack_name = $2, ack_ip = $3
-     WHERE ack_token = $1 AND ack_at IS NULL
+     WHERE ack_token = $1 AND ack_at IS NULL AND NOT EXISTS(SELECT FROM receipt_parts WHERE parent_id=handovers.id)
      RETURNING *`,
     [token, nm, meta.ip || null]
   );
-  if (!rows[0]) return getByAckToken(token);
+  if(rows[0]?.review_ticket){
+    await require('./verificationService').resolveConfirmedTicket(rows[0].review_ticket,rows[0].id,'HF-'+rows[0].id.slice(0,8).toUpperCase());
+  }
   return getByAckToken(token);
 }
 

@@ -1957,6 +1957,9 @@ async function showAssetDetail(id, onChange, stacked = false) {
     : null;
   const canVisitPerson = !stacked && person?.id && Auth.canIamOp('employee','read');
   const highlights = Profile360.cards([
+    x.status==='Reserved' ? {symbol:'event_available',label:t('status.reserved'),
+      value:x.reservation?.fullName || '—',tone:'soon',
+      hint:x.reservation?.startDate ? t('cols.startDate')+' · '+fmtDate(x.reservation.startDate) : ''} :
     {symbol:'person', label:t(isInfra?'hw.d.responsible':'hw.d.assignedTo'),
       value:person?.fullName || t(isInfra?'hw.d.notSet':'dash.unassigned'), action:canVisitPerson?'asset-person':null},
     {symbol:'verified_user', label:t('po.warranty'), value:Number.isFinite(days)?fmtDate(x.warrantyEndDate):'—',

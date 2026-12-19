@@ -392,10 +392,10 @@ async function updateEmployee(id, body) {
 }
 
 /** Full activity history of one employee: devices + mobile line zimmet events. */
-async function getEmployeeHistory(id, limit = 100) {
+async function getEmployeeHistory(id, limit = 100, includeReceipts = false) {
   if (!isUuid(id)) throw HttpError.notFound(`Employee ${id} not found`);
   const cap = Math.min(Number(limit) || 100, 500);
-  const [devices, lines] = await Promise.all([
+  const [devices, lines, receipts] = await Promise.all([
     query(
       `SELECT id, asset_tag AS label, action_type, notes, changed_by_name, employee_name, "timestamp",
               'device' AS kind
@@ -410,8 +410,19 @@ async function getEmployeeHistory(id, limit = 100) {
        ORDER BY "timestamp" DESC LIMIT $2`,
       [id, cap]
     ).catch(() => ({ rows: [] })), // table may not exist until migrate runs
+    includeReceipts ? query(
+      `SELECT h.receipt_id AS id, 'receipt' AS kind, CASE WHEN h.disputed_at IS NULL THEN 'acknowledged' ELSE 'disputed' END AS action_type,
+              coalesce(h.ack_at,h.disputed_at) AS "timestamp", coalesce(h.ack_name,h.employee_name) AS changed_by_name,
+              (SELECT string_agg(COALESCE(i->>'phoneNumber',i->>'assetTag',i->>'serialNumber'), ' · ')
+               FROM jsonb_array_elements(h.items) i) AS label
+         FROM receipt_units h WHERE h.employee_id=$1 AND (h.ack_at IS NOT NULL OR h.disputed_at IS NOT NULL)
+        UNION ALL SELECT h.receipt_id,'receipt','disputed',(d->>'at')::timestamptz,h.employee_name,
+          (SELECT string_agg(coalesce(i->>'phoneNumber',i->>'assetTag'), ' · ') FROM jsonb_array_elements(h.items) i)
+          FROM receipt_units h CROSS JOIN LATERAL jsonb_array_elements(h.dispute_log) d WHERE h.employee_id=$1
+        ORDER BY "timestamp" DESC LIMIT $2`,[id,cap]
+    ) : {rows:[]},
   ]);
-  return [...mapRows(devices.rows), ...mapRows(lines.rows)]
+  return [...mapRows(devices.rows), ...mapRows(lines.rows), ...mapRows(receipts.rows)]
     .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
     .slice(0, cap);
 }

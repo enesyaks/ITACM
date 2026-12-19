@@ -31,6 +31,19 @@ test('privilege boundaries', db.skipReason ? { skip: db.skipReason } : {}, async
   const { rows: [ownerRow] } = await query('SELECT id, username, email FROM users ORDER BY created_at LIMIT 1');
   const OWNER = { uid: ownerRow.id, id: ownerRow.id, username: ownerRow.username, email: ownerRow.email, role: 'Owner' };
 
+  await t.test('portal identity follows the employee company, including missing artwork', async () => {
+    const { portalBrand } = require('../../src/providers/postgres/companyService');
+    const email = 'brand@test.local';
+    const emp = await db.makeEmployee({ email });
+    const { rows: [c] } = await query("INSERT INTO companies (name) VALUES ('Branch QA') RETURNING id");
+    await query('UPDATE employees SET company_id=$1 WHERE id=$2', [c.id, emp.id]);
+    assert.deepEqual(await portalBrand(email.toUpperCase()), { name: 'Branch QA', logo: null });
+    await query("UPDATE companies SET logo='sample' WHERE id=$1", [c.id]);
+    assert.deepEqual(await portalBrand(email), { name: 'Branch QA', logo: 'sample' });
+    await query('UPDATE employees SET company_id=NULL WHERE id=$1', [emp.id]);
+    assert.equal(await portalBrand(email), null);
+  });
+
   let n = 0;
   /** A login of the given role, wired to its own employee record. */
   const makeActor = async (role) => {

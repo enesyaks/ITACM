@@ -57,7 +57,7 @@ router.put('/notifications', authenticate, requirePermission('integration', 'man
 }));
 
 router.post('/notifications/test', authenticate, requirePermission('integration', 'manage'), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await notificationService.sendTestEmail(req.body?.to) });
+  res.json({ success: true, data: await notificationService.sendTestEmail(req.body?.to, req.body?.smtp) });
 }));
 
 // SSO (OIDC) configuration — secret is write-only (never returned).
@@ -85,12 +85,12 @@ router.put('/ldap', authenticate, requirePermission('integration', 'manage'), as
 }));
 // Bind with the service account and read a few people back — no writes.
 router.post('/ldap/test', authenticate, requirePermission('integration', 'manage'), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await ldapService.testConnection() });
+  res.json({ success: true, data: await ldapService.testConnection(req.body, req.user) });
 }));
 // Dry run: what a sync would create / update / deactivate, nothing written.
 router.post('/ldap/preview', authenticate, requirePermission('integration', 'manage'), asyncHandler(async (req, res) => {
   const actorName = (req.user && (req.user.username || req.user.email)) || null;
-  res.json({ success: true, data: await ldapService.runSync({ dryRun: true, trigger: 'preview', actorName, user: req.user }) });
+  res.json({ success: true, data: await ldapService.runSync({ dryRun: true, draft: req.body, trigger: 'preview', actorName, user: req.user }) });
 }));
 // The real thing. Creates and updates employees / IT accounts; audited.
 router.post('/ldap/sync', authenticate, requirePermission('integration', 'manage'), asyncHandler(async (req, res) => {
@@ -194,7 +194,7 @@ router.get('/mail-oauth/callback', asyncHandler(async (req, res) => {
   );
 }));
 
-router.post('/notifications/digest', authenticate, requirePermission('integration', 'read'), asyncHandler(async (req, res) => {
+router.post('/notifications/digest', authenticate, requirePermission('integration', 'manage'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await notificationService.runAlertDigest() });
 }));
 

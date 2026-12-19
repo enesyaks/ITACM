@@ -440,173 +440,139 @@ function fmtPhone(raw) {
   return s;
 }
 
-/**
- * Mobile lines.
- *
- * A line is not an object on a shelf; it is a bill that renews every month
- * whether or not anybody is using it. So the page opens with what the estate
- * costs and how much of that is going nowhere, and it orders itself by that:
- * lines nobody holds come first, because those are the ones quietly charging.
- *
- * The number is the identity of the record, so it is the one thing set large.
- * Everything else stays quiet, and colour appears only on money being wasted
- * and on a status that is not "Active".
- */
-Views.lines = async function (el, params = {}) {
+Views.lines = async function(el, params={}) {
   const generation=el.dataset.navGen;
-  const canCreate = Auth.canIamOp('line','create');
-  const canEdit = Auth.canIamOp('line','update');
-  const canAssign = Auth.canIam('line', 'assign') || Auth.canIam('line', 'manage');
-  const canUnassign = Auth.canIam('line', 'unassign') || Auth.canIam('line', 'manage');
-  const canViewCosts = Auth.canIam('line', 'view_confidential') || Auth.can('canViewLineCosts');
-
-  const q = new URLSearchParams();
-  if (params.search) q.set('search', params.search);
-  if (params.status) q.set('status', params.status);
-  const filtered = !!(params.search || params.status);
-  // The opening sentence is a standing fact about the whole account, so it must
-  // not change shape while somebody types in the search box. The list below it
-  // is the filtered view; only when a filter is on is a second read needed.
-  const [items, whole] = await Promise.all([
-    fetchInventoryPages('/lines' + (filtered?'?'+q.toString():'')),
-    filtered ? fetchInventoryPages('/lines') : Promise.resolve(null),
-  ]);
+  const [items]=await Promise.all([fetchInventoryPages('/lines'),Companies.load().catch(()=>{})]);
   if(generation!==el.dataset.navGen)return;
-  const estate = whole || items;
-
-  // A line set aside for an onboarding is not waste — it is about to be used —
-  // so it never counts towards the idle total, and the row says who it waits for.
-  const isIdle = (l) => l.status === 'Active' && !l.currentEmployeeId && !l.reservedForEmployeeId;
-  const sumCost = (rows) => rows.reduce((s2, l) => s2 + Number(l.monthlyCost || 0), 0);
-  const activeAll = estate.filter((l) => l.status === 'Active');
-  const idleAll = estate.filter(isIdle);
-
-  const fill = (key, vals) => {
-    let out = t(key) || '';
-    Object.entries(vals).forEach(([k, v]) => { out = out.split('{' + k + '}').join(v); });
-    return out;
-  };
-  const nLines = (n) => (t('lines.nLines') || '{n}').replace('{n}', n);
-  /* A total is read as a size, not as an invoice, so it drops the minor unit.
-     A single line keeps its exact price, because that one IS an invoice line. */
-  const money0 = (n) => {
-    try {
-      return new Intl.NumberFormat(moneyLocale(), {
-        style: 'currency', currency: appCurrency(), maximumFractionDigits: 0,
-      }).format(Math.round(Number(n) || 0));
-    } catch { return fmtMoney(n); }
-  };
-
-  /* The lede. Money when the account may see it, counts when it may not —
-     never a row of metric tiles, which says the total without ever saying
-     where it leaks. */
-  const ledeHtml = (() => {
-    const head = canViewCosts
-      ? fill('lines.ledeSpend', { amount: `<b>${esc(money0(sumCost(activeAll)))}</b>`, n: activeAll.length })
-      : fill('lines.ledeCount', { n: estate.length });
-    if (!idleAll.length) return `<p class="ln-lede">${head} ${esc(t('lines.ledeAllHeld'))}</p>`;
-    const tail = canViewCosts
-      ? fill('lines.ledeIdle', { amount: `<b>${esc(money0(sumCost(idleAll)))}</b>`, n: idleAll.length })
-      : fill('lines.ledeIdleCount', { n: idleAll.length });
-    return `<p class="ln-lede">${head} <span class="ln-leak">${tail}</span></p>`;
-  })();
-
-  /* Icon buttons, like the hardware list. Two reasons beyond consistency: a
-     word next to a row of figures competes with them, and a button whose width
-     changes with the translation would knock the money column out of line —
-     each row is its own grid, so only a constant width keeps the column true. */
-  const iconBtn = (attr, id, icon, label, extra = '') =>
-    `<button type="button" class="hw-icon-btn" data-${attr}="${esc(id)}"${extra} title="${esc(label)}" aria-label="${esc(label)}"><span class="ms">${icon}</span></button>`;
-  const rowActions = (l) => `${l.currentEmployeeId
-    ? (canUnassign ? iconBtn('line-unassign', l.id, 'undo', t('lines.takeBack')) : '')
-    : (canAssign && l.status === 'Active' ? iconBtn('line-assign', l.id, 'person_add', t('lines.assignBtn'), ` data-num="${esc(l.phoneNumber)}"`) : '')}
-    ${canEdit ? iconBtn('line-edit', l.id, 'edit', t('common.edit')) : ''}`;
-
-  /* Operator and plan sit on one line without a separator character: the
-     operator carries the weight, the plan does not. A middle dot between them
-     would be one more piece of chrome saying nothing. */
-  /* An account that may not see line costs gets the money track removed
-     outright rather than left standing empty. */
-  const rowHtml = (l) => `<div class="ln-row${canViewCosts ? '' : ' ln-nocost'}">
-      <div class="ln-num">${esc(fmtPhone(l.phoneNumber))}</div>
-      <div class="ln-plan">
-        ${l.operator ? `<span class="ln-op">${esc(l.operator)}</span>` : ''}
-        ${l.plan ? `<span>${esc(l.plan)}</span>` : ''}
+  const canCreate=Auth.canIamOp('line','create'), canEdit=Auth.canIamOp('line','update');
+  const canAssign=Auth.canIamOp('line','assign'),canReturn=Auth.canIamOp('line','unassign');
+  const confidential=Auth.canIam('line','view_confidential') && !items.some(l=>l.financialRedacted);
+  const tr=key=>esc(t(key)), icon=name=>`<span class="ms" aria-hidden="true">${name}</span>`;
+  const label={held:'lines.assignedMetric',reserved:'status.reserved',free:'lines.free',Suspended:'lines.stSuspended',Cancelled:'lines.stCancelled'};
+  const state=l=>l.status!=='Active'?l.status:l.currentEmployeeId?'held':l.reservedForEmployeeId?'reserved':'free';
+  const active=items.filter(l=>l.status==='Active');
+  const metrics=['held','reserved','free'].map(key=>({key,n:active.filter(l=>state(l)===key).length}));
+  const priced=active.filter(l=>l.monthlyCost!=null);
+  const total=priced.reduce((sum,l)=>sum+Number(l.monthlyCost),0);
+  const money=n=>esc(fmtMoney(n));
+  const date=d=>d?esc(fmtDate(d)):'—';
+  const today=new Date(); today.setHours(0,0,0,0);
+  const until=new Date(today); until.setDate(until.getDate()+30);
+  const due=l=>l.status!=='Cancelled' && l.commitmentEnd && new Date(l.commitmentEnd+'T00:00')<=until;
+  const expiring=items.filter(due).length;
+  let filters={status:params.status||'',operator:'',plan:'',department:'',companyName:'',due:false,...params.filters};
+  let page=Number(params.page)||1;
+  const size=10;
+  const simArt=`<svg viewBox="0 0 190 160" fill="none" stroke="#c2c4ff" aria-hidden="true">
+    <g opacity=".18">${Array.from({length:12},(_,i)=>`<circle cx="135" cy="76" r="${63+i*9}"/>`).join('')}</g>
+    <g transform="translate(87 26) rotate(14)" stroke-width="1.7"><path fill="#7773ef" fill-opacity=".44" d="M11 0H52L82 30V102Q82 113 71 113H11Q0 113 0 102V11Q0 0 11 0Z"/><rect x="15" y="40" width="52" height="56" rx="11"/><path d="M15 59H31L37 53V40M15 78H31L37 84V96M67 59H51L45 53V40M67 78H51L45 84V96M31 59V78M51 59V78M17 18H33M17 25H28"/></g></svg>`;
+  el.innerHTML=`<div class="ml-page">
+    <div class="ml-top"><div><h1>${tr('page.lines.title')}</h1><p>${tr('page.lines.sub')}</p></div>
+    ${canCreate?`<button id="line-new" class="btn btn-primary">${icon('add')}${tr('lines.newLine')}</button>`:''}</div>
+    <div class="ml-summary">
+      ${confidential?`<div class="ml-cost"><div>${icon('account_balance_wallet')} ${tr('lines.monthlyCost')}</div>
+        <strong>${money(priced.length?total:null)}</strong><span>${tr('lines.average')} · ${money(priced.length?total/priced.length:null)}${priced.length!==active.length?` (${priced.length}/${active.length})`:''}</span>${simArt}</div>`:''}
+      <div class="ml-box ml-dist"><div class="ml-top"><b>${tr('lines.distribution')}</b><span>${tr('lines.stActive')} · ${active.length}</span></div>
+        <div class="ml-bar">${metrics.filter(m=>m.n).map(m=>`<div class="ml-${m.key}" style="flex:${m.n}"></div>`).join('')}</div>
+        <div class="ml-metrics">${metrics.map(m=>`<button data-kind="${m.key}" class="ml-${m.key}"><span>${tr(label[m.key])}</span><strong>${m.n}</strong></button>`).join('')}</div>
       </div>
-      <div class="ln-who">${esc(l.currentEmployeeName || '')}</div>
-      ${canViewCosts && l.monthlyCost != null
-    ? `<div class="ln-cost">${esc(fmtMoney(l.monthlyCost))}<span class="ln-per">${esc(t('lines.perMonth'))}</span></div>` : ''}
-      <div class="ln-act">${rowActions(l)}</div>
-    </div>`;
-
-  /* Sort on the subscriber number, not the string as typed. One estate holds
-     "+90 530 100 21 09" beside a bare "5301002107" — the same kind of number
-     written two ways — and comparing raw strings files them under their
-     punctuation and country code instead of their value. The last ten digits
-     are the part that identifies the subscriber; anything shorter is compared
-     whole, and the raw string breaks a tie so the order never wobbles. */
-  const sortKeyOf = (l) => {
-    const d = String(l.phoneNumber || '').replace(/\D/g, '');
-    return d.length > 10 ? d.slice(-10) : d.padStart(10, ' ');
-  };
-  const byNumber = (a, b) => sortKeyOf(a).localeCompare(sortKeyOf(b))
-    || String(a.phoneNumber || '').localeCompare(String(b.phoneNumber || ''));
-  const group = (name, rows, { leak = false, billing = true } = {}) => {
-    if (!rows.length) return '';
-    // Suspended and cancelled lines carry a stored price but are not charging
-    // it, so no total is printed over them — the row keeps the plan's price.
-    const cost = canViewCosts && billing && rows.length > 1 ? sumCost(rows) : null;
-    return `<section class="ln-group">
-      <header class="ln-group-head">
-        <h3 class="ln-group-name${leak ? ' is-leak' : ''}">${esc(name)}</h3>
-        <span class="ln-group-n">${esc(nLines(rows.length))}</span>
-        ${cost ? `<span class="ln-group-cost">${esc(fmtMoney(cost))}</span>` : ''}
-      </header>
-      <div class="ln-list">${rows.slice().sort(byNumber).map(rowHtml).join('')}</div>
-    </section>`;
-  };
-
-  const shown = {
-    idle: items.filter(isIdle),
-    reserved: items.filter((l) => l.status === 'Active' && !l.currentEmployeeId && l.reservedForEmployeeId),
-    held: items.filter((l) => l.status === 'Active' && l.currentEmployeeId),
-    susp: items.filter((l) => l.status === 'Suspended'),
-    canc: items.filter((l) => l.status === 'Cancelled'),
-  };
-
-  const emptyHtml = `<div class="table-empty" style="padding:36px 16px">${esc(filtered ? t('lines.noMatch') : t('lines.noLinesYet'))}</div>`;
-
-  el.innerHTML = `
-    ${pageHead(t('nav.lines') || 'Mobile Lines', '', canCreate
-    ? `<button class="btn btn-primary" id="line-new"><span class="ms">sim_card</span> ${esc(t('lines.newLine'))}</button>` : '')}
-    ${ledeHtml}
-    <div class="ln-tools">
-      <div class="search-box" style="flex:1;min-width:0;max-width:340px"><span class="ms">search</span>
-        <input type="search" id="line-search" placeholder="${esc(t('lines.searchPh'))}" value="${esc(params.search || '')}"></div>
-      <select id="line-status" style="width:auto">
-        <option value="">${esc(t('lines.allStatuses'))}</option>
-        ${[['Active', t('lines.stActive')], ['Suspended', t('lines.stSuspended')], ['Cancelled', t('lines.stCancelled')]].map(([st, lbl]) => `<option value="${st}" ${params.status === st ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
-      </select>
     </div>
-    ${items.length ? `${group(t('lines.grpIdle'), shown.idle, { leak: true })}
-      ${group(t('lines.reservedFor'), shown.reserved)}
-      ${group(t('lines.grpHeld'), shown.held)}
-      ${group(t('lines.stSuspended'), shown.susp, { billing: false })}
-      ${group(t('lines.stCancelled'), shown.canc, { billing: false })}` : emptyHtml}`;
+    ${expiring?`<button class="ml-notice" data-due>${icon('event_busy')} ${tr('lines.expiring')} · ${expiring} ${icon('chevron_right')}</button>`:''}
+    <div class="ml-box ml-table ${confidential?'':'ml-private'}">
+      <div class="ml-tools"><b>${tr('lines.totalLines')} <span id="ml-count"></span></b>
+        <label>${icon('search')}<input type="search" id="line-search" autocomplete="off" placeholder="${tr('lines.searchPh')}" aria-label="${tr('common.search')}" value="${esc(params.search||'')}"></label>
+        <button class="btn btn-outline" data-filter>${icon('tune')} ${tr('common.filter')} <span id="ml-fcount"></span></button>
+      </div>
+      <div id="ml-applied"></div>
+      <div class="ml-row ml-labels"><span>${tr('lines.fPhone')}</span><span>${tr('lines.colOperatorPlan')}</span><span>${tr('hr.employee')}</span><span>${tr('common.status')}</span>${confidential?`<span class="ml-price">${tr('lines.monthlyCost')}</span>`:''}</div>
+      <div id="ml-rows"></div><div id="ml-pages" class="ml-top"></div>
+    </div></div>`;
+  const host=el.querySelector('.ml-page'), q=selector=>host.querySelector(selector);
+  const search=q('#line-search');
+  const names={status:'common.status',operator:'lines.operator',plan:'lines.fPlan',department:'hr.department',companyName:'co.field'};
+  const badge=l=>`<span class="ml-badge ml-${state(l)}">${tr(label[state(l)])}</span>`;
+  const employee=l=>l.currentEmployeeName || l.reservedName || '';
+  const digits=s=>s.replace(/\D/g,'');
+  const normalize=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ı/g,'i');
+  const canGive=l=>canAssign && state(l)==='free';
+  function row(l) {
+    const person=employee(l);
+    return `<div class="ml-row ml-item" data-id="${esc(l.id)}">
+      <div class="ml-num"><button data-open dir="ltr" aria-label="${tr('audit.meta')} ${esc(l.phoneNumber)}">${esc(fmtPhone(l.phoneNumber))}</button>
+        ${due(l)?`<small class="ml-warning">${icon('event_busy')} ${date(l.commitmentEnd)}</small>`:''}</div>
+      <div class="ml-carrier"><b class="ml-op-${/vodafone/i.test(l.operator)?1:/turkcell/i.test(l.operator)?2:3}">${esc(l.operator||'—')}</b><small>${esc(l.plan||'—')}</small></div>
+      <div class="ml-person">${person?`<span class="avatar">${esc(initials(person))}</span><div>${esc(person)}<small>${esc(l.department||'')}</small></div>`:canGive(l)?`<button data-give>${icon('person_add')} ${tr('lines.assignBtn')}</button>`:'—'}</div>
+      ${badge(l)}${confidential?`<span class="ml-price">${money(l.monthlyCost)}</span>`:''}
+      <button class="icon-btn ml-more" data-open aria-label="${tr('audit.meta')} ${esc(l.phoneNumber)}">${icon('more_horiz')}</button>
+    </div>`;
+  }
+  function draw() {
+    const term=normalize(search.value.trim()),number=digits(term);
+    const found=items.filter(l=>{
+      if(filters.due && !due(l))return false;
+      if(filters.status && filters.status!==l.status && filters.status!==state(l))return false;
+      if(Object.keys(names).some(k=>k!=='status' && filters[k] && filters[k]!==l[k]))return false;
+      return !term || [l.phoneNumber,l.operator,l.plan,l.simSerial,employee(l),l.department].some(v=>normalize(v).includes(term))
+        || (number && !/\p{L}/u.test(term) && digits(l.phoneNumber).includes(number));
+    });
+    const pages=Math.max(1,Math.ceil(found.length/size));
+    page=Math.max(1,Math.min(page,pages));
+    const start=(page-1)*size;
+    q('#ml-count').textContent=found.length;
+    q('#ml-rows').innerHTML=found.slice(start,start+size).map(row).join('') || `<div class="table-empty">${tr(items.length?'lines.noMatch':'lines.noLinesYet')}</div>`;
+    const effective=Object.keys(filters).filter(k=>filters[k]);
+    q('#ml-fcount').textContent=effective.length||'';
+    q('#ml-applied').innerHTML=effective.map(k=>`<button data-clear-key="${esc(k)}">${k==='due'?tr('lines.expiring'):k==='status'?tr(label[filters[k]]||'lines.stActive'):esc(filters[k])} ${icon('close')}</button>`).join('');
+    host.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(filters.status===b.dataset.kind)));
+    q('#ml-pages').innerHTML=`<span>${found.length?start+1:0}–${Math.min(found.length,start+size)} / ${found.length}</span><div>
+      <button class="icon-btn" data-page="-1" aria-label="${tr('common.prev')}" ${page===1?'disabled':''}>${icon('chevron_left')}</button>
+      ${page} / ${pages}
+      <button class="icon-btn" data-page="1" aria-label="${tr('common.next')}" ${page===pages?'disabled':''}>${icon('chevron_right')}</button></div>`;
+  }
+  function filterDialog(){
+    const options=k=>k==='status'?['Active',...Object.keys(label)].map(v=>({value:v,label:t(label[v]||'lines.stActive')})):
+      [...new Set(items.map(l=>l[k]).filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(v=>({value:v,label:v}));
+    formModal({title:t('crb.filters'),submitLabel:'common.apply',fields:[
+      ...Object.keys(names).filter(k=>k!=='companyName'||Companies.isMulti()).map(k=>({name:k,type:'select',label:t(names[k]),value:filters[k],
+        options:[{value:'',label:t('rep.filterAll')},...options(k)]})),
+      {name:'due',type:'checkbox',full:true,label:t('lines.expiring'),value:filters.due}],
+      onSubmit:d=>{filters=d;page=1;draw();}});
+  }
+  const refresh=()=>{if(generation===el.dataset.navGen) Views.lines(el,{filters,page,search:search.value}).catch(e=>toast(e.message,'error'));};
 
-  const rerender = (p) => Views.lines(el, { ...params, ...p });
-  $('#line-search', el).addEventListener('change', (e) => rerender({ search: e.target.value }));
-  $('#line-status', el).addEventListener('change', (e) => rerender({ status: e.target.value }));
-
-  await Companies.load().catch(() => {});
   const lineForm = (line) => formModal({
+    onMount(overlay,form) {
+      form.classList.add('ml-form');
+      const {puk,removePuk,phoneNumber,monthlyCost}=form.elements;
+      phoneNumber.type='tel';
+      if(monthlyCost)monthlyCost.min='0';
+      if(puk) {
+        puk.inputMode='numeric';
+        puk.autocomplete='new-password';
+        puk.maxLength=8;
+        puk.pattern='[0-9]{8}';
+        if(removePuk)removePuk.onchange=()=>{puk.disabled=removePuk.checked;};
+      }
+      for (const field of form.querySelectorAll('.form-field')) {
+        const input=field.querySelector('input,select,textarea');
+        if(input && !input.closest('label')) {
+          input.id='ml-input-'+input.name;
+          field.querySelector('label').htmlFor=input.id;
+        }
+      }
+    },
     title: line ? (t('lines.editTitle') || 'Edit {num}').replace('{num}', line.phoneNumber) : t('lines.newTitle'),
     fields: [
       { name: 'phoneNumber', label: `${t('lines.fPhone')} *`, required: true, value: line?.phoneNumber, placeholder: t('lines.phonePh') },
       { name: 'operator', label: t('lines.operator'), value: line?.operator, placeholder: 'Turkcell / Vodafone / Türk Telekom' },
       { name: 'plan', label: t('lines.fPlan'), value: line?.plan, placeholder: t('lines.planPh') },
-      { name: 'simSerial', label: t('lines.fSim'), value: line?.simSerial },
-      ...(canViewCosts
+      { name:'commitmentEnd',type:'date',label:t('lines.end'),value:line?.commitmentEnd },
+      ...(confidential ? [
+        { name:'simSerial',label:t('lines.fSim'),value:line?.simSerial },
+        { name:'puk',type:'password',label:'PUK',placeholder:line?t('lines.pukHint'):'••••••••' },
+        ...(line?[{name:'removePuk',type:'checkbox',label:t('common.remove')+' PUK'}]:[])
+      ]:[]),
+      ...(confidential
         ? [{ name: 'monthlyCost', label: (t('lines.fMonthlyCost') || 'Monthly cost ({cur})').replace('{cur}', appCurrency()), type: 'number', step: '0.01', value: line?.monthlyCost }]
         : []),
       { name: 'status', label: t('common.status'), type: 'select', value: line?.status || 'Active', options: [{ value: 'Active', label: t('lines.stActive') }, { value: 'Suspended', label: t('lines.stSuspended') }, { value: 'Cancelled', label: t('lines.stCancelled') }] },
@@ -621,35 +587,95 @@ Views.lines = async function (el, params = {}) {
       { name: 'notes', label: t('lines.fNotes'), type: 'textarea', full: true, value: line?.notes },
     ],
     async onSubmit(d) {
+      if(d.removePuk)d.puk=null;
+      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !window.confirm(t('lines.cancelWarning'))) {
+        throw Error(t('common.cancel'));
+      }
+      delete d.removePuk;
+      if(line) for(const key of ['operator','plan','notes','commitmentEnd','simSerial','monthlyCost','companyId']){
+        if(Object.hasOwn(d,key) && d[key]===undefined)d[key]=null;
+      }
       if (line) await api(`/lines/${line.id}`, { method: 'PUT', body: d });
       else await api('/lines', { method: 'POST', body: d });
       toast(line ? t('lines.updated') : t('lines.registered'), 'success');
-      rerender({});
+      refresh();
     },
   });
 
-  if (canCreate) $('#line-new', el).addEventListener('click', () => lineForm(null));
-
-  bindView(el, async (e) => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.lineEdit && canEdit) return lineForm(items.find((l) => l.id === b.dataset.lineEdit));
-    if (b.dataset.lineAssign && canAssign) {
-      return pickEmployee((t('lines.assignToTitle') || 'Assign {num} to…').replace('{num}', b.dataset.num), async (emp) => {
-        try {
-          const r = await api(`/lines/${b.dataset.lineAssign}/assign`, { method: 'POST', body: { employeeId: emp.id } });
-          toast((t('lines.assignedToast') || '{num} assigned to {emp}').replace('{num}', r.phoneNumber).replace('{emp}', r.currentEmployeeName), 'success');
-          rerender({});
-        } catch (err) { toast(err.message, 'error'); }
-      });
+  function change(l,action) {
+    const back=action==='unassign',move=action==='transfer';
+    const title=back?t('lines.takeBack'):move?t('emp.offboardTransfer'):t('lines.assignBtn');
+    formModal({title: title+' · '+fmtPhone(l.phoneNumber),submitLabel:t('common.confirm'),
+      fields:[...(employee(l)?[{type:'html',full:true,html:`<b>${esc(employee(l))}</b> · ${esc(l.department||'')}`}]:[]),
+        ...(!back?[{name:'employeeId',type:'employeeSearch',full:true,required:true,label:t('hr.employee'),excludeIds:[l.currentEmployeeId]}]:[])],
+      async onSubmit(d) {
+        await api('/lines/'+l.id+'/'+action,{method:'POST',body:{employeeId:d.employeeId,fromEmployeeId:l.currentEmployeeId}});
+        toast(t('lines.updated'),'success');refresh();
+      }});
+  }
+  function details(l) {
+    const field=(key,value)=>`<div class="${key==='lines.fSim'||key==='lines.fNotes'?'ml-full':''}"><dt>${tr(key)}</dt><dd>${esc(value||'—')}</dd></div>`;
+    const button=(action,title,ic)=>`<button class="btn btn-outline" data-action="${action}">${icon(ic)}${tr(title)}</button>`;
+    openModal({drawer:true,title:fmtPhone(l.phoneNumber),
+      body:`<div class="ml-details">${badge(l)}
+        <dl>${field('lines.operator',l.operator)}${field('lines.fPlan',l.plan)}
+          ${field(l.reservedForEmployeeId?'lines.reservedFor':'hr.employee',employee(l))}${field('hr.department',l.department)}
+          ${field('co.field',l.companyName)}<div><dt>${tr('lines.end')}</dt><dd>${date(l.commitmentEnd)}</dd></div>
+          ${confidential?`${field('lines.fSim',l.simSerial)}<div><dt>PUK</dt><dd><button class="btn btn-sm btn-outline" id="ml-puk">${icon('visibility')} ${tr('zim.preview')}</button></dd></div>
+            <div><dt>${tr('lines.monthlyCost')}</dt><dd>${money(l.monthlyCost)}</dd></div>`:''}
+          ${l.notes?field('lines.fNotes',l.notes):''}
+        </dl>
+        <h3>${tr('common.history')}</h3><div id="ml-history">${tr('common.loading')}</div></div>`,
+      foot:`${canEdit?button('edit','common.edit','edit'):''}
+        ${canGive(l)?button('assign','lines.assignBtn','person_add'):''}
+        ${canReturn && l.currentEmployeeId?button('unassign','lines.takeBack','undo'):''}
+        ${canAssign && canReturn && state(l)==='held'?button('transfer','emp.offboardTransfer','swap_horiz'):''}`,
+      onMount(overlay) {
+        const puk=overlay.querySelector('#ml-puk');
+        if(puk)puk.onclick=async()=>{
+          puk.disabled=true;
+          try {
+            const result=await api('/lines/'+l.id+'/puk');
+            puk.parentElement.textContent=result.puk||'—';
+          }catch(e){puk.disabled=false;toast(e.message,'error');}
+        };
+        overlay.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>b.dataset.action==='edit'?lineForm(l):change(l,b.dataset.action));
+        const timeline=overlay.querySelector('#ml-history');
+        api('/lines/'+l.id+'/history').then(events=>{
+          timeline.innerHTML=events.map(e=>`<div>${icon(e.actionType==='line_assigned'?'person_add':'undo')}<div><b>${esc(e.employeeName)} · ${tr(e.actionType==='line_assigned'?'status.assigned':'mnt.colReturned')}</b>
+          <small>${esc(fmtDateTime(e.timestamp))} · ${esc(e.changedByName||'—')}</small></div></div>`).join('')||tr('common.noResults');
+        }).catch(err=>timeline.textContent=err.message);
+      }});
+  }
+  const compactSearch=()=>{search.placeholder=host.clientWidth<500?t('lines.shortSearch'):t('lines.searchPh');};
+  compactSearch();
+  search.onfocus=compactSearch;
+  search.oninput=()=>{page=1;draw();};
+  host.onclick=e=>{
+    const b=e.target.closest('button');
+    const item=e.target.closest('[data-id]');
+    if(item) {
+      const l=items.find(x=>x.id===item.dataset.id);
+      if(b?.hasAttribute('data-give')) change(l,'assign');
+      else details(l);
+      return;
     }
-    if (b.dataset.lineUnassign && canUnassign) {
-      try {
-        const r = await api(`/lines/${b.dataset.lineUnassign}/unassign`, { method: 'POST' });
-        toast((t('lines.takenBack') || '{num} taken back').replace('{num}', r.phoneNumber), 'success');
-        rerender({});
-      } catch (err) { toast(err.message, 'error'); }
+    if(!b)return;
+    if(b.id==='line-new')return lineForm(null);
+    if(b.hasAttribute('data-filter'))return filterDialog();
+    if(b.dataset.page) page+=Number(b.dataset.page);
+    else {
+      page=1;
+      if(b.dataset.kind) filters.status=filters.status===b.dataset.kind?'':b.dataset.kind;
+      if(b.hasAttribute('data-due'))filters.due=!filters.due;
+      if(b.dataset.clearKey)delete filters[b.dataset.clearKey];
     }
-  });
+    draw();
+    if(b.dataset.page)q('.ml-tools').scrollIntoView({block:'start'});
+  };
+  draw();
+  const target=items.find(l=>l.id===params.line);
+  if(target)details(target);
 };
 
 /* ========================== EXCEL/CSV MIGRATION ========================== */

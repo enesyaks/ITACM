@@ -39,13 +39,13 @@ async function createForEmployee(employeeId, payload) {
   return create({ ...rest, link, userId: rows[0].id });
 }
 
-async function listForUser(userId, { limit = 30, unreadOnly = false, offset = 0 } = {}) {
+async function listForUser(userId, { limit = 30, unreadOnly = false, offset = 0, type = null } = {}) {
   if (!isUuid(userId)) return [];
   const { rows } = await query(
     `SELECT ${LIST_COLS} FROM notifications
-      WHERE user_id = $1 ${unreadOnly ? 'AND read_at IS NULL' : ''}
+      WHERE user_id = $1 AND ($4::text IS NULL OR type=$4) ${unreadOnly ? 'AND read_at IS NULL' : ''}
       ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3`,
-    [userId, Math.min(Math.max(Number(limit) || 30, 1), 100), Math.max(0, Math.trunc(Number(offset) || 0))]
+    [userId, Math.min(Math.max(Number(limit) || 30, 1), 100), Math.max(0, Math.trunc(Number(offset) || 0)),type]
   );
   return mapRows(rows);
 }
@@ -74,10 +74,11 @@ async function markAllRead(userId) {
  * (unread ones that stale out). Returns how many rows were deleted.
  */
 async function pruneOld() {
+  await require('./mailHistory').prune();
   const { rowCount } = await query(
-    `DELETE FROM notifications
-       WHERE (read_at IS NOT NULL AND created_at < now() - interval '30 days')
-          OR (created_at < now() - interval '90 days')`
+    `DELETE FROM notifications USING storage_policy
+       WHERE (read_at IS NOT NULL AND created_at < now() - make_interval(days=>read_days))
+          OR (created_at < now() - make_interval(days=>unread_days))`
   );
   return rowCount || 0;
 }

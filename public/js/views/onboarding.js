@@ -367,6 +367,7 @@ function hrRequestPanel(hrRequest, reservedItems) {
 async function openOnboardingDueModal({ force = false, focusId = null, onDone = null } = {}) {
   if (!Auth.canIamOp('onboarding', 'read') && !Auth.canIam('handover', 'create')) return;
   const canCancelOnboard = Auth.canIamOp('onboarding', 'update');
+  const session=Auth.token, route=location.hash;
   const key = onboardModalStorageKey();
   if (!force && localStorage.getItem(key) === '1') return;
 
@@ -384,6 +385,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
     return;
   }
 
+  if(!force && (session!==Auth.token || route!==location.hash || document.querySelector('.modal-overlay,#sdob-overlay')))return;
   if (!force) localStorage.setItem(key, '1');
 
   let current = list.find((x) => x.id === focusId) || list[0];
@@ -770,8 +772,10 @@ async function refreshOnboardingBell() {
 async function checkOnboardingDueOnLogin() {
   if (!Auth.profile) return;
   if (!Auth.canIamOp('onboarding', 'read') && !Auth.canIam('handover', 'create')) return;
+  const session=Auth.token, route=location.hash;
   await refreshOnboardingBell();
   setTimeout(() => {
+    if(session!==Auth.token || route!==location.hash || !['','#/dashboard'].includes(route.split('?')[0]))return;
     openOnboardingDueModal({ force: false }).catch(() => {});
   }, 700);
 }

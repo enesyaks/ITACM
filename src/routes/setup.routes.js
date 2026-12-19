@@ -73,12 +73,12 @@ router.get('/setup/status', asyncHandler(async (req, res) => {
 router.post('/setup', asyncHandler(async (req, res) => {
   const {
     setupToken, companyName, companyLogo, companyAddress, adminUsername, adminEmail, adminPassword, language,
-    handoverTemplates, defaultTemplateId, assetTagPrefix,
+    handoverTemplates, defaultTemplateId, assetTagPrefix, ticketingEnabled,
   } = req.body || {};
 
   const { settings, admin } = await settingsService.completeSetup(
     setupToken,
-    { companyName, companyLogo, companyAddress, language, handoverTemplates, defaultTemplateId, assetTagPrefix },
+    { companyName, companyLogo, companyAddress, language, handoverTemplates, defaultTemplateId, assetTagPrefix, ticketingEnabled },
     (client) => authProvider.upsertAdminTx(client, {
       username: adminUsername,
       email: adminEmail,

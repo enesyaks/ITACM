@@ -336,7 +336,20 @@ async function syncDefaultCompanyName(companyName) {
   ).catch(() => { /* a name clash with a subsidiary just leaves the default alone */ });
 }
 
+// A subsidiary without artwork keeps its own name and a neutral mark.
+async function portalBrand(email) {
+  if (!email) return null;
+  const { rows } = await query(
+    `SELECT c.name, c.logo, c.is_default FROM employees e
+       JOIN companies c ON c.id = e.company_id
+      WHERE lower(e.email) = lower($1) LIMIT 1`, [email.trim()]);
+  const company = rows[0];
+  if (!company || (company.is_default && !company.logo)) return null;
+  return { name: company.name, logo: company.logo };
+}
+
 module.exports = {
+  portalBrand,
   listCompanies,
   listCompanyOptions,
   listCompaniesWithCounts,

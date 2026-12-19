@@ -341,6 +341,10 @@ Views.employees = async function (el, params = {}) {
   // #/employees?offboard=<id> — deep link used after an HR offboard ticket is
   // approved on the dashboard, so IT lands on the checklist instead of having
   // to find the person again. Consumed once: the param is stripped afterwards.
+  if (params.profile && /^[0-9a-f-]{36}$/i.test(params.profile)) {
+    const employee=await api('/employees/'+params.profile);
+    if(!isStaleView(el))await showEmployeeDetail(employee);
+  }
   if (params.offboard && canUpdate) {
     const targetId = params.offboard;
     history.replaceState(null, '', '#/employees');
@@ -480,7 +484,7 @@ async function showEmployeeDetail(emp, stacked = false) {
     unavailable.add(key);
     return fallback;
   };
-  const [assetsRes, infraRes, receipts, allSoftware, history, documents, lines, ownedContracts, scheduled] = await Promise.all([
+  const [assetsRes, infraRes, receipts, allSoftware, history, documents, lines, ownedContracts, scheduled, receiptStates] = await Promise.all([
     canViewInventory
       ? api(`/assets?employeeId=${encodeURIComponent(emp.id)}&status=Assigned&limit=500`).catch(missingInventory('emp.assignedAssets', {items:[]}))
       : Promise.resolve({ items: [] }),
@@ -508,6 +512,8 @@ async function showEmployeeDetail(emp, stacked = false) {
     canOnboard
       ? api(`/onboardings?employeeId=${encodeURIComponent(emp.id)}&status=scheduled`).catch(missing('emp.onboardScheduled'))
       : [],
+    canViewHandover && canViewInventory
+      ? api(`/employees/${encodeURIComponent(emp.id)}/receipt-status`).catch(missing('emp.handoverReceipts')) : [],
   ]);
   inventoryIncomplete ||= assetsRes.total > assetsRes.items.length || infraRes.total > infraRes.items.length;
   const assets = (assetsRes && assetsRes.items) || [];
@@ -524,6 +530,7 @@ async function showEmployeeDetail(emp, stacked = false) {
   const timeline = [
     ...history.map((h) => ({
       ts: h.timestamp,
+      ref: h.kind === 'receipt' ? 'HF-'+h.id.slice(0,8).toUpperCase() : null,
       type: h.actionType,
       label: h.label || h.assetTag,
       by: h.changedByName,
@@ -570,7 +577,7 @@ async function showEmployeeDetail(emp, stacked = false) {
           <tbody>
             ${rows.map((a) => `
             <tr>
-              <td class="mono">${tagLink(a)}</td>
+              <td class="mono">${tagLink(a)}${Verification.receiptBadge(receiptStates,a.id)}</td>
               <td><div style="display:flex;align-items:center;gap:8px">
                 <span class="ms" style="color:var(--on-surface-variant)">${catIcon(a.category)}</span>
                 <span class="cell-title">${esc(a.brand)} ${esc(a.model)}</span></div></td>
@@ -619,7 +626,7 @@ async function showEmployeeDetail(emp, stacked = false) {
           <tbody>
             ${rows.map((l) => `
             <tr>
-              <td class="mono cell-title">${esc(l.phoneNumber)}</td>
+              <td class="mono cell-title">${esc(l.phoneNumber)}${Verification.receiptBadge(receiptStates,l.id)}</td>
               <td>${esc(l.operator || '—')}</td>
               <td class="cell-sub">${esc(l.plan || '—')}</td>
               <td class="mono cell-sub">${esc(l.simSerial || '—')}</td>
@@ -759,14 +766,18 @@ async function showEmployeeDetail(emp, stacked = false) {
         ${timeline.length === 0 ? `<div class="table-empty">${esc(t('emp.noHistory'))}</div>` :
           `<div style="max-height:340px;overflow-y:auto">` +
           timeline.map((ev) => `
-          <div class="history-item" style="flex-wrap:wrap">
+          <div class="history-item ${ev.ref?'history-receipt':''}" style="flex-wrap:wrap">
             <span class="when">${fmtDateTime(ev.ts)}</span>
-            <span>${ev.kind === 'software'
+            <span>${ev.ref
+              ? ev.type==='disputed' ? `<span class="pill pill-rose">${esc(Verification.label('dispute'))}</span>`
+              : `<span class="pill pill-emerald"><span class="ms ms-sm">verified</span> ${esc(t('vf.accepted'))}</span>`
+              : ev.kind === 'software'
               ? `<span class="pill ${ev.type === 'software_revoked' ? 'pill-rose' : 'pill-indigo'}"><span class="ms ms-sm">vpn_key</span> ${esc(ev.type === 'software_revoked' ? t('emp.swRevoked') : t('emp.swAssigned'))}</span>`
               : ev.kind === 'line'
                 ? `<span class="pill ${ev.type === 'line_unassigned' ? 'pill-rose' : 'pill-blue'}"><span class="ms ms-sm">sim_card</span> ${esc(ev.type === 'line_unassigned' ? t('emp.lineReturned') : t('emp.lineAssigned'))}</span>`
                 : Profile360.event(ev.type)}</span>
             <span class="mono">${esc(ev.label)}</span>
+            ${ev.ref ? `<small class="cell-sub">${esc(ev.ref)}</small>` : ''}
             <span class="cell-sub">${t('common.by')} ${esc(ev.by || '—')}</span>
             ${ev.notes ? `<span class="cell-sub" style="flex-basis:100%;padding-left:2px">↳ ${esc(ev.notes)}</span>` : ''}
           </div>`).join('') + '</div>'}
@@ -782,8 +793,14 @@ async function showEmployeeDetail(emp, stacked = false) {
         <div class="history-item" style="justify-content:space-between">
           <span class="when">${fmtDateTime(h.transactionDate)}</span>
           <span>${(t('emp.itemsDot')||'{n} item(s)').replace('{n}', (h.items || []).length)} • <span class="cell-sub">HF-${esc(String(h.id).slice(0,8).toUpperCase())}</span></span>
-          ${h.acknowledged ? `<span class="pill pill-emerald">${esc(t('po.received'))}</span>`
+          ${h.parts?.length?h.parts.map(p=>`<div><strong>${esc(p.tag)}</strong> · ${p.disputedAt?`<a href="#/handover?verification=1&dispute=${p.id}" class="pill pill-rose">${esc(t('vf.dispute'))} ↗</a> ${esc(p.reason)}`:esc(t(p.reclaimedAt?'vf.returned':p.ackAt?'vf.accepted':'vf.pending'))}</div>`).join(''):
+            h.reclaimedAt ? `<span class="pill pill-blue">${esc(t('vf.returned'))} · ${fmtDateTime(h.reclaimedAt)}</span>` :
+            h.acknowledged ? `<span class="pill pill-emerald">${esc(t('vf.accepted'))}</span><span class="cell-sub">${fmtDateTime(h.ackAt)}</span>`
+            : h.disputedAt ? `<span class="pill pill-rose">${esc(Verification.label('dispute'))}</span>
+              <span class="cell-sub" style="overflow-wrap:anywhere">${fmtDateTime(h.disputedAt)} · ${esc(h.disputeReason)}</span>
+              ${Auth.canIam('handover','update')?`<a class="btn btn-outline btn-sm" href="#/handover?verification=1&dispute=${h.id}">${esc(t('vf.desk'))} ↗</a>`:''}`
             : h.ackPending ? `<span class="pill pill-amber">${esc(t('ch.status.pending_approval'))}</span>` : ''}
+          ${Auth.canIam('handover','read')&&(h.acknowledged||h.parts?.some(p=>p.ackAt))?`<button class="btn btn-outline btn-sm" data-evidence="${h.id}"><span class="ms">verified</span> ${esc(t('vf.accepted'))} · PDF</button>`:''}
           ${canReprintForm ? `<button class="btn btn-outline btn-sm" data-reprint="${esc(h.id)}"><span class="ms">print</span> ${esc(t('emp.reprintForm'))}</button>` : ''}
         </div>`).join('')}
       ` : ''}
@@ -950,11 +967,12 @@ async function showEmployeeDetail(emp, stacked = false) {
               r.onerror = rej;
               r.readAsDataURL(file);
             });
-            await api(`/employees/${emp.id}/documents`, {
+            const saved=await api(`/employees/${emp.id}/documents`, {
               method: 'POST',
               body: { filename: file.name, mime: file.type || 'application/pdf', base64, employeeName: emp.fullName },
             });
-            toast(`"${file.name}" uploaded to ${emp.fullName}'s archive`, 'success');
+            if(saved?.duplicate)toast(t('storage.duplicate'),'info');
+            else toast(`"${file.name}" uploaded to ${emp.fullName}'s archive`, 'success');
             showEmployeeDetail(emp);
           } catch (err) { toast(err.message, 'error'); upBtn.disabled = false; }
         });
@@ -1064,6 +1082,16 @@ async function showEmployeeDetail(emp, stacked = false) {
             showEmployeeDetail(fresh);
           },
         });
+      });
+      overlay.querySelectorAll('[data-evidence]').forEach(b=>b.onclick=async()=>{
+        b.disabled=true;
+        try{
+          const r=await fetch('/api/handovers/'+b.dataset.evidence+'/evidence?lang='+encodeURIComponent(i18nLang()),{headers:{Authorization:'Bearer '+Auth.token}});
+          if(!r.ok)throw new Error(r.statusText);
+          const a=document.createElement('a');
+          a.href=URL.createObjectURL(await r.blob());a.download='HF-'+b.dataset.evidence+'-evidence.pdf';a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        }catch(e){toast(e.message,'error');}finally{b.disabled=false;}
       });
       // Reprint a past receipt exactly as it was recorded.
       overlay.querySelectorAll('[data-reprint]').forEach((b) => b.addEventListener('click', async () => {
@@ -1550,30 +1578,50 @@ async function employeeForm(emp, done) {
   // their detail view) and only to users allowed to create accounts.
   const offerGrant = !emp && Auth.canIam('user_management','create');
   formModal({
-    title: emp ? `Edit ${emp.fullName}` : 'Add New Employee',
+    title: emp ? `${t('hr.employee')} · ${t('common.edit')}` : t('common.addNewEmployee'),
+    wide: true,
+    onMount(overlay, form) {
+      overlay.querySelector('.modal').classList.add('employee-editor');
+      const sync = () => {
+        const fields = form.elements;
+        const name = fields.fullName.value.trim() || t('common.addNewEmployee');
+        const company = fields.companyId?.selectedOptions[0]?.textContent || emp?.companyName || AppConfig.companyName;
+        form.querySelector('.ee-name').textContent = name;
+        form.querySelector('.ee-avatar').textContent = initials(name);
+        form.querySelector('.ee-org').textContent = [company, fields.department.value, fields.title.value.trim()].filter(Boolean).join(' · ');
+        form.querySelector('.ee-vip').hidden = !fields.vip.checked;
+      };
+      form.addEventListener('input', sync);
+      form.addEventListener('change', sync);
+      sync();
+    },
     fields: [
-      { name: 'fullName', label: 'Full name *', required: true, value: emp?.fullName },
-      { name: 'email', label: 'Email *', type: 'email', required: true, value: emp?.email },
-      // Departments are managed centrally in Product Catalog; keep an unknown
-      // legacy value selectable so editing an old employee doesn't lose it.
-      { name: 'department', label: t('hr.department'), type: 'select', value: emp?.department || '',
-        options: [{ value: '', label: t('dept.none') },
-          ...(emp?.department && !(AppConfig.departments || []).includes(emp.department) ? [emp.department] : []),
-          ...(AppConfig.departments || [])] },
-      ...(!AppConfig.departments?.length ? [{ type: 'html', full: true, html: `<div class="cell-sub">${esc(t('dept.empty'))}</div>` }] : []),
-      { name: 'title', label: 'Title', value: emp?.title },
+      { type: 'html', full: true, html: `<div class="ee-identity">
+        <span class="ee-avatar"></span><div><strong class="ee-name"></strong><div class="ee-org"></div></div>
+        <span class="ee-vip" hidden>VIP</span></div>` },
+      { name: 'fullName', label: t('hr.fullName') + ' *', required: true, value: emp?.fullName },
+      { name: 'email', label: t('hr.email') + ' *', type: 'email', required: true, value: emp?.email },
       // Which entity employs this person — it picks the letterhead on their
       // zimmet form. Offered only once a second company exists.
       ...(Companies.isMulti() ? [{
         name: 'companyId', label: t('co.field'), type: 'select',
-        value: emp?.companyId || Companies.defaultId() || '',
+        value: emp ? (emp.companyId || '') : Companies.defaultId() || '',
         options: [{ value: '', label: t('co.noCompany') },
-          ...Companies.active().map((c) => ({ value: c.id, label: c.name }))],
+          ...Companies.list().filter((c) => c.active !== false || c.id === emp?.companyId).map((c) => ({ value: c.id, label: c.name }))],
       }] : []),
+      // Departments are managed centrally in Product Catalog; keep an unknown
+      // legacy value selectable so editing an old employee doesn't lose it.
+      { name: 'department', full: !Companies.isMulti(), label: t('hr.department'), type: 'select', value: emp?.department || '',
+        options: [{ value: '', label: t('dept.none') },
+          ...(emp?.department && !(AppConfig.departments || []).includes(emp.department) ? [emp.department] : []),
+          ...(AppConfig.departments || [])] },
+      ...(!AppConfig.departments?.length ? [{ type: 'html', full: true, html: `<div class="cell-sub">${esc(t('dept.empty'))}</div>` }] : []),
+      { name: 'title', label: 'hr.title', value: emp?.title },
+      { name: 'status', label: 'common.status', type: 'select', value: emp?.status || 'Active',
+        options: ['Active', 'Inactive'].map((value) => ({ value, label: t('status.' + value.toLowerCase()) })) },
       { name: 'managerEmployeeId', label: t('emp.manager') || 'Manager (reports to)', type: 'employeeSearch', full: true,
         excludeIds: emp?.id ? [emp.id] : [], selected: emp?.manager || null, selectedLabel: emp?.manager?.fullName || '' },
       { type: 'html', full: true, html: `<div class="cell-sub">${esc(t('dept.managerHint'))}</div>` },
-      { name: 'status', label: 'Status', type: 'select', value: emp?.status || 'Active', options: ['Active', 'Inactive'] },
       // A standing fact about the person, not about one request: tickets opened
       // for them start a step more urgent.
       { name: 'vip', label: 'emp.vip', hint: 'emp.vipHint', type: 'checkbox', full: true, value: !!emp?.vip },
@@ -1592,6 +1640,8 @@ async function employeeForm(emp, done) {
       if (emp) {
         // A cleared picker must send null. Omitted fields mean "leave unchanged".
         body.department = d.department || null;
+        if ((d.companyId || null) === (emp.companyId || null)) delete body.companyId;
+        else if (Companies.isMulti()) body.companyId = d.companyId || null;
         if ((emp.manager?.id || null) === (d.managerEmployeeId || null)) delete body.managerEmployeeId;
         else body.managerEmployeeId = d.managerEmployeeId || null;
         saved = await api(`/employees/${emp.id}`, { method: 'PUT', body });

@@ -1,0 +1,37 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const db=require('./helpers/db');
+test('Storage lifecycle and receipt identity',db.skipReason?{skip:db.skipReason}:{},async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const {query}=require('../../src/providers/postgres/pool');
+  const health=require('../../src/providers/postgres/storageHealth');
+  const docs=require('../../src/providers/postgres/documentService');
+  const fs=require('node:fs/promises');
+  const path=require('node:path');
+  const {rows:[emp]}=await query("INSERT INTO employees(full_name,email) VALUES ('Test','test@local.test') RETURNING id");
+  const {rows:[a,b]}=await query("INSERT INTO handovers(employee_id,employee_name,it_user_id,items) SELECT $1,'Test','it','[]' FROM generate_series(1,2) RETURNING id",[emp.id]);
+  const entry={employeeId:emp.id,handoverId:a.id,filename:'receipt.pdf',kind:'scan',buffer:Buffer.from('original')};
+  const results=await Promise.all([docs.saveDocument(entry),docs.saveDocument({...entry,filename:'other.pdf'})]);
+  assert.equal(results[0].id,results[1].id);
+  const ids=[results[0].id];
+  for(const patch of [{buffer:Buffer.from('signed!!')},{kind:'generated'},{handoverId:b.id}])
+    ids.push((await docs.saveDocument({...entry,...patch})).id);
+  assert.equal(new Set(ids).size,4);
+  const orphan=path.join(process.env.DATA_DIR,'documents','orphan.pdf');
+  await fs.writeFile(orphan,'test');
+  await fs.utimes(orphan,10,10);
+  const scan=await health.scan();
+  assert.equal(scan.orphanCount,1);
+  assert.equal(scan.count,5);
+  assert.equal(await fs.readFile(orphan,'utf8'),'test');
+  await assert.rejects(docs.saveDocument({...entry,employeeId:db.IT_USER.uid}));
+  await health.sample();
+  assert.deepEqual([79,80,89,90].map(health.level),[0,80,80,90]);
+  await assert.rejects(health.update({read_days:90,unread_days:30,mail_days:30},db.IT_USER.uid));
+  await health.update({read_days:10,unread_days:20,mail_days:10},db.IT_USER.uid);
+  assert.equal((await health.overview()).policy.read_days,10);
+  await query("INSERT INTO outgoing_mail(state,topic,recipients,created_at) VALUES ('sent','test',1,now()-interval '11 days')");
+  await require('../../src/providers/postgres/inappService').pruneOld();
+  assert.equal((await query("SELECT * FROM outgoing_mail WHERE topic='test'")).rowCount,0);
+});
