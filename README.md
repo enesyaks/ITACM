@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.16.2](https://img.shields.io/badge/release-v1.16.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.2)
+[![v1.16.3](https://img.shields.io/badge/release-v1.16.3-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.3)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -60,6 +60,8 @@ bash scripts/install-ubuntu.sh
 ```
 
 Open [ITACM](http://127.0.0.1:8000) on the server. For remote access run `ssh -N -L 8000:127.0.0.1:8000 user@server` on your computer and open the same address. Run the displayed key command on the server. Paste the key only into the setup screen and create your Owner account. The API binds to loopback only. Configure HTTPS for network access.
+
+**If port 8000 is busy**, start with `bash scripts/install-ubuntu.sh --port 8080`. To resume an interrupted installation, keep `.env` and run `bash scripts/install-ubuntu.sh` again. The installer reuses the saved port and secrets. To change the port later, edit only the `API_PORT=127.0.0.1:8080` line. Use the same port in your browser and SSH tunnel.
 
 ### Other platforms and domain setup
 

@@ -318,7 +318,10 @@
       ${term(C.clone+'\nbash scripts/install-ubuntu.sh')}
       <p>${lang==='tr'?'Sunucuda terminalin gösterdiği anahtar komutunu çalıştırın. Anahtarı paylaşmayın. Uzak sunucu kullanıyorsanız kendi bilgisayarınızdan SSH tüneli açın.':'Run the key command shown on the server and keep the key private. For a remote server, open an SSH tunnel from your computer.'}</p>
       ${term('ssh -N -L 8000:127.0.0.1:8000 user@SERVER_IP')}
-      <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a></details>
+      <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>
+      <details><summary>${lang==='tr'?'8000 portu kullanımda mı?':'Port 8000 in use?'}</summary>
+      <p>${lang==='tr'?'Yeni kurulumda farklı bir port seçin. .env oluştuysa yalnızca API_PORT=127.0.0.1:8080 satırını düzenleyin. Tarayıcıda ve SSH tünelinde aynı portu kullanın.':'Choose another port for a fresh install. If .env already exists, edit only API_PORT=127.0.0.1:8080. Use that port in your browser and SSH tunnel.'}</p>
+      ${term('bash scripts/install-ubuntu.sh --port 8080')}</details></details>
       <div class="bar" id="steps"><h2>${esc(d.stepsLabel)}</h2><output></output></div>
       <div class="walk"><nav aria-label="${esc(d.stepsLabel)}">${icons.map((_,i)=>`<button data-step="${i}" aria-label="${i+1}. ${esc(d['s'+(i+1)+'t'])}"><span class="num">${i+1}</span><span>${esc(d['s'+(i+1)+'t'])}</span></button>`).join('')}</nav>
         <div id="panels"></div>

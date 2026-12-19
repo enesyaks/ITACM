@@ -4,6 +4,22 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.3] — 2026-12-19
+
+### Ubuntu installer
+- Select a local port with `--port` on first install. The installer checks for occupied ports when `ss` is available.
+- Resume interrupted installations with the saved port and credentials. Incomplete or duplicate installer settings stop startup before provisioning.
+- Improve Buildx package selection and add installer regression tests.
+
+### Fresh install on Ubuntu 24.04
+```bash
+git clone --branch v1.16.3 https://github.com/enesyaks/ITACM.git
+cd ITACM
+bash scripts/install-ubuntu.sh --port 8080
+```
+
+Omit `--port 8080` for the default port 8000. To resume, keep the original `.env` and run `bash scripts/install-ubuntu.sh` from the same directory. Existing deployments should use their usual Compose upgrade procedure.
+
 ## [1.16.2] — 2026-12-19
 
 ### Ubuntu 24.04 quick start

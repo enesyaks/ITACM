@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.16.2](https://img.shields.io/badge/release-v1.16.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.2)
+[![v1.16.3](https://img.shields.io/badge/release-v1.16.3-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.3)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -60,6 +60,8 @@ bash scripts/install-ubuntu.sh
 ```
 
 Sunucuda [ITACM](http://127.0.0.1:8000) adresini açın. Uzak sunucu kullanıyorsanız bilgisayarınızda `ssh -N -L 8000:127.0.0.1:8000 kullanıcı@sunucu` komutunu çalıştırıp aynı adresi açın. Terminalde belirtilen anahtar komutunu sunucuda çalıştırın. Anahtarı yalnızca kurulum ekranına yapıştırın ve yönetici hesabınızı oluşturun. Uygulama yalnızca sunucunun yerel arayüzünü dinler. Ağ erişimi için HTTPS yapılandırın.
+
+**8000 portu kullanımdaysa** ilk çalıştırmada `bash scripts/install-ubuntu.sh --port 8080` kullanın. Kurulum yarıda kalırsa `.env` dosyasını koruyup `bash scripts/install-ubuntu.sh` komutunu yeniden çalıştırın. Betik kayıtlı portu ve anahtarları kullanır. Portu sonradan değiştirmek için yalnızca `API_PORT=127.0.0.1:8080` satırını düzenleyin. Tarayıcıda ve SSH tünelinde de seçtiğiniz portu kullanın.
 
 ### Diğer platformlar ve alan adıyla kurulum
 
