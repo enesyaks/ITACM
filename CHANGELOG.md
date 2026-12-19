@@ -4,6 +4,19 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.1] — 2026-12-19
+
+### Added
+- Owners can schedule daily backups, set local retention, test bucket access and start manual backups from System health and storage.
+- Amazon S3 and MinIO support with encrypted credentials, HTTPS, restricted private destinations and redacted audit entries.
+
+### Fixed
+- The setup wizard hides password input, checks Docker Compose and detects Docker socket permission errors.
+- The installation guide now covers Ubuntu 24.04 and the first-login password file.
+
+### Upgrade
+Rebuild the API container to install the new dependencies and apply migration 115. Existing environment defaults remain active until an Owner saves settings. The connection test checks bucket access only. Run a manual backup to verify uploads and configure retention on the bucket separately.
+
 ## [1.16.0] — 2026-12-19
 
 ### Digital handovers and inventory verification

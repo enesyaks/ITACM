@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.16.0](https://img.shields.io/badge/release-v1.16.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.0)
+[![v1.16.1](https://img.shields.io/badge/release-v1.16.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)

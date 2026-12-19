@@ -305,7 +305,11 @@ Set BACKUP_ENABLED=1 to schedule database and document backups. Keep both matchi
 
 For NAS storage, set NAS_BACKUP_PATH to an existing writable mount and include compose.nas.yml alongside docker-compose.yml. Check that the mount is available before starting.
 
-For S3 or MinIO run rclone config on the host. Configure an S3 remote with the appropriate provider, endpoint, region and credentials. With a remote named archive and a bucket named itacm, copy the newest complete pair from the host-accessible backup directory using
+As Owner, open Settings → System health and storage over HTTPS or localhost. Saving the daily schedule overrides the environment defaults. Choose local retention, provider, existing bucket, region, prefix and dedicated credentials. For private MinIO, set `MINIO_ALLOWED_ORIGINS=https://minio.example.com:9000` on the server and recreate the API container. Use trusted HTTPS origins separated by commas. Store JWT_SECRET securely apart from backups to recover encrypted credentials.
+
+The connection check uses HeadBucket. Verify write permissions with a manual backup and check both objects. Configure remote retention on the bucket.
+
+Alternatively run rclone config on the host. Configure an S3 remote with the appropriate provider, endpoint, region and credentials. With a remote named archive and a bucket named itacm, copy the newest complete pair from the host-accessible backup directory using
 
 ```sh
 ITACM_BACKUP_REMOTE=archive:itacm bash scripts/copy-backup.sh /mnt/nas/itacm

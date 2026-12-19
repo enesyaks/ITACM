@@ -12,7 +12,7 @@ const SENSITIVE_KEYS = new Set([
 
 // Any key whose name contains one of these is redacted, so variants like
 // currentPassword / newPassword / mfaSecret / backupCode never hit the log.
-const SENSITIVE_KEY_RE = /(pass(word|wd)?|secret|token|api[-_]?key|authorization|licensekey|backupcode|totp|otp|mfa)/i;
+const SENSITIVE_KEY_RE = /(pass(word|wd)?|secret|token|api[-_]?key|access[-_]?key|authorization|licensekey|backupcode|totp|otp|mfa)/i;
 
 function isSensitiveKey(k) {
   const s = String(k).toLowerCase();
@@ -36,7 +36,7 @@ function scrub(value, depth = 0) {
 function describeRequest(req) {
   const method = req.method;
   const path = (req.originalUrl || req.url || '').split('?')[0];
-  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const body = /^\/api\/storage\/backup/i.test(path) ? {} : req.body && typeof req.body === 'object' ? req.body : {};
 
   const rules = [
     { m: 'POST', re: /^\/api\/auth\/login$/, action: 'auth.login', source: 'auth', summary: () => `Sign-in: ${body.email || '—'}` },
@@ -242,7 +242,7 @@ async function logFromRequest(req, res) {
     entityType: described.entityType || null,
     entityId: described.entityId || null,
     entityLabel: described.entityLabel || null,
-    meta: { method: req.method, path, status: res.statusCode, body: path.endsWith('/send-email') ? '[redacted]' : scrub(req.body) },
+    meta: { method: req.method, path, status: res.statusCode, body: (path.endsWith('/send-email') || /^\/api\/storage\/backup/i.test(path)) ? '[redacted]' : scrub(req.body) },
     // rateLimitIp, not req.ip: `trust proxy` is set to one hop, so behind
     // Cloudflare -> cloudflared -> Traefik req.ip resolves to Traefik and every
     // row recorded the proxy instead of the person. This prefers

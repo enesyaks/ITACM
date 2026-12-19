@@ -48,23 +48,20 @@ Views.storage=async function(el,params={},polls=0){
     <p>${t('storage.orphanHint')}</p>${s.orphans.map(f=>`<small>${esc(f)}</small>`).join('')}</details>`:''}
     <hr><h3>${t('storage.latest')}</h3>
     <p>${b.latest?date(b.latest):t('storage.incomplete')}</p>
-    <details class="sh-remote"><summary>${t('storage.remote')} · S3 / MinIO</summary>
-      <p>${t('storage.remoteHelp')}</p>
-      <code dir="ltr">rclone config</code>
-      <code dir="ltr">ITACM_BACKUP_REMOTE=archive:itacm bash scripts/copy-backup.sh /mnt/nas/itacm</code>
-    </details>
     </section><section><h3>${t('storage.monthly')}</h3>
     <p>${growth>0?t('storage.remaining')+' · '+Math.ceil(v.free/growth):t('storage.forecast')}</p>
     ${[...months].slice(-12).map(([m,n])=>`<div class="sh-line"><span>${esc(m)}</span><b>${size(n)}</b></div><progress aria-label="${esc(m)}" max="${Math.max(...months.values(),v.total,1)}" value="${n}"></progress>`).join('')}
     ${months.size<2?`<aside class="sh-note"><span class="ms">calendar_month</span>${t('storage.snapshots')}</aside>`:''}
     </section></div>
-    <form><h3>${t('storage.retention')}</h3>
+    ${owner?'<div data-backup></div>':''}
+    <form data-cleanup><h3>${t('storage.retention')}</h3>
     <p>${t('storage.policy')}</p>
     <div class="sh-fields">${[['read_days',t('storage.read')],['unread_days',t('storage.unread')],['mail_days',t('storage.mail')]].map(([k,title])=>`<label>${title}<input name="${k}" type="number" min="7" max="${k==='unread_days'?730:365}" required value="${policy[k]}" ${owner?'':'disabled'}></label>`).join('')}
     ${owner?`<button class="btn btn-primary">${esc(t('common.save'))}</button>`:''}</div></form>`;
   el.replaceChildren(root);
+  if(owner)mountBackupSettings(root.querySelector('[data-backup]'));
   if(!s&&d.scanning&&polls<3)setTimeout(()=>{
-    if(root.isConnected&&!root.contains(document.activeElement))Views.storage(el,params,polls+1).catch(e=>toast(e.message,'error'));
+    if(root.isConnected&&!root.querySelector('[data-dirty]')&&!root.contains(document.activeElement))Views.storage(el,params,polls+1).catch(e=>toast(e.message,'error'));
   },3000);
   async function submit(btn,url,method,body){
     const original=btn.innerHTML;
@@ -77,7 +74,7 @@ Views.storage=async function(el,params={},polls=0){
     finally{btn.innerHTML=original;btn.disabled=false;btn.removeAttribute('aria-busy');}
   }
   root.querySelector('[data-scan]')?.addEventListener('click',e=>submit(e.currentTarget,'scan','POST',{}));
-  root.querySelector('form').onsubmit=e=>{
+  root.querySelector('[data-cleanup]').onsubmit=e=>{
     e.preventDefault();
     const data=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,Number(v)]));
     if(data.unread_days<data.read_days)return toast(t('storage.invalid'),'error');

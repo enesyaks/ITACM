@@ -15,7 +15,20 @@ const { spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const ENV_PATH = path.join(ROOT, '.env');
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+let muted = false;
+const output = new (require('node:stream').Writable)({
+  write(chunk, encoding, done) {
+    if (!muted) process.stdout.write(chunk);
+    done();
+  },
+});
+const rl = readline.createInterface({ input: process.stdin, output, terminal: !!process.stdout.isTTY, historySize: 0 });
+async function passwordPrompt() {
+  process.stdout.write('Admin password (leave EMPTY to auto-generate in a private file): ');
+  muted = true;
+  try { return await ask(''); }
+  finally { muted = false; console.log(); }
+}
 const ask = (q) => new Promise((r) => rl.question(q, (a) => r(a.trim())));
 const askDefault = async (q, d) => (await ask(`${q} [${d}]: `)) || d;
 
@@ -97,7 +110,7 @@ ADMIN_PASSWORD=${adminPassword}
 async function setupNew() {
   const adminEmail = await askDefault('Admin email', 'admin@example.com');
   const adminUsername = await askDefault('Admin display name', 'IT Admin');
-  const adminPassword = await ask('Admin password (leave EMPTY to auto-generate & print in logs): ');
+  const adminPassword = await passwordPrompt();
   const corsOrigins = await ask('Extra CORS origin(s), comma separated (blank = same-origin): ');
 
   // --- How will the app be reached? (HTTPS) ---
@@ -164,8 +177,23 @@ async function setupNew() {
   });
   console.log('\n\x1b[32m✔ .env written (JWT secret & DB password generated for you).\x1b[0m');
   console.log('\nNext steps:');
-  console.log(`  \x1b[1m${startCmd}\x1b[0m`);
-  console.log('  docker compose logs api      \x1b[2m# first-run admin credentials appear here\x1b[0m');
+  const { spawnSync } = require('node:child_process');
+  const probe = args => spawnSync('docker', args, { encoding:'utf8', timeout:8000 });
+  const compose = probe(['compose','version']);
+  let prefix = '';
+  if (compose.status !== 0) {
+    console.warn('Docker Compose is missing. On Ubuntu 24.04 with docker.io install docker-compose-v2. Check docker compose version before continuing.');
+  } else {
+    const info = probe(['info']);
+    if (info.status !== 0 && /permission denied.*docker\.sock/i.test(info.stderr || '')) {
+      console.warn('Docker socket permission denied. Verify sudo docker info before continuing.');
+      prefix = 'sudo ';
+    } else if (info.status !== 0) console.warn('Docker unavailable. Check docker info and start the daemon before continuing.');
+  }
+  console.log(`  ${prefix}docker compose config -q`);
+  console.log(`  \x1b[1m${prefix}${startCmd}\x1b[0m`);
+  console.log(`  ${prefix}docker compose ps`);
+  if (!adminPassword) console.log(`  ${prefix}docker compose exec api cat /app/data/.itacm-bootstrap-password  # read privately, change password and remove file after login`);
   console.log(`  open ${appUrl || 'http://localhost:8000'}`);
   if (manual.length) {
     console.log('\n\x1b[33mStill to do yourself (I can\'t touch DNS / Cloudflare for you):\x1b[0m');

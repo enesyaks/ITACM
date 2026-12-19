@@ -102,6 +102,7 @@ services:
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
       BACKUP_DIR: ${BACKUP_DIR:-}
+      MINIO_ALLOWED_ORIGINS: "${MINIO_ALLOWED_ORIGINS:-}"
       # Single-provider SSO (OpenID Connect), invite-only. Off by default; the
       # redirect URI must be registered verbatim at the IdP. Secrets are env-only.
       SSO_ENABLED: ${SSO_ENABLED:-}

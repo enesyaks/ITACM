@@ -19,7 +19,11 @@ Aynı önekli .sql.gz ve .documents.tar.gz dosyalarını birlikte koruyun. Önce
 
 NAS için sunucuda mevcut, yazılabilir bağlama yolunu NAS_BACKUP_PATH olarak ayarlayın. Bağlantıyı doğruladıktan sonra mevcut Compose profilini koruyarak docker-compose.yml ile compose.nas.yml dosyalarını birlikte kullanın. NAS bağlantısı düştüğünde yerel dizine yazılmaması için sunucuda bağlama denetimi kurun.
 
-S3 veya MinIO için sunucuda rclone hedefi yapılandırın. Yedek dizinini okuyabilen bir hesaptan çalıştırın.
+Owner hesabıyla HTTPS veya localhost üzerinden Ayarlar → Sistem sağlığı ve depolama bölümünü açın. Günlük yedeklemeyi, sunucu saatini ve yerel kopya sayısını seçin. Kaydedilen ayarlar ortam değişkenlerindeki zamanlamanın önüne geçer. S3 veya MinIO için mevcut bucket, bölge, klasör ön eki ve yalnızca yedeklemeye ayrılmış anahtarları girin. MinIO için güvenilir sertifikalı HTTPS adresi gerekir. Özel ağda sunucunun .env dosyasına `MINIO_ALLOWED_ORIGINS=https://minio.example.com:9000` ekleyip API konteynerini yeniden oluşturun. Birden fazla adresi virgülle ayırın.
+
+Bağlantı testi HeadBucket ile erişimi kontrol eder. Yazmayı doğrulamak için kaydedip elle yedek alın ve iki dosyayı da kontrol edin. Uzak saklama süresini bucket üzerinde yönetin. Anahtarlar şifreli saklanır. JWT_SECRET değerini yedeklerden ayrı ve güvenli saklayın.
+
+Alternatif olarak sunucuda rclone hedefi yapılandırın. Yedek dizinini okuyabilen bir hesaptan çalıştırın.
 
 ```sh
 ITACM_BACKUP_REMOTE=arsiv:itacm bash scripts/copy-backup.sh /mnt/nas/itacm

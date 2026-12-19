@@ -5,7 +5,7 @@ const {query,withTransaction}=require('./pool');
 const {dataRoot}=require('../../utils/docStorage');
 const {HttpError}=require('../../utils/httpError');
 const backup=require('./backupService');
-const config=require('../../config');
+
 const tables=['handover','maintenance','ticket','kb','contract','license','provider'];
 const refs=tables.map(k=>`SELECT storage_path FROM ${k}_documents WHERE storage_path IS NOT NULL`).join(' UNION ALL ');
 function level(p){return p>=90?90:p>=80?80:0;}
@@ -82,6 +82,7 @@ async function overview(){
     query("SELECT pg_database_size(current_database())::float8 AS bytes,pg_total_relation_size('system_audit_log')::float8 AS audit"),
     query("SELECT day::text,bytes::float8 FROM storage_daily WHERE day>=current_date-365 ORDER BY day")]);
   if(!last&&!active)scan().catch(err=>console.warn('[storage] scan',err.message));
+  const schedule=await require('./backupTarget').read();
   const files=backup.listBackups();
   let size=0,latest=null;
   for(const f of files){
@@ -90,6 +91,6 @@ async function overview(){
     if(docs){size+=docs.size;latest??=f.mtimeMs;}
   }
   return {volume,runtime,policy:policy.rows[0],db:db.rows[0],history:history.rows,scan:last,scanning:Boolean(active),
-    backups:{size,latest,enabled:config.backup.enabled,keep:config.backup.keep}};
+    backups:{size,latest,enabled:schedule.enabled,keep:schedule.keep}};
 }
 module.exports={sample,scan,overview,update,level};
