@@ -66,7 +66,8 @@ async function read(access, url, options = {}, attempt = 0) {
   const res = await fetch(url, {
     ...options,
     redirect: 'error',
-    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json',
+      ...(url.startsWith(graph+'groups/')?{ConsistencyLevel:'eventual'}:{}) },
     signal: AbortSignal.timeout(30000),
   });
   if ([429, 503].includes(res.status) && attempt < 2) {
@@ -100,8 +101,32 @@ async function load(c, probe = false) {
   const access = await token(c);
   const groups = new Map();
   for (const rule of c.rules) {
-    const result = await pages(access, graph + 'groups/' + rule.id + '/members?$select=id');
+    const result = await pages(access, graph + 'groups/' + rule.id + '/members/microsoft.graph.user?$select=id&$count=true');
     for (const m of result.rows) if (!groups.has(m.id)) groups.set(m.id, rule.role);
+  }
+  let skus = [],
+    assignments = new Map();
+  if (c.licenses) {
+    const inventory = await pages(
+      access,
+      graph + 'subscribedSkus?$select=skuId,skuPartNumber,consumedUnits,prepaidUnits',
+    );
+    skus = inventory.rows.map((s) => ({
+      id: s.skuId,
+      name: s.skuPartNumber,
+      total: s.prepaidUnits?.enabled,
+      used: s.consumedUnits,
+    }));
+    if (skus.some((s) => !guid(s.id) || !s.name || !Number.isInteger(s.total) || !Number.isInteger(s.used)))
+      throw HttpError.badGateway('Incomplete Microsoft 365 inventory');
+    const users = probe ? { rows: [] } : await pages(access, graph + 'users?$select=id,assignedLicenses');
+    for (const u of users.rows) {
+      if (!Array.isArray(u.assignedLicenses)) throw HttpError.badGateway('Check User.Read.All');
+      assignments.set(
+        u.id,
+        u.assignedLicenses.map((a) => a.skuId),
+      );
+    }
   }
   const first = graph + 'users/delta?$select=' + fields;
   let full = !c.cursor,
@@ -120,7 +145,7 @@ async function load(c, probe = false) {
     full = true;
     result = await pages(access, first, true);
   }
-  return { ...result, full, groups, access };
+  return { ...result, full, groups, access, skus, assignments };
 }
 // A manager change need not modify the user's scalar fields. Refresh links separately.
 async function managers(access, ids) {

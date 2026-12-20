@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.21.0](https://img.shields.io/badge/release-v1.21.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.21.0)
+[![v1.22.0](https://img.shields.io/badge/release-v1.22.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.22.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,14 +17,24 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 
 </div>
 
-## v1.21 · Microsoft Entra ID
+## v1.22 · Microsoft 365 ve entegrasyon sağlığı
+
+| Nereden başlanır? | Neleri kontrol edebilirsiniz? |
+|---|---|
+| **Lisanslar → Microsoft 365** | Kurumun toplam lisans sayısını ve eşleşmiş çalışanların departman dağılımını görün. Aylık birim fiyatla boş lisansların yıllık maliyetini hesaplayın. |
+| **Entegrasyonlar → Genel bakış** | SMTP, IMAP, LDAP ve Entra işlem sonuçlarını izleyin. İlk hata ve toparlanma bildirimleri Owner hesabına gider. İsterseniz üçüncü ardışık hatada tek bir talep açılmasını sağlayın. |
+| **Entegrasyonlar → Veri kalitesi** | Tekrarlanan seri numaralarını, eksik garanti tarihlerini, pasif çalışanlara bağlı cihazları ve departmanı eksik çalışanları inceleyin. |
+
+**Güncelleme** — 124 numaralı veritabanı güncellemesinden önce PostgreSQL yedeği alın. Microsoft 365 raporlaması isteğe bağlıdır. Entra ve Intune üzerinden cihaz envanteri alınmaz.
+
+### Microsoft Entra ID kurulumu
 
 **Mevcut AD/LDAP bağlantınızı koruyarak Microsoft ile girişi açabilirsiniz.** Yerel hesaplar kullanılmaya devam eder. Aynı e-postaya sahip kayıtları bağlamadan önce inceleyebilirsiniz.
 
 | Adım | Yapılacak işlem |
 |---|---|
 | Bağlantı | Owner hesabıyla **Entegrasyonlar → Microsoft Entra ID** ekranını açın. Sertifika veya istemci gizli değeriyle bağlantıyı test edin. |
-| Önizleme | Çalışanları ve yönetici ilişkilerini kontrol edin. Grup kuralları erişim rolünü belirler. Çalışan aktarımı tüm uygun üyeleri kapsar. |
+| Önizleme | Çalışanları ve yönetici ilişkilerini kontrol edin. Grup kuralları erişim rolünü belirler. v1.22’de **Yalnızca eşlenen grupları aktar** seçeneğiyle kapsamı sınırlayabilirsiniz. |
 | İlk eşitleme | Eşitlemeyi elle başlatın. Çakışan kayıtları inceleyin ve pilot hesapla Microsoft girişini deneyin. |
 | Takip | Saatlik veya günlük eşitlemeyi açın. İşlem geçmişinden hataları takip edin. |
 

@@ -77,6 +77,10 @@ router.post('/sso/test', authenticate, requirePermission('integration', 'manage'
 /* ---- Directory (Active Directory / LDAP) — bind password is write-only ---- */
 const entra = require('../providers/postgres/entraService');
 for(const [method,path,fn] of [
+  ['get','/health',()=>require('../providers/postgres/integrationHealth').status()],
+  ['put','/health',b=>require('../providers/postgres/integrationHealth').configure(b)],
+  ['get','/overview',()=>entra.overview()],
+  ['post','/price',(b,a)=>entra.price(b,a)],
   ['get','',()=>entra.get()],
   ['put','',(b,a)=>entra.save(b,a)],
   ['post','/test',b=>entra.test(b)],

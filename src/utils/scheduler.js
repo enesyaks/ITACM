@@ -17,6 +17,7 @@ const ticketService = require('../providers/postgres/ticketService');
 const approvalService = require('../providers/postgres/approvalService');
 const inappService = require('../providers/postgres/inappService');
 const inboundMailService = require('../providers/postgres/inboundMailService');
+const reportIntegration=(key,failed)=>require('../providers/postgres/integrationHealth').observe(key,failed).catch(()=>console.warn('[scheduler] health update failed'));
 const ldapService = require('../providers/postgres/ldapService');
 
 const TICK_MS = 60 * 1000;
@@ -86,8 +87,9 @@ function start() {
     }
     if (ticks % INBOUND_MAIL_EVERY_TICKS === 0) {
       inboundMailService.poll()
-        .then((r) => { if (r && (r.created || r.appended)) console.log(`[scheduler] email-to-ticket: ${r.created || 0} new, ${r.appended || 0} appended`); })
-        .catch((err) => { console.warn('[scheduler] inbound mail poll failed:', err.message); });
+        .then((r) => { if(r&&r.reason!=='disabled')reportIntegration('inbound',!!r.skipped);
+        if (r && (r.created || r.appended)) console.log(`[scheduler] email-to-ticket: ${r.created || 0} new, ${r.appended || 0} appended`); })
+        .catch((err) => { reportIntegration('inbound',true); console.warn('[scheduler] inbound mail poll failed:', err.message); });
     }
     if (ticks % LDAP_SYNC_EVERY_TICKS === 0) {
       // runIfDue is a no-op unless a schedule is configured and this hour/day
@@ -95,8 +97,8 @@ function start() {
       require('../providers/postgres/entraService').run({scheduled:true})
         .catch(()=>console.warn('[scheduler] Entra sync failed'));
       ldapService.runIfDue()
-        .then((r) => { if (r) console.log(`[scheduler] directory sync: ${r.created} created, ${r.updated} updated, ${r.deactivated} deactivated`); })
-        .catch((err) => { console.warn('[scheduler] directory sync failed:', err.message); });
+        .then((r) => { if(r)reportIntegration('ldap',!!r.error); if (r) console.log(`[scheduler] directory sync: ${r.created} created, ${r.updated} updated, ${r.deactivated} deactivated`); })
+        .catch((err) => { reportIntegration('ldap',true); console.warn('[scheduler] directory sync failed:', err.message); });
     }
     if (ticks % NOTIF_PRUNE_EVERY_TICKS === 0) {
       inappService.pruneOld()

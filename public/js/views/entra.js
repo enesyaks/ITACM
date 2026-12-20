@@ -29,22 +29,30 @@ function entraPanel(root, initial) {
     <nav>${tabs.map(([id, icon, label]) => action(id, label, icon)).join('')}</nav>
     <div class="en-msg" role="status" aria-live="polite"></div>
     <div data-page="connection">
+      <details class="en-guide" ${cfg.hasSecret ? '' : 'open'}><summary>Microsoft Entra ID · ${t('en.setup')}</summary>
+      <ol><li><a target="_blank" rel="noopener" href="https://entra.microsoft.com/">Microsoft Entra → App registrations → New registration ↗</a> · Single tenant · Web</li>
+      <li>Redirect URI · ${action('copy', t('common.copy'), 'content_copy')}</li>
+      <li>API permissions → Microsoft Graph → Application · User.Read.All · GroupMember.Read.All (${t('entra.rules')}) · LicenseAssignment.Read.All (Microsoft 365) → Grant admin consent</li>
+      <li>Certificates &amp; secrets → ${t('int.ldap.test')} → ${action('mapping', t('entra.mapping'), 'arrow_forward')}</li></ol></details>
       <div class="en-two">${field('tenant', 'Tenant ID', 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')}${field('clientId', 'Client ID', 'Application ID')}</div>
       <div class="en-checks">${toggle('enabled', t('int.ldap.enable'))}${toggle('login', t('int.sso.enable'))}${toggle('certificate', t('entra.certificate'))}</div>
       <div class="en-secret">${field('clientSecret', 'Client Secret', cfg.hasSecret ? '••••••••' : '', 'password')}</div>
       <div class="en-two en-cert"><label>${t('entra.public')} · PEM<textarea class="input" name="cert" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       <label>${t('entra.private')} · PEM<textarea class="input" name="privateKey" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label></div>
       ${cfg.hasSecret ? '<small>' + esc(t('int.ldap.savedBlank')) + '</small>' : ''}
+      <div class="en-two">${toggle('licenses', 'Microsoft 365 · ' + t('lic.pageTitle'))}${field('expires', 'Client Secret · ' + t('lic.f.expiration'), '', 'date')}</div>
+      ${cfg.expires && Date.parse(cfg.expires) - Date.now() < 30 * 86400000 ? '<aside>⚠ ' + esc(cfg.expires) + ' · ' + t('entra.review') + '</aside>' : ''}
+      ${cfg.enabled && cfg.login && cfg.hasCursor ? action('copyLogin', 'Microsoft · ' + t('en.private'), 'content_copy') : ''}
       <div class="en-return">${field('redirectUri', t('int.sso.redirect'), location.origin + '/api/auth/sso/callback')}</div>
       <aside>${ico('verified_user')}<div><b>Microsoft Graph · Application</b><p>User.Read.All · GroupMember.Read.All (${t('entra.rules')})</p>${t('entra.consent')}</div></aside>
     </div>
     <div data-page="mapping"><h4>${t('int.ldap.groupsTitle')}</h4>
       <small>${t('entra.priority')}</small>
       <div class="en-rules">${(cfg.rules || []).map(rule).join('')}</div>${action('add', t('int.ldap.addGroup'), 'add')}
-      <div class="en-checks">${toggle('portal', t('entra.portal'))}${toggle('photos', t('entra.photos'))}</div>
+      <div class="en-checks">${toggle('scoped', t('en.scope'))}${toggle('portal', t('entra.portal'))}${toggle('photos', t('entra.photos'))}</div>
       <div class="en-two"><label>${t('int.ldap.schedule')}<select class="input" name="schedule">${['off', 'hourly', 'daily'].map((k) => `<option value="${k}" ${cfg.schedule === k ? 'selected' : ''}>${t('int.ldap.sched.' + k)}</option>`).join('')}</select></label>
       ${field('hour', t('int.ldap.scheduleHour') + ' · UTC', '0', 'number')}</div>
-      <aside>${ico('info')}<div>${t('entra.first')} ${t('entra.notice')}</div></aside>
+      <aside>${ico('info')}<div>${t('entra.first')} <span class="en-all">${t('entra.notice')}</span></div></aside>
     </div>
     <div data-page="people"><div class="en-search"><input class="input" type="search" placeholder="${esc(t('common.search'))}" aria-label="${esc(t('common.search'))}">${action('find', t('common.search'), 'search')}</div><div class="en-people"></div></div>
     <div data-page="runs">${cfg.runs.map((r) => `<div class="en-person"><div><b>${esc(r.mode)} · ${stamp(r.started)}</b><small>${esc(r.actor)}</small>${r.summary.issues?.length ? '<details><summary>' + t('entra.review') + '</summary>' + r.summary.issues.map((p) => '<small>' + esc(p.email) + ' · ' + esc(p.reason) + '</small>').join('') + '</details>' : ''}</div><span>${r.summary.error ? esc(String(r.summary.error)) : r.summary.read != null ? '＋ ' + r.summary.created + ' · ↻ ' + r.summary.updated + ' · ⚑ ' + r.summary.issueCount : esc(r.summary.oid || '')}</span></div>`).join('') || '—'}</div>
@@ -56,8 +64,10 @@ function entraPanel(root, initial) {
   function visibility() {
     const cert = $('[name=certificate]').checked;
     $('.en-secret').hidden = cert;
+    $('.en-all').hidden = $('[name=scoped]').checked;
+    $('[name=expires]').disabled = cert;
     $('.en-cert').hidden = !cert;
-    $('.en-return').hidden = !$('[name=login]').checked;
+    $('.en-return').hidden = false;
     $('[name=hour]').disabled = $('[name=schedule]').value !== 'daily';
   }
   function switchTab(tab) {
@@ -127,6 +137,28 @@ function entraPanel(root, initial) {
     const button = e.target.closest('[data-e]');
     if (!button || busy) return;
     const [key, i] = button.dataset.e.split(':');
+    if (key === 'copyLogin') {
+      const url = location.origin + '/api/auth/sso/start?provider=entra&prompt=select_account';
+      try {
+        await navigator.clipboard.writeText(url);
+        message(t('common.copied') + ' · ' + t('en.private'));
+      } catch {
+        message(url);
+      }
+      return;
+    }
+    if (key === 'copy') {
+      const target = $('[name=redirectUri]');
+      try {
+        await navigator.clipboard.writeText(target.value);
+        message(t('common.copied'));
+      } catch {
+        target.focus();
+        target.select();
+        message(t('common.copy'));
+      }
+      return;
+    }
     if (key === 'add') {
       $('.en-rules').insertAdjacentHTML('beforeend', rule());
       change();
@@ -155,8 +187,14 @@ function entraPanel(root, initial) {
         return;
       }
       if (key === 'test') {
-        await req('/test', payload());
-        message('✓ Microsoft Graph · ' + t('int.ldap.testOk'));
+        const tested = await req('/test', payload());
+        message(
+          '✓ Microsoft Graph · ' +
+            t('int.ldap.testOk') +
+            ' · User.Read.All' +
+            (tested.groups ? ' · GroupMember.Read.All' : '') +
+            (payload().licenses ? ' · LicenseAssignment.Read.All' : ''),
+        );
         return;
       }
       if (key === 'save') {
@@ -220,4 +258,124 @@ function entraPanel(root, initial) {
     }
   };
   render();
+}
+
+function cloudReport(root, licenses) {
+  root.className = 'cloud122 card card-pad';
+  root.innerHTML = `<details><summary><span class="ms">${licenses ? 'cloud' : 'fact_check'}</span> ${licenses ? 'Microsoft 365' : t('en.quality')}</summary><div class="cloud-content"></div></details>`;
+  const panel = root.querySelector('.cloud-content');
+  async function load() {
+    panel.textContent = '…';
+    try {
+      const data = await api('/integrations/entra/overview');
+      if (!licenses) {
+        const labels = {
+          duplicate: 'ops.duplicate',
+          inactive: 'status.inactive',
+          warranty: 'po.warranty',
+          department: 'hr.department',
+        };
+        panel.innerHTML = Object.entries(labels)
+          .map(([k, label]) => {
+            const list = data.issues.filter((r) => r.reason === k);
+            return `<details><summary>${k === 'department' || k === 'warranty' ? t('common.missing') + ' · ' : ''}${esc(t(label))} · ${list.length}</summary><div class="cloud-list">${list.map((r) => `<button type="button" class="btn btn-outline" data-record="${esc(r.id)}" data-type="${k}">${esc(r.name)} · ${esc(r.detail || '—')}</button>`).join('')}</div></details>`;
+          })
+          .join('');
+        panel.onclick = async (ev) => {
+          const b = ev.target.closest('[data-record]');
+          if (!b) return;
+          try {
+            if (b.dataset.type === 'department') await showEmployeeDetail({ id: b.dataset.record }, true);
+            else await showAssetDetail(b.dataset.record, load);
+          } catch (e) {
+            toast(e.message, 'error');
+          }
+        };
+        return;
+      }
+      const money = (n) =>
+        new Intl.NumberFormat(i18nLang(), { style: 'currency', currency: data.currency }).format(n);
+      panel.innerHTML =
+        `<a href="#/integrations?s=entra">Microsoft Entra ID ↗</a> · ${data.last ? esc(new Date(data.last).toLocaleString(i18nLang())) : '—'}` +
+        data.inventory
+          .map((s, i) => {
+            const free = Math.max(0, s.total - s.used);
+            const inactive = new Set(s.people.filter((p) => p.active !== 'true' || p.status !== 'Active'));
+            const departments = new Map();
+            for (const person of s.people) {
+              const key = person.department || '—';
+              departments.set(key, (departments.get(key) || 0) + 1);
+            }
+            return `<article><b>${esc(s.name)}</b><p>${t('lic.colSeats')} · ${s.used} / ${s.total} · ${t('en.free')} ${free}</p>
+ <progress max="${Math.max(1, s.total)}" value="${s.used}"></progress>
+ <details><summary>${t('entra.identities')} · ${s.people.length} · ${t('status.inactive')} ${inactive.size}</summary>
+ <div class="cloud-list">${s.people.map((p) => `<p>${inactive.has(p) ? '⚠ ' : ''}${esc(p.name)} · ${esc(p.department || '—')}${s.price != null ? ' · ' + money(s.price) : ''}</p>`).join('')}</div></details>
+ <details><summary>${t('hr.department')} · ${departments.size}</summary>
+ <div class="cloud-list">${Array.from(departments, ([key, n]) => `<p>${esc(key)} · ${n}${s.price != null ? ' · ' + money(n * s.price) : ''}</p>`).join('')}</div></details>
+ <form data-index="${i}"><label>${t('en.monthly')}<input class="input" type="number" required min="0" max="100000000" step=".01" value="${s.price ?? ''}"></label><select class="input" aria-label="ISO 4217" ${data.inventory.some((x) => x.price != null) ? 'disabled' : ''}>${['TRY', 'EUR', 'USD', 'GBP'].map((v) => `<option ${v === data.currency ? 'selected' : ''}>${v}</option>`).join('')}</select><button class="btn btn-outline">${t('common.save')}</button></form>
+ ${s.price != null ? '<strong>' + t('en.annual') + ' · ' + money(free * 12 * s.price) + '</strong>' : ''}</article>`;
+          })
+          .join('');
+      panel.onsubmit = async (ev) => {
+        ev.preventDefault();
+        const f = ev.target;
+        try {
+          await api('/integrations/entra/price', {
+            method: 'POST',
+            body: {
+              id: data.inventory[f.dataset.index].id,
+              price: f.querySelector('input').valueAsNumber,
+              currency: f.querySelector('select').value,
+            },
+          });
+          await load();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+      };
+    } catch (err) {
+      panel.textContent = err.message;
+    }
+  }
+  root.querySelector('details').ontoggle = (ev) => {
+    if (ev.target.open) load();
+  };
+}
+
+async function integrationResults(root) {
+  const path = '/integrations/entra/health';
+  try {
+    const state = await api(path);
+    const results = state.results;
+    if (state.backup)
+      results.push({
+        label: t('storage.title'),
+        service: 'backup',
+        checked_at: state.backup.updated_at,
+        failures: ['failed', 'partial'].includes(state.backup.outcome) ? 1 : 0,
+      });
+    root.innerHTML = `<strong>${esc(t('int.ldap.lastRun'))}</strong><div class="int-tiles">${results.map((r) => `<button type="button" class="int-tile" data-go="${esc(r.service)}"><span class="ms">${r.failures ? 'error' : 'check_circle'}</span><span class="int-tile-main"><b>${esc(r.label)}</b><small style="display:block">${esc(new Date(r.checked_at).toLocaleString(i18nLang()))}</small>${r.failures ? esc(t('int.st.error')) + ' × ' + r.failures : ''}</span></button>`).join('')}</div>
+ <label><input type="checkbox" ${state.tickets ? 'checked' : ''}> ${esc(t('en.alert'))} · SMTP / IMAP / AD / Entra ID</label>`;
+    const backup = root.querySelector('[data-go=backup]');
+    if (backup)
+      backup.onclick = (ev) => {
+        ev.stopPropagation();
+        location.hash = '#/storage';
+      };
+    const input = root.querySelector('input');
+    input.onchange = async () => {
+      input.disabled = true;
+      try {
+        await api(path, { method: 'PUT', body: { enabled: input.checked } });
+        toast(t('common.saved'), 'success');
+      } catch (err) {
+        input.checked = !input.checked;
+        toast(err.message, 'error');
+      } finally {
+        input.disabled = false;
+      }
+    };
+  } catch (err) {
+    root.textContent = err.message;
+  }
 }

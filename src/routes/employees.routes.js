@@ -74,7 +74,7 @@ router.post('/', requirePermission('employee', 'create', getEmployeeBodyContext)
 
 /** GET /api/employees/:id — one employee. İzin: employee:read */
 router.get('/:id', requirePermission('employee', 'read', getEmployeeContext), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await employeeService.getEmployee(req.params.id) });
+  res.json({ success: true, data: await employeeService.getEmployee(req.params.id,req.user.role==="Owner") });
 }));
 
 router.get('/:id/receipt-status',requireAllPermissions([['employee','read'],['employee','view_inventory'],['employee','view_handover']],getEmployeeContext),

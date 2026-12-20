@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.21.0](https://img.shields.io/badge/release-v1.21.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.21.0)
+[![v1.22.0](https://img.shields.io/badge/release-v1.22.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.22.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,13 +17,23 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 
 </div>
 
-## v1.21 · Microsoft Entra ID
+## v1.22 · Microsoft 365 and integration health
+
+| Where to start | What to check |
+|---|---|
+| **Licenses → Microsoft 365** | Compare tenant-wide seat totals with linked employees by department. Enter a monthly price to estimate the annual cost of unused seats. |
+| **Integrations → Overview** | Review the latest SMTP, IMAP, LDAP and Entra operations. Owners receive failure and recovery alerts. Optionally queue one ticket on the third consecutive failure. |
+| **Integrations → Data quality** | Open records with repeated serial numbers, missing warranty dates, inactive assignees or missing departments. |
+
+**Upgrade** — Back up PostgreSQL before migration 124. Microsoft 365 reporting is optional. ITACM does not import device inventory from Entra or Intune.
+
+### Microsoft Entra ID setup
 
 **Keep your existing AD/LDAP setup and add Microsoft sign-in.** Local accounts remain available. Owners can review identity matches before linking an existing account.
 
 1. Register a single-tenant web app with the redirect URI `https://your-host/api/auth/sso/callback`. Grant Microsoft Graph application permission `User.Read.All` and, for group rules, `GroupMember.Read.All` with admin consent.
 2. Open **Integrations → Microsoft Entra ID** as Owner. Enter the tenant and client IDs, configure a client secret or certificate, test the connection and save.
-3. Preview the directory and run the first sync manually. Group rules assign roles to managed accounts in priority order. They do not limit employee imports.
+3. Preview the directory and run the first sync manually. Group rules assign roles to managed accounts in priority order. In v1.22, enable **Import only mapped groups** to limit imports to direct members. Optional Microsoft 365 seat reporting requires the application permission `LicenseAssignment.Read.All`.
 4. Review conflicts, test Microsoft sign-in with a pilot account and schedule hourly or daily updates. Check sync history for failures.
 
 **Upgrading?** Back up PostgreSQL before migration 123. Entra ID stays off until configured. Keep a local Owner account for recovery.

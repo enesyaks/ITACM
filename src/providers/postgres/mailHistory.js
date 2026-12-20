@@ -16,6 +16,7 @@ async function track(message,send,id=null){
   try{
     const result=await send();
     await query("UPDATE outgoing_mail SET state='sent',updated_at=now(),payload=NULL,error_code=NULL WHERE id=$1",[id]).catch(()=>{});
+    require('./integrationHealth').observe('smtp',false).catch(()=>{});
     return result;
   }catch(err){
     // Only explicit non-credential templates may be replayed. No drafts, attachments or login links.
@@ -26,6 +27,7 @@ async function track(message,send,id=null){
     }
     const code=String(err.code||err.status||'SMTP').slice(0,32);
     await query("UPDATE outgoing_mail SET state='failed',updated_at=now(),error_code=$2,payload=$3 WHERE id=$1",[id,code,payload]).catch(()=>{});
+    require('./integrationHealth').observe('smtp',true).catch(()=>{});
     throw err;
   }
 }

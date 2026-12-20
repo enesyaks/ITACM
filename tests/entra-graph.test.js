@@ -18,7 +18,11 @@ test('Graph follows pagination, retains first group priority and renews expired 
     assert.equal(opts.redirect, 'error');
     if (url.startsWith('https://login.microsoftonline.com/')) return json({ access_token: 'fixture' });
     assert.equal(opts.headers.Authorization, 'Bearer fixture');
-    if (url.includes('/members')) return json({ value: [{ id: oid }] });
+    if (url.includes('/members')) {
+      assert.ok(url.includes('/members/microsoft.graph.user?$select=id&$count=true'));
+      assert.equal(opts.headers.ConsistencyLevel,'eventual');
+      return json({ value: [{ id: oid }] });
+    }
     if (url.endsWith('expired')) return new Response('', { status: 410 });
     if (url === next)
       return json({ value: [{ id: oid, department: 'Second page' }], '@odata.deltaLink': cursor });
@@ -110,4 +114,22 @@ test('certificate credentials use the matching public certificate and PS256', as
     return json({ value: [{ id: id(), accountEnabled: true }] });
   });
   assert.ok((await graph.load(c, true)).ok);
+});
+test('License opt-in uses only subscriptions and user endpoints', async (t) => {
+  const sku = id(),
+    user = id();
+  t.mock.method(global, 'fetch', async (url) => {
+    if (url.startsWith('https://login.microsoftonline.com/')) return json({ access_token: 'fixture' });
+    if (url.startsWith(root + 'subscribedSkus?'))
+      return json({
+        value: [{ skuId: sku, skuPartNumber: 'E3', prepaidUnits: { enabled: 3 }, consumedUnits: 1 }],
+      });
+    if (url === root + 'users?$select=id,assignedLicenses')
+      return json({ value: [{ id: user, assignedLicenses: [{ skuId: sku }] }] });
+    assert.ok(url.startsWith(root + 'users/delta?'));
+    return json({ value: [], '@odata.deltaLink': root + 'users/delta?next' });
+  });
+  const result = await graph.load({ ...config, licenses: true });
+  assert.deepEqual(result.assignments.get(user), [sku]);
+  assert.equal(result.skus[0].total, 3);
 });

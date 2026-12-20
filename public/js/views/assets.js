@@ -1980,6 +1980,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
         ${Profile360.hero({symbol:catIcon(x.category),title:[x.brand,x.model].filter(Boolean).join(' ') || x.assetTag,
           type:t('emp.colDevice'),tag:x.assetTag,status:x.status,meta:[x.category,x.location,x.serialNumber]})}
         ${highlights}
+        ${!isInfra && !['Sold','Scrap'].includes(x.status) && (!x.serialNumber || !x.warrantyEndDate || days<0 || person?.status==='Inactive') ? `<div class="p360-warning">${esc([!x.serialNumber&&t('asset.f.serial'),!x.warrantyEndDate&&t('po.warranty'),days<0&&t('lic.stExpired'),person?.status==='Inactive'&&person.fullName].filter(Boolean).join(' · '))} — ${esc(t('entra.review'))}</div>`:''}
         ${Profile360.tabs('asset',[
           ['overview','dashboard',t('common.overview')],
           technical && ['specs','memory',t('hw.d.secSpecs')],

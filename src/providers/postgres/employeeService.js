@@ -109,7 +109,7 @@ async function listEmployees({ status, department, search, companyId, sort, orde
   };
 }
 
-async function getEmployee(id) {
+async function getEmployee(id,includeProducts=false) {
   if (!isUuid(id)) throw HttpError.notFound(`Employee ${id} not found`);
   const { rows } = await query(
     `SELECT employees.*,
@@ -120,10 +120,10 @@ async function getEmployee(id) {
   );
   if (!rows[0]) throw HttpError.notFound(`Employee ${id} not found`);
   const emp = mapRow(rows[0]);
-  const {rows:[cloud]}=await query(`SELECT photo, profile->>'officeLocation' AS office,profile->>'companyName' AS company
-      FROM entra_people WHERE employee_id=$1 AND NOT ignored AND profile->>'accountEnabled'='true'`,[id]);
+  const {rows:[cloud]}=await query(`SELECT photo,CASE WHEN $2 THEN ARRAY(SELECT s->>'name' FROM app_settings a CROSS JOIN LATERAL jsonb_array_elements(a.entra_config->'inventory') s WHERE a.id=1 AND profile->'skus' ? (s->>'id')) END AS products, profile->>'officeLocation' AS office,profile->>'companyName' AS company
+      FROM entra_people WHERE employee_id=$1 AND coalesce(profile->>'excluded','false')!='true' AND NOT ignored AND profile->>'accountEnabled'='true'`,[id,includeProducts===true]);
   if(cloud){
-    emp.entraOffice=cloud.office;
+    if(includeProducts===true)emp.entraProducts=cloud.products;emp.entraOffice=cloud.office;
     emp.entraCompany=cloud.company;
     if(cloud.photo)emp.entraPhoto=cloud.photo.toString('base64');
   }

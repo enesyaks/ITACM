@@ -4,6 +4,14 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.22.0] — 2026-12-20
+
+- Limit employee imports to direct members of mapped Entra groups. Keep AD/LDAP and local sign-in available.
+- Compare tenant-wide Microsoft 365 seats with linked employees and departments. Estimate the annual cost of unused seats from your monthly unit price.
+- Review integration failures and recovery notifications. Optionally queue one Service Desk ticket on the third consecutive failure.
+- Find duplicate serial numbers, missing warranty dates, inactive assignees and missing departments. Open the affected records from the report.
+- Apply migration 124 for integration health and optional ticket escalation.
+
 ## [1.21.0] — 2026-12-20
 
 - Enable Microsoft sign-in alongside local accounts and AD/LDAP. Review matching accounts before linking identities.

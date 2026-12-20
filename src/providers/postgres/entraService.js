@@ -75,6 +75,12 @@ function prepare(b, old) {
     enabled: b.enabled === true,
     login: b.login === true,
     photos: b.photos === true,
+    prices: old.prices,
+    currency: old.currency,
+    inventory: b.licenses === true ? old.inventory : [],
+    licenses: b.licenses === true,
+    scoped: b.scoped === true,
+    expires: b.expires || null,
     portal: b.portal === true,
     rules: rules.map(({ id, role }) => ({ id: id.toLowerCase(), role })),
     schedule: ['hourly', 'daily'].includes(b.schedule) ? b.schedule : 'off',
@@ -84,7 +90,20 @@ function prepare(b, old) {
     revision: crypto.randomUUID(),
   };
   if (!Number.isInteger(c.hour) || c.hour < 0 || c.hour > 23) bad('UTC 0–23');
-  if (cert) graph.certificate(config(c));
+  if (c.scoped && !rules.length) bad('Group ID required');
+  if (c.expires && (!/^\d{4}-\d{2}-\d{2}$/.test(c.expires) || !Number.isFinite(Date.parse(c.expires))))
+    bad('Invalid expiry');
+  if (cert) {
+    graph.certificate(config(c));
+    c.expires = new Date(new crypto.X509Certificate(cert).validTo).toISOString().slice(0, 10);
+  }
+  if (
+    !!old.licenses !== c.licenses ||
+    !!old.scoped !== c.scoped ||
+    (c.scoped && JSON.stringify(old.rules) !== JSON.stringify(c.rules))
+  )
+    c.cursor = null;
+
   return c;
 }
 async function record(db, actor, mode, summary) {
@@ -121,7 +140,7 @@ function merge(previous, delta) {
   const map = new Map(
     previous.map((x) => [
       x.oid,
-      { ...x, profile: delta.full ? { ...x.profile, accountEnabled: false } : x.profile },
+      { ...x, profile: delta.full ? { ...x.profile, accountEnabled: false } : { ...x.profile } },
     ]),
   );
   for (const item of delta.rows) {
@@ -153,7 +172,7 @@ function merge(previous, delta) {
 async function run({ preview = false, actor = 'scheduler', scheduled = false } = {}) {
   const mode = preview ? 'preview' : scheduled ? 'scheduled' : 'sync';
   try {
-    return await withTransaction(async (db) => {
+    const completed = await withTransaction(async (db) => {
       if (!(await db.query('SELECT pg_try_advisory_xact_lock(121001) ok')).rows[0].ok)
         throw HttpError.conflict('Sync in progress');
       const stored = await raw(db),
@@ -161,7 +180,7 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
       if (scheduled && !due(c)) return null;
       if (!c.enabled || !c.clientSecret) bad('Entra ID disabled');
       if (!c.cursor && scheduled) return null;
-      const delta = await graph.load(c);
+      const delta = await graph.load(c.scoped ? { ...c, cursor: null } : c);
       const prev = (
         await db.query(
           'SELECT tenant,oid,profile,employee_id,user_id,managed,managed_user,ignored,photo IS NOT NULL AS photo_set FROM entra_people WHERE tenant=$1',
@@ -169,10 +188,18 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
         )
       ).rows;
       if (delta.full && !delta.rows.length) bad('Empty directory: check Graph permissions');
-      const people = merge(prev, delta);
+      const previous = new Set(prev.map((x) => x.oid));
+      const people = merge(prev, delta).filter(
+        (x) => !c.scoped || delta.groups.has(x.oid) || previous.has(x.oid),
+      );
+      for (const x of people) {
+        x.profile.excluded = !!c.scoped && !delta.groups.has(x.oid);
+        x.profile.skus = c.licenses && !x.profile.excluded ? delta.assignments.get(x.oid) || [] : [];
+      }
       if (people.some((x) => !x.profile.userType || typeof x.profile.accountEnabled !== 'boolean'))
         bad('Incomplete user data: check Graph permissions');
-      const active = (x) => x.profile.accountEnabled === true && x.profile.userType === 'Member';
+      const active = (x) =>
+        !x.profile.excluded && x.profile.accountEnabled === true && x.profile.userType === 'Member';
       const emails = new Map();
       for (const x of people.filter((x) => active(x) && !x.ignored)) {
         const e = address(x.profile);
@@ -225,7 +252,14 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
           email = address(p),
           role = delta.groups.get(x.oid) || (c.portal ? 'Portal' : null);
         const key = [c.tenant, x.oid];
-        if (!preview && (changed.has(x.oid) || delta.full || pictures.has(x.oid)))
+        if (
+          !preview &&
+          (c.licenses ||
+            oldProfiles.get(x.oid)?.skus?.length ||
+            changed.has(x.oid) ||
+            delta.full ||
+            pictures.has(x.oid))
+        )
           await db.query(
             `INSERT INTO entra_people(tenant,oid,profile,photo) VALUES($1,$2,$3,$4)
        ON CONFLICT(tenant,oid) DO UPDATE SET profile=$3,photo=CASE WHEN $5 THEN $4 ELSE entra_people.photo END`,
@@ -233,18 +267,25 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
           );
         if (x.ignored) continue;
         const disabled = !active(x);
-        if (disabled && oldProfiles.get(x.oid)?.accountEnabled && x.user_id && !preview)
+        if (
+          disabled &&
+          !oldProfiles.get(x.oid)?.excluded &&
+          oldProfiles.get(x.oid)?.accountEnabled &&
+          x.user_id &&
+          !preview
+        )
           await db.query("UPDATE users SET sessions_revoked_at=now() WHERE id=$1 AND role!='Owner'", [
             x.user_id,
           ]);
-        if (disabled && x.managed && x.employee_id && oldProfiles.get(x.oid)?.accountEnabled) {
+        if (p.excluded && !oldProfiles.get(x.oid)?.excluded && x.user_id) issue(x, 'scope');
+        if (disabled && !p.excluded && x.managed && x.employee_id && oldProfiles.get(x.oid)?.accountEnabled) {
           result.disabled++;
           if (!preview)
             await db.query("UPDATE employees SET status='Inactive' WHERE id=$1 AND ldap_guid IS NULL", [
               x.employee_id,
             ]);
         }
-        if (!disabled && !role && x.managed_user && x.user_id) {
+        if ((p.excluded || (!disabled && !role)) && x.managed_user && x.user_id) {
           const account = await db.query(
             "SELECT 1 FROM users WHERE id=$1 AND status='Active' AND role!='Owner' AND ldap_guid IS NULL",
             [x.user_id],
@@ -389,7 +430,12 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
       }
       if (!preview)
         await db.query('UPDATE app_settings SET entra_config=$1 WHERE id=1', [
-          { ...stored, cursor: delta.cursor, last: new Date().toISOString() },
+          {
+            ...(await raw(db)),
+            inventory: c.licenses ? delta.skus : [],
+            cursor: delta.cursor,
+            last: new Date().toISOString(),
+          },
         ]);
       await record(db, actor, mode, {
         ...result,
@@ -398,7 +444,21 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
       });
       return result;
     });
+    if (completed && !preview)
+      await require('./integrationHealth')
+        .observe('entra', false)
+        .catch(() => {});
+    return completed;
   } catch (err) {
+    if (
+      !preview &&
+      err.message !== 'Sync in progress' &&
+      err.message !== 'Configuration changed' &&
+      err.message !== 'Entra ID disabled'
+    )
+      await require('./integrationHealth')
+        .observe('entra', true)
+        .catch(() => {});
     if (!scheduled || err.message !== 'Sync in progress')
       await record({ query }, actor, mode, { error: err.graphStatus || 'Sync failed' }).catch(() => {});
     throw err;
@@ -423,7 +483,7 @@ async function resolve(b, actor) {
     const {
       rows: [x],
     } = await db.query('SELECT * FROM entra_people WHERE tenant=$1 AND oid=$2 FOR UPDATE', [c.tenant, b.oid]);
-    if (!x) bad('Sync before linking');
+    if (!x || x.profile.excluded) bad('Sync before linking');
     const email = address(x.profile);
     if (email !== b.email) bad('Reload identity');
     if (b.action === 'link') {
@@ -475,7 +535,7 @@ async function directory(search = '') {
     `WITH candidates AS (SELECT oid,profile->>'displayName' AS name,coalesce(nullif(profile->>'mail',''),profile->>'userPrincipalName') AS email,
    profile->>'officeLocation' AS location,profile->>'companyName' AS company,profile->>'accountEnabled' AS active,
    ignored,managed,managed_user,employee_id,user_id,encode(photo,'base64') AS picture FROM entra_people
-   WHERE $1='' OR concat_ws(' ',profile->>'displayName',profile->>'mail',profile->>'userPrincipalName',oid::text) ILIKE '%'||$1||'%'
+   WHERE coalesce(profile->>'excluded','false')!='true' AND ($1='' OR concat_ws(' ',profile->>'displayName',profile->>'mail',profile->>'userPrincipalName',oid::text) ILIKE '%'||$1||'%')
    ORDER BY ignored,employee_id NULLS FIRST,oid LIMIT 40)
    SELECT c.*, CASE WHEN c.active='true' AND NOT c.ignored AND NOT c.managed AND c.user_id IS NULL AND e.id IS NOT NULL AND coalesce(u.role,'')<>'Owner' THEN
    jsonb_strip_nulls(jsonb_build_object('employee',e.id,'label',e.full_name,'user',u.id,'role',u.role,'ldap',e.ldap_guid IS NOT NULL)) END AS match
@@ -487,3 +547,60 @@ async function directory(search = '') {
 }
 module.exports.resolve = resolve;
 module.exports.directory = directory;
+
+// Owner-only reports. The subscription totals are tenant-wide, assignments follow sync scope.
+module.exports.overview = async function () {
+  const c = await raw();
+  const rows = (
+    await query(
+      `SELECT p.profile->'skus' skus,e.full_name AS name,e.department,e.status,e.id,p.profile->>'accountEnabled' AS active
+ FROM entra_people p JOIN employees e ON e.id=p.employee_id
+ WHERE NOT p.ignored AND coalesce(p.profile->>'excluded','false')!='true' AND p.tenant=$1 ORDER BY e.full_name`,
+      [c.tenant || null],
+    )
+  ).rows;
+  const issues = (
+    await query(`WITH equipment AS (
+ SELECT a.*,count(*) OVER(PARTITION BY lower(trim(serial_number))) n FROM assets a
+ ) SELECT a.id,a.asset_tag AS name,a.serial_number AS detail,reason FROM equipment a
+ LEFT JOIN employees e ON e.id=a.current_employee_id
+ CROSS JOIN LATERAL unnest(ARRAY[CASE WHEN a.n>1 AND trim(a.serial_number)<>'' THEN 'duplicate' END,
+ CASE WHEN e.status='Inactive' THEN 'inactive' END,
+ CASE WHEN a.warranty_end_date IS NULL AND a.status NOT IN ('Sold','Scrap') THEN 'warranty' END]) reason WHERE reason IS NOT NULL
+ UNION ALL SELECT id,full_name,email,'department' FROM employees WHERE status='Active' AND coalesce(trim(department),'')=''
+ ORDER BY name`)
+  ).rows;
+  return {
+    issues,
+    last: c.last,
+    inventory: c.licenses
+      ? (c.inventory || []).map((s) => ({
+          ...s,
+          price: c.prices?.[s.id],
+          people: rows.filter((r) => r.skus?.includes(s.id)).map(({ skus, ...r }) => r),
+        }))
+      : [],
+    currency: c.currency || 'TRY',
+  };
+};
+module.exports.price = async function (b, actor) {
+  if (
+    !graph.guid(b.id) ||
+    !Number.isFinite(b.price) ||
+    b.price < 0 ||
+    b.price > 1e8 ||
+    !['TRY', 'EUR', 'USD', 'GBP'].includes(b.currency)
+  )
+    bad('Invalid price');
+  await withTransaction(async (db) => {
+    await db.query('SELECT id FROM app_settings WHERE id=1 FOR UPDATE');
+    const c = await raw(db);
+    if (!c.licenses || !c.inventory?.some((s) => s.id === b.id)) bad('Unknown SKU');
+    if (c.currency && c.currency !== b.currency) bad('Currency mismatch');
+    c.currency = b.currency;
+    c.prices = { ...c.prices, [b.id]: b.price };
+    await db.query('UPDATE app_settings SET entra_config=$1 WHERE id=1', [c]);
+    await record(db, actor, 'price', { oid: b.id });
+  });
+  return { ok: true };
+};

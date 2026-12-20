@@ -104,6 +104,11 @@ Views.licenses = async function (el,params={}) {
       ${canCreateLic ? `<button class="btn btn-primary" id="lic-new"><span class="ms">add</span> ${esc(t('lic.f.newTitle'))}</button>` : ''}</div>`)}
     <div class="card"><div id="lic-table">${tableHtml()}</div></div>`;
 
+  if(Auth.can('isOwner')||Auth.profile?.role==='Owner'){
+    const box=document.createElement('div');
+    el.querySelector('#lic-table').parentElement.before(box);
+    cloudReport(box,true);
+  }
   licCols.mountGear(el);
 
   if (canCreateLic) {

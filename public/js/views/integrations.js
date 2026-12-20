@@ -602,7 +602,7 @@ GET /api/integrations/licenses/:id/sam
     const activeHooks = webhookList.filter((h) => h.active !== false).length;
     const liveKeys = (Array.isArray(keys) ? keys : []).filter((k) => !k.revokedAt).length;
     const customTpls = tplKeys.filter((k) => tpls[k] && tpls[k].isCustom).length;
-    const lastLdap = ldapCfg.lastRun && ldapCfg.lastRun.at ? fmtDate(ldapCfg.lastRun.at) : '';
+    const lastLdap = ldapCfg.lastRun && ldapCfg.lastRun.startedAt ? fmtDate(ldapCfg.lastRun.startedAt) : '';
 
     return {
       ai: aiCfg.apiKeyCorrupt
@@ -663,6 +663,10 @@ GET /api/integrations/licenses/:id/sam
     if (!panes.length) return;
 
     const st = integrationStatus();
+    const latest=entraCfg?.runs.find(r=>['sync','scheduled'].includes(r.mode));
+    if(entraCfg?.enabled && latest)st.entra.detail=fmtDate(latest.started)+' · '+(latest.summary.error?t('int.st.error'):t('int.ldap.lastRun'));
+    if(entraCfg?.enabled && latest?.summary.error)Object.assign(st.entra,{state:'err',label:t('int.st.error')});
+    if(ldapCfg.enabled&&ldapCfg.lastRun?.error)Object.assign(st.ldap,{state:'err',label:t('int.st.error')});
     const items = panes.map((sec) => {
       const key = sec.dataset.int;
       const h3 = sec.querySelector('h3');
@@ -709,7 +713,7 @@ GET /api/integrations/licenses/:id/sam
               <span class="int-sum-chip int-chip-${esc(state)}"><b>${n}</b> ${esc(label)}</span>`).join('')}
             <span class="int-sum-hint">${esc(t('int.overviewHint') || 'Pick an integration to configure it.')}</span>
           </div>
-          <div class="int-tiles">
+          ${entraCfg?'<div class="cloud122 card card-pad" data-health122></div><div data-quality></div>':''}<div class="int-tiles">
             ${items.map((it) => `
               <button type="button" class="int-tile" data-go="${esc(it.key)}">
                 <span class="int-tile-icon ms">${esc(intIcon(it.key))}</span>
@@ -817,6 +821,11 @@ GET /api/integrations/licenses/:id/sam
     } catch (err) { toast(err.message, 'error'); }
   });
 
+  const quality=el.querySelector('[data-quality]');
+  if(quality){
+    cloudReport(quality,false);
+    integrationResults(el.querySelector('[data-health122]'));
+  }
   $('#int-ai-test', el)?.addEventListener('click', async () => {
     const btn = $('#int-ai-test', el);
     try {

@@ -437,7 +437,7 @@ async function loginWithOidc(claims, cfg = {}, meta = {}) {
     const denied=()=>HttpError.forbidden('Microsoft account not linked',{code:'sso_no_account'});
     if(iss!==cfg.issuer||claims.tid!==cfg.tenant||!require('../../utils/entraGraph').guid(claims.oid))throw denied();
     const {rows:[linked]}=await query(`SELECT u.* FROM entra_people p JOIN users u ON u.id=p.user_id
-      JOIN employees e ON e.id=p.employee_id WHERE p.tenant=$1 AND p.oid=$2 AND NOT p.ignored
+      JOIN employees e ON e.id=p.employee_id WHERE p.tenant=$1 AND p.oid=$2 AND NOT p.ignored AND coalesce(p.profile->>'excluded','false')!='true'
       AND p.profile->>'accountEnabled'='true' AND p.profile->>'userType'='Member'
       AND u.status='Active' AND e.status='Active' AND u.role<>'Owner' AND lower(u.email)=lower(e.email)
       AND lower(u.email)=lower(coalesce(nullif(p.profile->>'mail',''),p.profile->>'userPrincipalName'))`,[cfg.tenant,claims.oid]);

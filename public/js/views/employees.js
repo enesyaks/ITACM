@@ -684,6 +684,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         tag:String(emp.id).slice(0,8).toUpperCase(),status:emp.status,vip:emp.vip,
         meta:[emp.title,emp.email,emp.entraOffice,(Companies.isMulti() && (emp.companyName || Companies.nameOf(emp.companyId))) || emp.entraCompany]})}
       ${profileCards}
+      ${emp.entraProducts ? '<div class="ws-profile">'+info('Microsoft Entra ID',t('int.st.on'))+info('Microsoft 365',emp.entraProducts.join(' · ')||'—')+'</div>':''}
       <div class="ws-profile">
         ${info(t('hr.department'),[emp.department,emp.teamName].filter(Boolean).join(' · '))}
         ${info(t('hr.manager'),emp.effectiveManager?.fullName)}
