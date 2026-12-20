@@ -34,6 +34,7 @@ Views.storage=async function(el,params={},polls=0){
       <span>API RAM · ${size(d.runtime.rss)}</span>
       <span>${t('storage.uptime')} · ${Math.floor(d.runtime.minutes/60)} ${t('tk.hoursShort')} ${d.runtime.minutes%60} ${t('storage.minute')}</span>
     </div>
+    <div class="rc-center" data-recovery></div>
     <div class="sh-stats">
     ${card('database',t('storage.db'),size(d.db.bytes),t('storage.includes'))}
     ${card('history',t('storage.audit'),size(d.db.audit),t('storage.keep'))}
@@ -59,6 +60,7 @@ Views.storage=async function(el,params={},polls=0){
     <div class="sh-fields">${[['read_days',t('storage.read')],['unread_days',t('storage.unread')],['mail_days',t('storage.mail')]].map(([k,title])=>`<label>${title}<input name="${k}" type="number" min="7" max="${k==='unread_days'?730:365}" required value="${policy[k]}" ${owner?'':'disabled'}></label>`).join('')}
     ${owner?`<button class="btn btn-primary">${esc(t('common.save'))}</button>`:''}</div></form>`;
   el.replaceChildren(root);
+  mountRecovery(root.querySelector('[data-recovery]'),owner,size,date);
   if(owner)mountBackupSettings(root.querySelector('[data-backup]'));
   if(!s&&d.scanning&&polls<3)setTimeout(()=>{
     if(root.isConnected&&!root.querySelector('[data-dirty]')&&!root.contains(document.activeElement))Views.storage(el,params,polls+1).catch(e=>toast(e.message,'error'));

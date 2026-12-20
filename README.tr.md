@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.16.4](https://img.shields.io/badge/release-v1.16.4-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.4)
+[![v1.17.0](https://img.shields.io/badge/release-v1.17.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.17.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,18 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 [![Demo verileriyle ITACM tanıtımı](docs/media/tour-tr.webp)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
 </div>
+
+## v1.17 yenilikleri · Uyarıdan işleme
+
+| Durum | ITACM ne yapabilir? |
+|---|---|
+| Garanti bitimine 30 gün kaldı | Servis masasında talep açar. Tek bir cihaz eşleşirse cihazı talebe bağlar. |
+| Birden çok lisansın süresi dolmak üzere | Her çalıştırmada kural başına tek özet e-postayı kurum sahiplerine gönderir. |
+| Uzak sunucuya yükleme başarısız oldu | Yerel kopyayı korur, kurum sahiplerine ve yöneticilere haber verir. Aynı hata sürdükçe bildirimi tekrarlamaz. |
+
+**Otomasyon merkezi** · Kurum sahipleri 30 adede kadar özel kural oluşturabilir. Koşulu, eşiği, isteğe bağlı etiket filtresini ve işlemi seçin. Beş dakikalık zamanlamayı etkinleştirmeden önce yeni eşleşmeleri önizleyin. İşlem geçmişinden başarısız işlemleri tekrar deneyebilirsiniz.
+
+**Sistem sağlığı ve depolama** · Tanılama kontrollerini çalıştırın veya yerel disk, S3 ya da MinIO üzerinden tam bir yedek seçin. Veritabanını ve belgeleri doğruladıktan sonra kurtarma paketini indirin (en fazla 2 GiB). Paketi boş bir sunucuda ilk kurulum sırasında içe aktarın. Şifreli ayarlar için eski `JWT_SECRET` değerini güvenli şekilde saklayın. Uzak yedekleri kullanmak için depolama alanında listeleme ve nesne okuma izinleri gerekir.
 
 ## Aynı zimmette iki farklı yanıt
 

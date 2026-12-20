@@ -269,11 +269,11 @@ const Workspace = (() => {
     }
     if (!document.getElementById('ws-ops')) return;
     const fields = Object.keys(data.config).filter((k) => typeof data.config[k] === 'number');
-    const choices = (k) => ['off', 'owner', ...(k === 'stock' ? ['draft'] : k === 'renewal' ? [] : ['notify'])];
+    const choices = (k) => ['off', 'owner', 'email', 'ticket', ...(k === 'stock' ? ['draft'] : k === 'renewal' ? [] : ['notify'])];
     const groups = (rows) =>
       rows
         .map(
-          (row) => `<div class="ops-line"><div><strong>${esc(t('ops.' + row.kind))}</strong>
+          (row) => `<div class="ops-line"><div><strong>${esc(row.ruleName || t('ops.' + row.kind))}</strong>
       <div class="cell-sub">${esc(row.examples.join(' · '))}</div></div><b>${row.total}</b></div>`
         )
         .join('') || `<p>${esc(t('common.noResults'))}</p>`;
@@ -301,7 +301,7 @@ const Workspace = (() => {
       <h3>${esc(t('ops.repairs'))}</h3>
       ${d.repairs.map((m) => `<div class="ops-line"><span>${esc(m.name || t('ops.unknown'))} · ${esc(m.year)} ( ${m.units} )</span><strong>${esc(fmtMoney(m.cost))}</strong></div>`).join('') || '—'}
       <h3>${esc(t('ops.history'))}</h3>
-      ${d.history.map((m) => `<div class="ops-line"><span>${esc(t('ops.' + m.kind))} · ${esc(m.label)}</span><small>${esc(fmtDateTime(m.createdAt))}</small></div>`).join('') || '—'}`;
+      ${d.history.map((m) => `<div class="ops-line"><span>${esc(m.ruleName || t('ops.' + m.kind))} · ${esc(m.label)}</span><small>${esc(fmtDateTime(m.createdAt))}</small></div>`).join('') || '—'}`;
     openModal({
       title: t('ops.title'),
       wide: true,

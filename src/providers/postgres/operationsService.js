@@ -23,7 +23,7 @@ function thresholds(raw = {}) {
   const out = { ...defaults, enabled: raw.enabled === true, actions: { ...actionDefaults } };
   for (const k of Object.keys(names)) {
     const mode = raw.actions?.[k] ?? actionDefaults[k];
-    if (!['off', 'owner', actionDefaults[k]].includes(mode)) throw HttpError.badRequest('Invalid action: ' + k);
+    if (!['off', 'owner', 'email', 'ticket', actionDefaults[k]].includes(mode)) throw HttpError.badRequest('Invalid action: ' + k);
     out.actions[k] = mode;
     if (raw[k] === undefined) continue;
     const n = Number(raw[k]);
@@ -31,12 +31,28 @@ function thresholds(raw = {}) {
     if (!Number.isInteger(n) || n < 1 || n > max) throw HttpError.badRequest('Invalid threshold: ' + k);
     out[k] = n;
   }
+  const rules=raw.rules??[];
+  const ids=new Set();
+  if(!Array.isArray(rules)||rules.length>30)throw HttpError.badRequest('ops.invalidRule');
+  out.rules=rules.map(rule=>{
+    const {id,name,kind,value,filter='',action}=rule||{};
+    if(typeof id!=='string'||!/^custom-[a-f0-9]{32}$/.test(id)||ids.has(id)||
+      typeof name!=='string'||!name.trim()||name.length>80||
+      typeof filter!=='string'||filter.length>80||!Object.hasOwn(names,kind)||
+      !Number.isInteger(value)||value<1||value>({sla:100,renewal:360,stock:100000}[kind]||3650)||
+      !['off','owner','admins','email','ticket'].includes(action))throw HttpError.badRequest('ops.invalidRule');
+    ids.add(id);
+    return {id,name:name.trim(),kind,value,filter:filter.trim(),action};
+  });
   return out;
 }
 
 async function save(raw) {
   const config = thresholds(raw);
-  await query('UPDATE app_settings SET operations_json=$1 WHERE id=1', [JSON.stringify(config)]);
+  // The dashboard quick editor submits only built-in rules.
+  await query(`UPDATE app_settings SET operations_json=$1::jsonb ||
+    CASE WHEN $2 THEN '{}'::jsonb ELSE jsonb_build_object('rules',coalesce(operations_json->'rules','[]'::jsonb)) END
+    WHERE id=1`,[JSON.stringify(config),raw.rules!==undefined]);
   return config;
 }
 
@@ -48,6 +64,7 @@ const due = `
   UNION ALL SELECT 'stock',id,item_name,total_stock::text FROM consumables WHERE total_stock<$3
   UNION ALL SELECT 'sla',id,number,resolve_due_at::text FROM tickets
     WHERE status IN ('open','new','in_progress') AND resolve_due_at>now()
+      AND NOT EXISTS(SELECT 1 FROM operation_jobs j WHERE j.id=tickets.id AND j.action='ticket')
       AND now()>=created_at + sla_pause_ms * interval '1 millisecond' + (resolve_due_at-created_at-sla_pause_ms * interval '1 millisecond')*($4::float/100)
       AND (SELECT ticketing_enabled FROM app_settings WHERE id=1)
   UNION ALL SELECT 'renewal',id,asset_tag,purchase_date::date::text FROM assets WHERE status NOT IN ('Sold','Scrap')
@@ -55,19 +72,31 @@ const due = `
   UNION ALL SELECT 'ack',id,employee_name,transaction_date::date::text FROM handovers
     WHERE ack_at IS NULL AND ack_token IS NOT NULL AND transaction_date<now()-make_interval(days=>$6)`;
 // Match the same enabled rules in the preview and in the scheduled run.
-const matching = `SELECT * FROM (${due}) due WHERE ($7::jsonb->>kind)<>'off'`;
-const args = (c) => [c.warranty, c.license, c.stock, c.sla, c.renewal, c.ack, JSON.stringify(c.actions)];
+// Reuse the same predicates with a threshold from each custom rule. Only
+// the fixed SQL above is interpolated; rule values remain bound parameters.
+const customDue=due.replace(/\$[1-6]\b/g,'r.value');
+const matching = `SELECT * FROM (${due}) due WHERE ($7::jsonb->>kind)<>'off'
+  UNION ALL
+  SELECT r.id,d.id,d.label,d.occurrence
+  FROM jsonb_to_recordset($7::jsonb->'rules') AS r(id text,kind text,value int,filter text,action text)
+  CROSS JOIN LATERAL (${customDue}) d
+  WHERE r.action<>'off' AND r.kind=d.kind AND strpos(lower(d.label),lower(r.filter))>0`;
+const args = (c) => [c.warranty, c.license, c.stock, c.sla, c.renewal, c.ack, JSON.stringify({...c.actions,...Object.fromEntries(c.rules.map(r=>[r.id,r.action])),rules:c.rules})];
 
-async function run() {
-  return withTransaction(async (client) => {
+async function run(manual) {
+  const count=await withTransaction(async (client) => {
     const {
       rows: [settings],
     } = await client.query('SELECT operations_json,language FROM app_settings WHERE id=1 FOR SHARE');
     const c = thresholds(settings.operations_json);
+    if (manual && (!c.enabled || JSON.stringify(c)!==JSON.stringify(thresholds(manual.config))))
+      throw HttpError.conflict('ops.changed');
     if (!c.enabled) return 0;
+    await client.query('SELECT pg_advisory_xact_lock(117, 1)');
     const titles = Object.fromEntries(
       Object.entries(names).map(([k, v]) => [k, v[settings.language === 'tr' ? 1 : 0]])
     );
+    for(const rule of c.rules)titles[rule.id]=rule.name;
     if (c.actions.stock === 'draft')
       await client.query(
         `INSERT INTO purchase_drafts(item,quantity,consumable_id)
@@ -84,6 +113,16 @@ async function run() {
       SELECT kind,id,label,occurrence FROM (${matching}) d ORDER BY kind,id
       ON CONFLICT DO NOTHING RETURNING kind,label,resource_id
     ), grouped AS (SELECT kind,count(*) n,min(label) sample FROM fresh GROUP BY kind),
+    jobs AS (
+      INSERT INTO operation_jobs(kind,title,action,summary,asset_id)
+      SELECT kind, ($8::jsonb->>kind)||' · '||count(*), $7::jsonb->>kind,
+        left(string_agg(label,E'\n' ORDER BY label),7600),
+        CASE WHEN count(*)=1 AND (kind IN ('warranty','renewal') OR EXISTS(
+          SELECT 1 FROM jsonb_array_elements($7::jsonb->'rules') x
+          WHERE x->>'id'=f.kind AND x->>'kind' IN ('warranty','renewal')))
+          THEN min(resource_id::text)::uuid END
+      FROM fresh f WHERE ($7::jsonb->>kind) IN ('email','ticket') GROUP BY kind
+    ),
     recipients AS (
       SELECT f.kind,f.label,h.employee_id,'#/zimmetlerim' AS link FROM fresh f
         JOIN handovers h ON h.id=f.resource_id WHERE f.kind='ack'
@@ -100,8 +139,12 @@ async function run() {
         JOIN teams tm ON tm.id=e.team_id WHERE f.kind='sla'
     )
     INSERT INTO notifications(user_id,type,title,body,link)
-    SELECT u.id,'operations',($8::jsonb->>g.kind)||' · '||g.n,g.sample,'#/dashboard?operations=1'
-    FROM grouped g CROSS JOIN users u WHERE u.role='Owner' AND u.status='Active'
+    SELECT u.id,'operations',($8::jsonb->>g.kind)||' · '||g.n,g.sample,
+      CASE WHEN g.kind LIKE 'custom-%' AND u.role='Owner' THEN '#/automation'
+           WHEN u.role='Admin' THEN '#/dashboard' ELSE '#/dashboard?operations=1' END
+    FROM grouped g CROSS JOIN users u WHERE u.status='Active' AND
+      (u.role='Owner' OR (u.role='Admin' AND EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb->'rules') x
+       WHERE x->>'id'=g.kind AND x->>'action'='admins')))
     UNION ALL
     SELECT u.id,'operations',$8::jsonb->>r.kind,r.label,
         CASE WHEN r.kind='license' AND u.role NOT IN ('Owner','Admin','Helpdesk') THEN NULL ELSE r.link END
@@ -111,8 +154,11 @@ async function run() {
       WHERE ($7::jsonb->>r.kind)='notify' AND u.role <> 'Owner' AND (r.kind<>'sla' OR u.role IN ('Owner','Admin','Helpdesk'))`,
       [...args(c), JSON.stringify(titles)]
     );
+    if(manual) await client.query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES ('operations.run',$1,$2)",[manual.uid,JSON.stringify({notifications:result.rowCount})]);
     return result.rowCount;
   });
+  await require('./operationJobs').drain();
+  return count;
 }
 
 const quality = `
@@ -135,7 +181,8 @@ async function overview(input) {
     const {
       rows: [settings],
     } = await c.query('SELECT operations_json FROM app_settings WHERE id=1');
-    const config = thresholds(input || settings.operations_json);
+    const config = thresholds({ ...settings.operations_json, ...input });
+    const title=kind=>config.rules.find(r=>r.id===kind)?.name;
     const groups = async (sql, values = []) =>
       (
         await c.query(
@@ -147,10 +194,15 @@ async function overview(input) {
         )
       ).rows;
     const alerts = await groups(matching, args(config));
+    const pending = await groups(`SELECT m.* FROM (${matching}) m WHERE NOT EXISTS
+      (SELECT 1 FROM operation_events e WHERE e.kind=m.kind AND e.resource_id=m.id AND e.occurrence=m.occurrence)`,args(config));
     const issues = await groups(quality);
     const { rows: history } = await c.query(
       `SELECT kind,label,created_at AS "createdAt" FROM operation_events ORDER BY created_at DESC LIMIT 30`
     );
+    const {rows:jobs}=await c.query(`SELECT j.id,j.action,j.title,j.state,j.created_at AS "createdAt",t.number
+      FROM operation_jobs j LEFT JOIN tickets t ON j.action='ticket' AND t.id=j.id
+      ORDER BY j.created_at DESC LIMIT 30`);
     const { rows: projection } = await c.query(
       `WITH timeline AS (
       SELECT date_trunc('month',purchase_date+make_interval(months=>$1)) AS due,cost FROM assets
@@ -180,7 +232,8 @@ async function overview(input) {
       (SELECT count(*)::int FROM tickets WHERE created_at>=now()-interval '7 days') tickets,
       (SELECT count(*)::int FROM handovers WHERE transaction_date>=now()-interval '7 days') handovers,
       (SELECT count(*)::int FROM maintenance_logs WHERE sent_date>=now()-interval '7 days') repairs`);
-    return { config, alerts, issues, history, projection, repairs, health, week };
+    for(const row of [...alerts,...pending,...history])if(row.kind.startsWith('custom-'))row.ruleName=title(row.kind)||row.kind.slice(0,15);
+    return { config, jobs, alerts, pending, issues, history, projection, repairs, health, week };
   });
 }
 

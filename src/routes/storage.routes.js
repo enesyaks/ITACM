@@ -8,6 +8,10 @@ router.get('/',asyncHandler(async(req,res)=>{
   if(req.user.role!=='Owner'&&data.scan)data.scan={...data.scan,orphans:[]};
   res.set('Cache-Control','no-store').json({success:true,data});
 }));
+const recovery=require('../providers/postgres/recovery');
+router.get('/diagnostics',asyncHandler(async(req,res)=>{
+  res.set('Cache-Control','no-store').json({success:true,data:await recovery.diagnostics()});
+}));
 router.use(requireRole('Owner'),requirePermission('settings','manage'));
 router.post('/scan',asyncHandler(async(req,res)=>{
   await health.scan();
@@ -46,4 +50,26 @@ router.post('/backup/run',asyncHandler(async(req,res)=>{
   if(!backups.startManual())throw HttpError.conflict('backup.wait');
   res.status(202).json({success:true,data:true});
 }));
+
+
+router.get('/recovery',asyncHandler(async(req,res)=>{
+  res.set('Cache-Control','no-store').json({success:true,data:recovery.list()});
+}));
+router.get('/backup/remote',asyncHandler(async(req,res)=>{
+  res.set('Cache-Control','no-store').json({success:true,data:await recovery.listRemote()});
+}));
+router.post('/backup/verify',asyncHandler(async(req,res)=>{
+  res.set('Cache-Control','no-store').json({success:true,data:await recovery.prepare(req.body?.name,undefined,undefined,req.body?.revision)});
+}));
+router.post('/backup/package',asyncHandler(async(req,res)=>{
+  const result=await recovery.prepare(req.body?.name,req.body?.digest??null,req.user.uid,req.body?.revision);
+  const cleanup=()=>require('../providers/postgres/migrationService').cleanupExportArtifacts(result);
+  if(res.destroyed)return cleanup();
+  res.set('Cache-Control','no-store');
+  res.download(result.archivePath,err=>{
+    cleanup();
+    if(err&&!res.headersSent&&!res.destroyed)res.sendStatus(500);
+  });
+}));
+
 module.exports=router;

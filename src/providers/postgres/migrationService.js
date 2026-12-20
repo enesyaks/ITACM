@@ -267,7 +267,7 @@ async function dumpDatabase(sqlGzPath) {
       ));
     });
     let pipeErr = null;
-    pipeline(dump.stdout, gzip, out).catch((err) => { pipeErr = err; });
+    pipeline(dump.stdout,require('../../utils/dumpHeader').portableHeader, gzip, out).catch((err) => { pipeErr = err; });
     dump.on('close', (code) => {
       if (pipeErr) reject(pipeErr);
       else if (code === 0) resolve();
@@ -293,10 +293,10 @@ async function packPackageTar(pkgDir, archivePath) {
   await run('tar', ['czf', archivePath, '-C', path.dirname(pkgDir), path.basename(pkgDir)]);
 }
 
-async function createExportPackage() {
+async function createExportPackage(snapshot = null) {
   if (exportLock) throw HttpError.conflict('An export is already in progress');
   exportLock = Date.now();
-  const name = `itacm-migrate-${stamp()}`;
+  const name = `itacm-migrate-${stamp()}-${crypto.randomBytes(5).toString('hex')}`;
   const pkgDir = path.join(migrationsRoot(), name);
   const archivePath = `${pkgDir}.tar.gz`;
   try {
@@ -304,12 +304,20 @@ async function createExportPackage() {
     ensureDir(path.join(pkgDir, 'files'));
     const sqlGz = path.join(pkgDir, 'db', 'itacm.sql.gz');
     const docsGz = path.join(pkgDir, 'files', 'documents.tar.gz');
-    await dumpDatabase(sqlGz);
-    await packDocuments(docsGz);
+    if (snapshot) {
+      await fs.promises.copyFile(snapshot.sql,sqlGz,fs.constants.COPYFILE_EXCL);
+      await fs.promises.copyFile(snapshot.docs,docsGz,fs.constants.COPYFILE_EXCL);
+      const checked=await require('./recovery').inspectFiles(sqlGz,docsGz);
+      if(checked.digest!==snapshot.digest)throw HttpError.conflict('recovery.changed');
+    } else {
+      await dumpDatabase(sqlGz);
+      await packDocuments(docsGz);
+    }
     const dbBytes = fs.statSync(sqlGz).size;
     const documentsBytes = fs.statSync(docsGz).size;
     const manifest = {
       format: FORMAT,
+      ...(snapshot ? {snapshot:snapshot.name} : {}),
       createdAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
       gitSha: await gitShaShort(),
       database: dbNameFromUrl(config.databaseUrl),
@@ -335,6 +343,7 @@ async function createExportPackage() {
       '',
     ].join('\n'));
     await packPackageTar(pkgDir, archivePath);
+    await fs.promises.chmod(archivePath,0o600);
     return { pkgDir, archivePath, manifest };
   } catch (err) {
     rmrf(pkgDir);
@@ -395,43 +404,23 @@ async function extractArchive(archivePath, workDir) {
 }
 
 async function restoreDatabase(sqlGzPath) {
-  try {
-    await query(`
-      SELECT pg_terminate_backend(pid)
-      FROM pg_stat_activity
-      WHERE datname = current_database()
-        AND pid <> pg_backend_pid()
-        AND backend_type = 'client backend'
-    `);
-  } catch { /* best-effort */ }
-  const gunzip = createGunzip();
-  const input = fs.createReadStream(sqlGzPath).pipe(gunzip);
-  await new Promise((resolve, reject) => {
-    const psql = spawn('psql', ['-v', 'ON_ERROR_STOP=1', config.databaseUrl], {
-      stdio: ['pipe', 'ignore', 'pipe'], env: process.env,
-    });
-    let stderr = '';
-    psql.stderr.on('data', (c) => { stderr += c; });
-    psql.on('error', (err) => {
-      reject(new Error(`psql failed to start (${err.message}). Install postgresql-client in the API image.`));
-    });
-    psql.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`psql restore exited ${code}: ${stderr.slice(0, 1200)}`));
-    });
-    input.on('error', reject);
-    // ON_ERROR_STOP=1 makes psql exit on the first bad statement. Writing into
-    // the closed pipe then raises EPIPE, and an unhandled 'error' would take the
-    // whole process down. Swallow it: the real cause is already reported by the
-    // 'close' handler above, with psql's exit code and stderr.
-    psql.stdin.on('error', () => {});
-    input.pipe(psql.stdin);
+  const psql = spawn('psql',['-X','-v','ON_ERROR_STOP=1','--single-transaction','-f','-',config.databaseUrl],
+    {stdio:['pipe','ignore','pipe'],env:{...process.env,PGCONNECT_TIMEOUT:'15',PGOPTIONS:'-c lock_timeout=15000'}});
+  let stderr='';
+  psql.stderr.on('data',c=>{if(stderr.length<1200)stderr+=c;});
+  const exit=new Promise((resolve,reject)=>{
+    psql.once('error',reject);
+    psql.once('close',code=>code===0?resolve():reject(new Error('psql restore exited '+code+': '+stderr.slice(0,1200))));
   });
+  const input=pipeline(fs.createReadStream(sqlGzPath),createGunzip(),
+    require('../../utils/dumpHeader').portableHeader,psql.stdin);
+  const results=await Promise.allSettled([exit,input]);
+  for(const r of results)if(r.status==='rejected')throw r.reason;
   try { await pool.query('SELECT 1'); } catch { /* next request gets a fresh client */ }
 }
 
-async function restoreDocuments(docsGzPath) {
-  if (!docsGzPath || !fs.existsSync(docsGzPath)) return;
+async function restoreDocuments(docsGzPath,restore) {
+  if (!docsGzPath || !fs.existsSync(docsGzPath)) return restore();
   const { stdout } = await run('tar', ['tzf', docsGzPath]);
   const names = (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
   assertSafeArchiveMembers(names, { requireDocumentsPrefix: true });
@@ -449,14 +438,23 @@ async function restoreDocuments(docsGzPath) {
         throw HttpError.badRequest('documents path escaped temp extract directory');
       }
     }
-    const root = dataRoot();
-    rmrf(path.join(root, 'documents'));
-    ensureDir(root);
-    if (fs.existsSync(docsSrc)) {
-      fs.renameSync(docsSrc, path.join(root, 'documents'));
-    } else {
-      ensureDir(path.join(root, 'documents'));
+    const dest = path.join(dataRoot(), 'documents');
+    const previous = tmp + '-previous';
+    if (!fs.statSync(docsSrc, {throwIfNoEntry:false})?.isDirectory())
+      throw HttpError.badRequest('Invalid documents directory');
+    const hadDocuments=fs.existsSync(dest);
+    if (hadDocuments) fs.renameSync(dest, previous);
+    let installed=false;
+    try {
+      fs.renameSync(docsSrc,dest);
+      installed=true;
+      await restore();
+    } catch(err) {
+      if(installed) fs.renameSync(dest,docsSrc);
+      if(hadDocuments) fs.renameSync(previous,dest);
+      throw err;
     }
+    if(hadDocuments) rmrf(previous);
   } finally {
     rmrf(tmp);
   }
@@ -488,8 +486,14 @@ async function importFromArchive(archivePath, setupToken) {
         if (err instanceof HttpError) throw err;
       }
     }
-    await restoreDatabase(sqlGz);
-    await restoreDocuments(docsGz);
+    if(!await require('./backupService').verifyBackup(sqlGz))
+      throw HttpError.badRequest('Invalid database dump');
+    await restoreDocuments(docsGz,()=>restoreDatabase(sqlGz));
+    // A scheduled dump captures its own in-progress marker on the source server.
+    await query(`UPDATE backup_status SET outcome=history->0->>'outcome',
+      updated_at=(history->0->>'at')::timestamptz
+      WHERE outcome='running' AND jsonb_array_length(history)>0`).catch(()=>{});
+    await query("DELETE FROM backup_status WHERE outcome='running' AND history='[]'::jsonb").catch(()=>{});
     return {
       success: true,
       jwtSecretRequired: true,
@@ -503,6 +507,7 @@ async function importFromArchive(archivePath, setupToken) {
 }
 
 module.exports = {
+  assertSafeArchiveMembers,
   packDocuments,
   FORMAT,
   MIN_UPLOAD_BYTES,

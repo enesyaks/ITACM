@@ -1,0 +1,30 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const db=require('./helpers/db');
+test('Backup incidents notify active operators once, escalate and reset after recovery',db.skipReason?{skip:db.skipReason}:{},async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const base='../../src/providers/postgres/';
+  const {query}=require(base+'pool');
+  const mail=require(base+'notificationService');
+  const {notify}=require(base+'backupAlerts');
+  const {record}=require(base+'backupTarget');
+  await query("INSERT INTO users(username,email,password_hash,role) VALUES ('operator','ops@example.com','x','Admin'),('reader','reader@example.com','x','Viewer')");
+  t.mock.method(mail,'getMailConfig',async()=>({smtp:{host:'test.invalid'}}));
+  const sent=t.mock.method(mail,'sendMail',async()=>true);
+  const run=async outcome=>{
+    await record(outcome,{started:Date.now(),revision:1});
+    await Promise.all([notify(outcome),notify(outcome)]);
+  };
+  await run('partial');
+  await run('partial');
+  assert.equal(sent.mock.callCount(),2);
+  await run('failed');
+  await run('remoteOk');
+  await run('failed');
+  assert.equal(sent.mock.callCount(),6);
+  const {rows}=await query("SELECT title,link FROM notifications WHERE type='storage'");
+  assert.equal(rows.length,6);
+  assert.ok(rows.every(r=>r.link==='#/storage'));
+  assert.equal(new Set(rows.map(r=>r.title)).size,2);
+});

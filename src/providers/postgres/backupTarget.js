@@ -141,4 +141,4 @@ async function record(outcome, {revision,provider,scheduled,started,bytes}={}){
       upload_revision=COALESCE(excluded.upload_revision,backup_status.upload_revision)`,
     [outcome,JSON.stringify(entry),revision]);
 }
-module.exports={read,view,configure,destination,permitted,uploadPair,record,test};
+module.exports={clientFor,read,view,configure,destination,permitted,uploadPair,record,test};

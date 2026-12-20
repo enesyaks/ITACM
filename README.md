@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.16.4](https://img.shields.io/badge/release-v1.16.4-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.4)
+[![v1.17.0](https://img.shields.io/badge/release-v1.17.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.17.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,18 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 [![ITACM product tour with demo data](docs/media/tour-en.webp)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
 
 </div>
+
+## New in v1.17 · From alerts to action
+
+| When this happens | What ITACM can do |
+|---|---|
+| A warranty expires in 30 days | Open a Service Desk request. A single matching device is linked to its ticket. |
+| Several licenses are about to expire | Send owners one email digest per rule and run. |
+| A remote upload fails | Notify owners and admins while keeping the local copy. Repeated failures of the same kind stay grouped until recovery. |
+
+**Automation center** · Owners can create up to 30 custom rules. Choose a condition, threshold, optional label filter and action. Preview new matches before enabling the five-minute schedule. Review delivery history and retry failed actions.
+
+**System health and storage** · Run diagnostics or select a complete local, S3 or MinIO backup. Verify the database and documents, then download the recovery package (up to 2 GiB). Import it during setup on a fresh instance. Keep the original `JWT_SECRET` available for encrypted settings. Remote recovery needs bucket listing and object read access.
 
 ## One handover, two different answers
 

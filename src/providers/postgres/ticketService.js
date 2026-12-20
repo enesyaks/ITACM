@@ -458,7 +458,7 @@ async function applyRules(ticket, ctx, a) {
   return outcome;
 }
 
-async function createTicket(body, user, { asEmployee = null, source = 'staff', senderEmail = '', junk = null } = {}) {
+async function createTicket(body, user, { asEmployee = null, source = 'staff', senderEmail = '', junk = null, operationId = null } = {}) {
   // Optional request template: forces type=request and carries a category + an
   // approval chain that must clear before the desk fulfils the request.
   let template = null;
@@ -525,7 +525,7 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   // employee: it is how "the same sender wrote twice" is answered for people the
   // install has no row for, and it costs nothing to store for the ones it does.
   const fromAddr = source === 'email' ? String(senderEmail || '').trim().slice(0, 320) || null : null;
-  const id = require('node:crypto').randomUUID();
+  const id = operationId || require('node:crypto').randomUUID();
   const plan = !junk && await prepareApproval(template, body.amount, requesterEmployeeId, id, number, subject);
   const persist = async (run) => {
     const request = plan?.insert ? await plan.insert(run) : null;

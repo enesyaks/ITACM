@@ -75,7 +75,7 @@ async function dumpTo(filePath) {
     dump.once('error',reject);
     dump.once('close',code=>code===0?resolve():reject(new Error(`pg_dump exited ${code}: ${stderr.slice(0,400)}`)));
   });
-  const stream=pipeline(dump.stdout,createGzip(),fs.createWriteStream(filePath,{mode:0o600,flags:'wx'}));
+  const stream=pipeline(dump.stdout,require('../../utils/dumpHeader').portableHeader,createGzip(),fs.createWriteStream(filePath,{mode:0o600,flags:'wx'}));
   const results=await Promise.allSettled([exit,stream]);
   for(const r of results)if(r.status==='rejected')throw r.reason;
 }
@@ -114,6 +114,12 @@ function audit(action, summary, meta) {
 
 const targetService=require('./backupTarget');
 let running = false;
+let retryAfter = 0;
+async function finish(outcome,run){
+  retryAfter=outcome==='failed'?Date.now()+30*60*1000:0;
+  await targetService.record(outcome,run);
+  await require('./backupAlerts').notify(outcome).catch(()=>console.warn('[backup] alert delivery failed'));
+}
 let manualAt=0;
 function startManual(){
   if(running||Date.now()-manualAt<60000)return false;
@@ -141,7 +147,7 @@ async function runBackup(scheduled=false) {
     if (!verified) {
       await audit('backup.failed', `Database backup could not be verified: ${path.basename(file)}`,
         { file: path.basename(file), bytes, verified: false });
-      await targetService.record('failed',run);
+      await finish('failed',run);
       return { ok: false, file, bytes, verified: false };
     }
     // Publish the SQL file last so incomplete pairs never trigger retention.
@@ -166,7 +172,7 @@ async function runBackup(scheduled=false) {
       }
     }
     run.bytes=bytes+fs.statSync(docs).size;
-    await targetService.record(outcome,run);
+    await finish(outcome,run);
     const removed = toPrune(listBackups().filter(f=>pairInfo(f).complete).map((b) => b.name), policy.keep);
     for (const name of removed) {
       try {
@@ -181,7 +187,7 @@ async function runBackup(scheduled=false) {
     return { ok: outcome!=='partial', outcome, file, bytes, verified: true, pruned: removed };
   } catch (err) {
     if (!fs.existsSync(file)) fs.rmSync(docs,{force:true});
-    await targetService.record('failed',run).catch(()=>{});
+    await finish('failed',run).catch(()=>{});
     await audit('backup.failed','Backup failed',{});
     running = false;
     throw err;
@@ -194,7 +200,7 @@ async function runBackup(scheduled=false) {
 /** Called every scheduler tick; runs a backup only when one is due. */
 async function runIfDue(now = new Date()) {
   const policy=await targetService.read();
-  if(!policy.enabled)return null;
+  if(!policy.enabled||running||Date.now()<retryAfter)return null;
   const latest = listBackups().find(f=>pairInfo(f).complete);
   const due = dueDecision({
     enabled: policy.enabled,

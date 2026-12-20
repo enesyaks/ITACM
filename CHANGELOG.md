@@ -4,6 +4,21 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.17.0] — 2026-12-20
+
+### Backup and recovery
+- Notify active owners and admins when a backup fails or a remote upload fails. Email delivery requires SMTP.
+- Check database connectivity, storage access, backup tools, SMTP configuration and backup freshness.
+- Verify local, Amazon S3 or MinIO backup pairs and export a recovery package for a fresh installation. The package limit is 2 GiB.
+- Fix imports into PostgreSQL 16 from newer dump clients and roll back staged documents if database restoration fails.
+
+### Automation center
+- Create up to 30 custom rules, preview new matches and run saved rules manually or every five minutes.
+- Send owner email digests or open grouped Service Desk requests. Review outcomes and retry failed actions.
+
+### Upgrade
+- Back up the database, documents and original `JWT_SECRET` before upgrading. Apply migrations 117 and 118. Remote recovery requires list and read permissions.
+
 ## [1.16.4] — 2026-12-20
 
 ### Product tours

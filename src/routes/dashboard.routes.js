@@ -36,6 +36,15 @@ router.get(
     res.json({ success: true, data: await operations.overview() });
   })
 );
+router.post('/operations/retry/:id', ...ownerOnly, asyncHandler(async (req,res) => {
+  if(!require('../providers/postgres/rowMapper').isUuid(req.params.id))return res.sendStatus(400);
+  const state=await require('../providers/postgres/operationJobs').drain(req.params.id);
+  res.json({success:true,data:{state}});
+}));
+router.post('/operations/run', ...ownerOnly, asyncHandler(async (req,res) => {
+  const notifications = await operations.run({uid:req.user.uid,config:req.body});
+  res.json({success:true,data:{notifications}});
+}));
 router.post(
   '/operations/preview',
   ...ownerOnly,
