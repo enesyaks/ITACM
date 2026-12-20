@@ -113,7 +113,7 @@ Back up PostgreSQL and uploaded files before upgrading. Apply migrations 119 and
 
 ### Ubuntu installation
 - Select an assigned private IPv4 address for trusted LAN access, or keep the default local SSH tunnel. LAN mode uses unencrypted HTTP.
-- For installations created by the Ubuntu script, switch with `bash scripts/install-ubuntu.sh --lan 10.42.0.12` (replace the example address) or return to local access with `bash scripts/install-ubuntu.sh --local`.
+- For installations created by the Ubuntu script, switch with `bash scripts/install-ubuntu.sh --lan <server-ip>` or return to local access with `bash scripts/install-ubuntu.sh --local`.
 
 ### Upgrade
 Keep the existing environment and volumes. Rebuild the API using your usual Compose profile to apply migration 116.
