@@ -87,8 +87,9 @@ async function overview(){
   let size=0,latest=null;
   for(const f of files){
     size+=f.bytes;
-    const docs=await fs.stat(f.path.replace('.sql.gz','.documents.tar.gz')).catch(e=>{if(e.code!=='ENOENT')throw e;});
-    if(docs){size+=docs.size;latest??=f.mtimeMs;}
+    const pair=backup.pairInfo(f);
+    size+=pair.documentBytes;
+    if(pair.complete)latest??=f.mtimeMs;
   }
   return {volume,runtime,policy:policy.rows[0],db:db.rows[0],history:history.rows,scan:last,scanning:Boolean(active),
     backups:{size,latest,enabled:schedule.enabled,keep:schedule.keep}};

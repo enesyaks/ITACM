@@ -4,6 +4,23 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.16.4] — 2026-12-20
+
+### Product tours
+- Explore five common tasks after first sign-in, or open the full tour from Help. Only modules available to the signed-in account appear.
+- View 16 module screenshots in each of 12 languages. Use the numbered markers, zoom, keyboard controls or direct module links.
+
+### Backups
+- Owners can review the last 12 backup results and the last successful remote upload under the current settings.
+- Incomplete SQL and document pairs no longer count towards the daily backup or retention limit.
+
+### Ubuntu installation
+- Select an assigned private IPv4 address for trusted LAN access, or keep the default local SSH tunnel. LAN mode uses unencrypted HTTP.
+- For installations created by the Ubuntu script, switch with `bash scripts/install-ubuntu.sh --lan 10.42.0.12` (replace the example address) or return to local access with `bash scripts/install-ubuntu.sh --local`.
+
+### Upgrade
+Keep the existing environment and volumes. Rebuild the API using your usual Compose profile to apply migration 116.
+
 ## [1.16.3] — 2026-12-19
 
 ### Ubuntu installer

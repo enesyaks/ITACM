@@ -73,3 +73,14 @@
   .bk-form button {width:100%;white-space:normal;min-height:44px;height:auto}
   .bk-form input {font-size:16px}
 }
+.bk-history {border-block-start:1px solid var(--outline-variant);padding-top:14px}
+.bk-history summary {cursor:pointer;font-weight:700;color:var(--primary);padding-block:6px}
+.bk-history ol {list-style:none;padding:0;margin:0;max-height:22rem;overflow:auto}
+.bk-history li {display:grid;grid-template-columns:auto 1fr auto;gap:6px 12px;padding:14px 4px;line-height:1.5}
+.bk-history li+li {border-block-start:1px solid var(--outline-variant)}
+.bk-history .ms:not(.bk-error) {color:var(--primary)}
+.bk-history li div:last-child {text-align:end;font-variant-numeric:tabular-nums}
+@media(max-width:700px){
+  .bk-history li {grid-template-columns:auto minmax(0,1fr)}
+  .bk-history li div:last-child {grid-column:2;text-align:start;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px}
+}

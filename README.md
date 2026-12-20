@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.16.3](https://img.shields.io/badge/release-v1.16.3-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.3)
+[![v1.16.4](https://img.shields.io/badge/release-v1.16.4-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.4)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -59,7 +59,9 @@ cd ITACM
 bash scripts/install-ubuntu.sh
 ```
 
-Open [ITACM](http://127.0.0.1:8000) on the server. For remote access run `ssh -N -L 8000:127.0.0.1:8000 user@server` on your computer and open the same address. Run the displayed key command on the server. Paste the key only into the setup screen and create your Owner account. The API binds to loopback only. Configure HTTPS for network access.
+**Choose access** — Press Enter for local access only. From another computer, run the suggested SSH command and open [ITACM](http://127.0.0.1:8000). For direct access on a trusted LAN, enter a listed server IP and open the printed LAN URL. HTTP is unencrypted. Use HTTPS in production.
+
+For installations created with this script, run `bash scripts/install-ubuntu.sh --lan 10.42.0.12` with your own server IP to switch modes. Use `bash scripts/install-ubuntu.sh --local` to return to local access. Run the displayed key command on the server and paste the key only into the web wizard.
 
 **If port 8000 is busy**, start with `bash scripts/install-ubuntu.sh --port 8080`. To resume an interrupted installation, keep `.env` and run `bash scripts/install-ubuntu.sh` again. The installer reuses the saved port and secrets. To change the port later, edit only the `API_PORT=127.0.0.1:8080` line. Use the same port in your browser and SSH tunnel.
 

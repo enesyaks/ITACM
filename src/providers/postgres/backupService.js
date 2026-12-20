@@ -46,6 +46,11 @@ function toPrune(namesNewestFirst, keep) {
 
 /* ------------------------------ filesystem -------------------------------- */
 
+function pairInfo(file) {
+  const docs=fs.statSync(file.path.replace(/\.sql\.gz$/,'.documents.tar.gz'),{throwIfNoEntry:false});
+  return {documentBytes:docs?.size||0, complete:Boolean(file.bytes>0 && docs?.isFile() && docs.size>0)};
+}
+
 function listBackups() {
   const dir = backupDir();
   if (!fs.existsSync(dir)) return [];
@@ -118,22 +123,25 @@ function startManual(){
 }
 
 /** Run one backup now: dump → verify → prune → audit. */
-async function runBackup() {
+async function runBackup(scheduled=false) {
   if (running) return { skipped: 'in-progress' };
   running = true;
+  const run={scheduled,started:Date.now()};
   const file = path.join(backupDir(), `itacm-${stamp()}-${Date.now()}.sql.gz`);
   const docs = file.replace('.sql.gz','.documents.tar.gz');
   const partial = file+'.partial';
   try {
     const policy=await targetService.read();
-    await targetService.record('running');
+    run.revision=policy.revision;
+    run.provider=policy.locked?null:policy.target?.provider||'local';
+    await targetService.record('running',run);
     await dumpTo(partial);
     const bytes = fs.statSync(partial).size;
     const verified = await verifyBackup(partial);
     if (!verified) {
       await audit('backup.failed', `Database backup could not be verified: ${path.basename(file)}`,
         { file: path.basename(file), bytes, verified: false });
-      await targetService.record('failed');
+      await targetService.record('failed',run);
       return { ok: false, file, bytes, verified: false };
     }
     // Publish the SQL file last so incomplete pairs never trigger retention.
@@ -157,8 +165,9 @@ async function runBackup() {
         await audit('backup.remote_failed','Remote copy failed. Local backup retained',{file:path.basename(file)});
       }
     }
-    await targetService.record(outcome);
-    const removed = toPrune(listBackups().map((b) => b.name), policy.keep);
+    run.bytes=bytes+fs.statSync(docs).size;
+    await targetService.record(outcome,run);
+    const removed = toPrune(listBackups().filter(f=>pairInfo(f).complete).map((b) => b.name), policy.keep);
     for (const name of removed) {
       try {
         fs.unlinkSync(path.join(backupDir(), name));
@@ -172,7 +181,7 @@ async function runBackup() {
     return { ok: outcome!=='partial', outcome, file, bytes, verified: true, pruned: removed };
   } catch (err) {
     if (!fs.existsSync(file)) fs.rmSync(docs,{force:true});
-    await targetService.record('failed').catch(()=>{});
+    await targetService.record('failed',run).catch(()=>{});
     await audit('backup.failed','Backup failed',{});
     running = false;
     throw err;
@@ -186,7 +195,7 @@ async function runBackup() {
 async function runIfDue(now = new Date()) {
   const policy=await targetService.read();
   if(!policy.enabled)return null;
-  const latest = listBackups()[0];
+  const latest = listBackups().find(f=>pairInfo(f).complete);
   const due = dueDecision({
     enabled: policy.enabled,
     hour: policy.hour,
@@ -194,10 +203,10 @@ async function runIfDue(now = new Date()) {
     latestMs: latest ? latest.mtimeMs : 0,
   });
   if (!due) return null;
-  return runBackup().catch((err) => {
+  return runBackup(true).catch((err) => {
     console.warn('[backup] scheduled backup failed:', err.message);
     return null;
   });
 }
 
-module.exports = { startManual,isRunning:()=>running,runBackup, runIfDue, listBackups, verifyBackup, dueDecision, toPrune, backupDir };
+module.exports = { pairInfo,startManual,isRunning:()=>running,runBackup, runIfDue, listBackups, verifyBackup, dueDecision, toPrune, backupDir };

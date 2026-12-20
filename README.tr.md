@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.16.3](https://img.shields.io/badge/release-v1.16.3-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.3)
+[![v1.16.4](https://img.shields.io/badge/release-v1.16.4-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.16.4)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -59,7 +59,9 @@ cd ITACM
 bash scripts/install-ubuntu.sh
 ```
 
-Sunucuda [ITACM](http://127.0.0.1:8000) adresini açın. Uzak sunucu kullanıyorsanız bilgisayarınızda `ssh -N -L 8000:127.0.0.1:8000 kullanıcı@sunucu` komutunu çalıştırıp aynı adresi açın. Terminalde belirtilen anahtar komutunu sunucuda çalıştırın. Anahtarı yalnızca kurulum ekranına yapıştırın ve yönetici hesabınızı oluşturun. Uygulama yalnızca sunucunun yerel arayüzünü dinler. Ağ erişimi için HTTPS yapılandırın.
+**Erişim seçimi** — Enter ile yalnızca sunucudan erişim açık kalır. Başka bir bilgisayardan bağlanmak için terminalde gösterilen SSH komutunu o bilgisayarda çalıştırın ve [ITACM](http://127.0.0.1:8000) adresini açın. Güvenilir yerel ağdan doğrudan erişim için listedeki sunucu IP’sini yazın ve çıktıda gösterilen LAN adresini açın. HTTP şifresizdir. Üretimde HTTPS kullanın.
+
+Bu betikle kurulan bir sistemde `bash scripts/install-ubuntu.sh --lan 10.42.0.12` ile erişimi değiştirebilirsiniz. Örnek IP yerine kendi sunucu IP’nizi yazın. Yalnızca yerel erişime dönmek için `bash scripts/install-ubuntu.sh --local` çalıştırın. Kurulum anahtarı komutunu sunucuda çalıştırıp anahtarı yalnızca web sihirbazına girin.
 
 **8000 portu kullanımdaysa** ilk çalıştırmada `bash scripts/install-ubuntu.sh --port 8080` kullanın. Kurulum yarıda kalırsa `.env` dosyasını koruyup `bash scripts/install-ubuntu.sh` komutunu yeniden çalıştırın. Betik kayıtlı portu ve anahtarları kullanır. Portu sonradan değiştirmek için yalnızca `API_PORT=127.0.0.1:8080` satırını düzenleyin. Tarayıcıda ve SSH tünelinde de seçtiğiniz portu kullanın.
 

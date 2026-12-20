@@ -22,7 +22,8 @@
   <link rel="stylesheet" href="/css/profile360.css?v=1">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="stylesheet" href="/css/storage.css?v=1163">
+  <link rel="stylesheet" href="/css/storage.css?v=1165">
+  <link rel="stylesheet" href="/css/workspace-tour.css?v=1">
   <link rel="stylesheet" href="/css/first-run.css?v=1162">
 </head>
 <body>
@@ -46,7 +47,7 @@
         <nav class="onb-tour-rail hidden" id="onb-tour-rail" aria-label="Product tour"></nav>
         <div class="onb-aside-body">
           <h2 class="onb-aside-title" data-i18n="ob.createTitle">Create your workspace</h2>
-          <div class="onb-showcase"><img src="/media/tour/en/dashboard.webp" alt=""></div>
+          <div class="onb-showcase"><img alt=""></div>
         </div>
         <ol class="onb-steps" id="onb-steps">
           <li data-nav="choice"><span class="onb-dot"><span class="ms">fork_right</span></span> <span data-i18n="ob.choiceNav">Get started</span></li>
@@ -148,7 +149,7 @@
             </div>
             <label class="onb-check">
               <input type="checkbox" name="enableTips" checked>
-              <span data-i18n="ob.tips">Show UI tips after I sign in (you can turn this off anytime from Help)</span>
+              <span data-i18n="ob.tips">Show the quick tour after my first sign-in</span>
             </label>
           </section>
 
@@ -362,7 +363,7 @@
     </main>
   </div>
   <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
-  <div id="tip-coach" class="tip-coach hidden" aria-live="polite"></div>
+
 
   <!-- Mobile bottom nav + center scan FAB + more sheet -->
   <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile"></nav>
@@ -373,7 +374,7 @@
   <div id="print-root" class="print-root"></div>
 
   <script src="/js/api.js?v=1.0.16"></script>
-  <script src="/js/i18n.js?v=1164"></script>
+  <script src="/js/i18n.js?v=1166"></script>
   <script src="/js/money.js?v=1.0.6"></script>
   <script src="/js/ui.js?v=1.16.8"></script>
   <script src="/js/barcode.js?v=1.0.6"></script>
@@ -414,13 +415,14 @@
   <script src="/js/views/lines-import.js?v=ml3"></script>
   <script src="/js/views/providers.js?v=1.12.1"></script>
   <script src="/js/views/audit.js?v=1.12.1"></script>
-  <script src="/js/views/backup-settings.js?v=1163"></script>
+  <script src="/js/views/backup-settings.js?v=1165"></script>
   <script src="/js/views/storage.js?v=1163"></script>
   <script src="/js/views/integrations.js?v=1.16.9"></script>
   <script src="/js/views/assistant.js?v=1.12.1"></script>
   <script src="/js/workspace.js?v=1.0.2"></script>
   <script src="/js/notification-sound.js?v=1"></script>
-  <script src="/js/app.js?v=1163"></script>
+  <script src="/js/workspace-tour.js?v=2"></script>
+  <script src="/js/app.js?v=1167"></script>
   <script src="/js/mobile-shell.js?v=1.16.4"></script>
 </body>
 </html>

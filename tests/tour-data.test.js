@@ -132,3 +132,35 @@ test('localized slides keep the English bullet count', () => {
     }
   }
 });
+
+const tourSource = readFileSync(join(ROOT, 'public/js/workspace-tour.js'), 'utf8');
+const tourSteps = runInNewContext(tourSource + '\nworkspaceTourSteps');
+test('First sign-in walks through five tasks without navigating to inaccessible routes', () => {
+  const slides = grabLiteral('OB_TOUR', '[', ']');
+  const entries = slides.filter(s => s.route).map(s => [s.route,{}]);
+  const ids = (allowed,full=false) => Array.from(tourSteps(slides,allowed,full),s=>s.id);
+  assert.deepEqual(ids(entries),['dashboard','employees','hardware','handover','reports']);
+  assert.deepEqual(ids(entries,true),Array.from(entries,([route])=>slides.find(s=>s.route===route).id));
+  assert.deepEqual(ids([['#/assets'],['#/handover']]),['hardware','handover']);
+  assert.deepEqual(ids([['#/licenses']]),['licenses']);
+  assert.deepEqual(ids([]),[]);
+});
+
+test('Tour screenshots match every selectable language, including regional locales', () => {
+  const i18n = readFileSync(join(ROOT,'public/js/i18n.js'),'utf8');
+  const languages = Object.keys(runInNewContext('('+i18n.match(/const LANGS = (\{[^}]+\})/)[1]+')'));
+  assert.deepEqual([...OB_SHOT_LANGS].sort(),languages.sort());
+  const helper = src.slice(src.indexOf('function tourShotUrl'),src.indexOf('const OB_HOTSPOTS'));
+  const url = runInNewContext(helper+'\ntourShotUrl',{OB_SHOT_LANGS});
+  assert.match(url('dashboard','tr-TR'),/^\/media\/tour\/tr\/dashboard\.webp/);
+  assert.match(url('dashboard','unknown'),/^\/media\/tour\/en\/dashboard\.webp/);
+  for(const preview of OB_SHOTS){
+    const variants = new Set();
+    for(const lang of languages){
+      const file = readFileSync(join(ROOT,'public',url(preview,lang).split('?')[0]));
+      assert.equal(file.toString('ascii',8,12),'WEBP');
+      variants.add(file.toString('base64'));
+    }
+    assert.equal(variants.size,languages.length,preview+' should have distinct localized images');
+  }
+});

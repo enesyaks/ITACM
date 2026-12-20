@@ -106,7 +106,7 @@ async function read(){
 }
 async function view(){
   const {target,...data}=await read();
-  const {rows:[last]}=await query('SELECT outcome,updated_at FROM backup_status');
+  const {rows:[last]}=await query('SELECT outcome,updated_at,history,CASE WHEN upload_revision=$1 THEN last_upload END AS last_upload FROM backup_status',[data.revision]);
   const {provider='local',bucket='',region='us-east-1',prefix='itacm',endpoint=''}=target||{};
   return {...data,last,provider,bucket,region,prefix,endpoint:provider==='minio'?endpoint:'',
     zone:Intl.DateTimeFormat().resolvedOptions().timeZone};
@@ -126,7 +126,19 @@ async function configure(input,probe=false){
   if(!result.rowCount)throw HttpError.conflict('backup.changed');
   return true;
 }
-async function record(outcome){
-  await query('INSERT INTO backup_status(outcome) VALUES ($1) ON CONFLICT(singleton) DO UPDATE SET outcome=excluded.outcome,updated_at=now()',[outcome]);
+async function record(outcome, {revision,provider,scheduled,started,bytes}={}){
+  // Never persist the destination, credentials, file paths or raw error messages here.
+  const entry=outcome==='running'?[]:[{
+    outcome, provider, scheduled, revision, bytes,
+    at:new Date().toISOString(), durationMs:Math.max(0,Date.now()-started)
+  }];
+  await query(`INSERT INTO backup_status(outcome,history,last_upload,upload_revision)
+    VALUES ($1,$2::jsonb,CASE WHEN $1='remoteOk' THEN now() END,
+            CASE WHEN $1='remoteOk' THEN $3::integer END)
+    ON CONFLICT(singleton) DO UPDATE SET outcome=excluded.outcome,updated_at=now(),
+      history=(excluded.history || backup_status.history) - 12,
+      last_upload=COALESCE(excluded.last_upload,backup_status.last_upload),
+      upload_revision=COALESCE(excluded.upload_revision,backup_status.upload_revision)`,
+    [outcome,JSON.stringify(entry),revision]);
 }
 module.exports={read,view,configure,destination,permitted,uploadPair,record,test};

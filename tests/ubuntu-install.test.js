@@ -16,6 +16,11 @@ function fixture(t) {
   function stub(name,body) {
     fs.writeFileSync(file(name),'#!/bin/bash\n'+body,{mode:0o700});
   }
+  stub('ip',`echo '2: docker0 inet 172.17.0.1/16'
+    echo '3: br-0123456789ab inet 172.18.0.1/16'
+    echo '4: eno1 inet 10.1.0.5/24'
+    echo '5: eno2 inet 10.42.0.12/24'
+    echo '6: eno3 inet 203.0.113.25/24'`);
   stub('sudo','exit 90');
   stub('apt-get','exit 91');
   stub('ss','if [[ -n "$BUSY" ]]; then echo LISTEN; fi');
@@ -70,4 +75,31 @@ test('Ubuntu installer rejects a partial, duplicate or unrelated environment',t=
     assert.equal(read('.env'),bad);
     assert.equal(read('calls'),calls);
   }
+});
+
+test('LAN access is opt-in, uses the selected server address and preserves secrets on mode changes',t=>{
+  const {run,read}=fixture(t);
+  const initial=run(['--port','8181'],{SSH_CONNECTION:'10.42.0.8 51515 10.42.0.12 22'});
+  assert.equal(initial.status,0,initial.stderr);
+  assert.match(initial.stdout,/@10\.42\.0\.12/);
+  assert.doesNotMatch(initial.stdout,/LAN URL|172\.17|172\.18|203\.0/);
+  const original=read('.env');
+  const lan=run(['--lan','10.42.0.12']);
+  assert.equal(lan.status,0,lan.stderr);
+  assert.match(lan.stdout,/LAN URL: http:\/\/10\.42\.0\.12:8181/);
+  assert.equal(read('.env'),original.replace('127.0.0.1','10.42.0.12'));
+  assert.match(run().stdout,/LAN URL/);
+  assert.equal(run(['--local']).status,0);
+  assert.equal(read('.env'),original);
+});
+
+test('LAN address must be an assigned private address outside Docker networks',t=>{
+  const {run,file}=fixture(t);
+  for(const ip of ['0.0.0.0','192.168.1.20','172.17.0.1','172.18.0.1','203.0.113.25','*']){
+    assert.notEqual(run(['--lan',ip]).status,0);
+    assert.equal(fs.existsSync(file('.env')),false);
+  }
+  const result=run(['--lan','10.42.0.12','--port','8080']);
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/http:\/\/10\.42\.0\.12:8080/);
 });

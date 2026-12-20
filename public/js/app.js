@@ -802,30 +802,21 @@ async function showApp() {
   if (typeof Companies !== 'undefined') Companies.load().catch(() => {});
   navigate().then(() => {
     if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
-    if (localStorage.getItem('itacm_tips_pending') === '1') {
-      localStorage.removeItem('itacm_tips_pending');
-      setTimeout(() => {
-        openModal({
-          title: t('ob.tipsTitle'),
-          body: `
-            <p class="ob-slide-desc">${esc(t('ob.tipsIntro'))}</p>
-            <ul class="ob-bullets">
-              <li><span class="ms">check_circle</span> ${esc(t('ob.tipsBullet1'))}</li>
-              <li><span class="ms">check_circle</span> ${esc(t('ob.tipsBullet2'))}</li>
-              <li><span class="ms">check_circle</span> ${esc(t('ob.tipsBullet3'))}</li>
-            </ul>`,
-          foot: `<button class="btn btn-outline" id="tips-later" data-close>${esc(t('ob.tipsLater'))}</button>
-                 <button class="btn btn-primary" id="tips-start"><span class="ms">tour</span> ${esc(t('ob.tipsStart'))}</button>`,
-          onMount(overlay) {
-            $('#tips-later', overlay).addEventListener('click', () => setTipsEnabled(true));
-            $('#tips-start', overlay).addEventListener('click', () => {
-              closeModal();
-              setTipsEnabled(true);
-              startUiTour();
-            });
-          },
-        });
-      }, 500);
+    let pendingTour;
+    try { pendingTour = localStorage.getItem('itacm_tips_pending'); } catch { /* Browser storage unavailable. */ }
+    if (pendingTour && Auth.profile?.role === 'Owner' &&
+        (pendingTour === '1' || pendingTour === Auth.profile.email?.toLowerCase())) {
+      const session = Auth.token;
+      const tour = startUiTour();
+      if (tour) {
+        try { localStorage.removeItem('itacm_tips_pending'); } catch { /* Browser storage unavailable. */ }
+        tour.addEventListener('close', () => {
+          if (Auth.token === session && typeof checkOnboardingDueOnLogin === 'function') {
+            checkOnboardingDueOnLogin().catch(() => {});
+          }
+        }, {once:true});
+        return;
+      }
     }
     if (typeof checkOnboardingDueOnLogin === 'function') {
       checkOnboardingDueOnLogin().catch(() => {});
@@ -846,6 +837,7 @@ async function showApp() {
 }
 
 function showLogin() {
+  document.querySelector('.wt-dialog')?.close();
   inboxConnection?.abort();
   NotificationSound.reset();
   notifSequence++;
@@ -1118,13 +1110,13 @@ const OB_TOUR = [
   {
     id: 'handover', icon: 'assignment_turned_in', route: '#/handover',
     title: 'Handover (Zimmet)',
-    desc: 'One atomic basket: pick an employee, add hardware and/or mobile lines, confirm — then print or download PDF.',
+    desc: 'Use the handover basket to assign hardware and mobile lines to an employee.',
     bullets: [
-      'Single or separate documents per item',
-      'Accepts Reserved gear when completing a scheduled onboarding',
-      'Multiple visual zimmet designs and editable print preview',
+      'Choose a printed form or request digital approval.',
+      'Select the employee and add available devices.',
+      'Review the devices and lines in the basket.',
     ],
-    tip: 'This is the signed handover workflow — confirm the basket, then print/download the protocol.',
+    tip: 'With digital approval, employees can accept or dispute each item separately.',
     preview: 'handover',
   },
   {
@@ -1273,23 +1265,23 @@ const OB_TOUR_I18N = {
   },
   dashboard: {
     title: 'Panel',
-    desc: 'Sabah operasyon özeti: stok KPI\'ları, son zimmetler, EOL riski, planlı işe alımlar ve lisans / sarf uyarıları.',
+    desc: "Güne başlarken hangi cihazların kullanılabilir olduğunu ve hangi işlerin beklediğini görün.",
     bullets: [
-      'Duruma göre varlık sayıları (Stokta, Zimmetli, Rezerve, Onarımda…)',
-      'Yaklaşan başlangıç tarihlerinde planlı onboarding kartı',
-      'Süresi dolan lisans, kritik sarf ve zil bildirimleri',
+      "Stoktaki ve zimmetli cihaz sayılarını karşılaştırın.",
+      "Yaklaşan işe girişleri kontrol edin.",
+      "Stok ve lisans uyarılarını inceleyin.",
     ],
-    tip: 'Zil ile aynı uyarıları her sayfadan görün; karta tıklayınca ilgili listeye gidersiniz.',
+    tip: "Ayrıntılara ulaşmak için ilgili kartı açın.",
   },
   hardware: {
     title: 'Donanım Envanteri',
-    desc: 'Kişilere zimmetlenen kişisel cihazların canlı kaydı — dizüstü, monitör, telefon ve aksesuarlar.',
+    desc: "Teslim edeceğiniz cihazı envantere ekleyin ve stok durumunu kontrol edin.",
     bullets: [
-      'Otomatik sıralı varlık etiketleri + QR / barkod etiketleri',
-      'Filtreler: durum (Rezerve / Satıldı dahil), konum, kategori, EOL',
-      'Toplu iade, onarım, etiket — ve Excel/CSV içe aktarma',
+      "Cihazı varlık etiketiyle bulun.",
+      "Listeyi konuma veya kategoriye göre filtreleyin.",
+      "Çok sayıda cihazı Excel veya CSV ile içe aktarın.",
     ],
-    tip: 'Yeni Cihaz ile ekleyin, etiket yazdırın, sonra Çalışanlar veya Zimmet ile atayın.',
+    tip: "Daha sonra telefonla taramak için cihazın barkod etiketini yazdırın.",
   },
   network: {
     title: 'Ağ ve Sunucu',
@@ -1313,23 +1305,23 @@ const OB_TOUR_I18N = {
   },
   employees: {
     title: 'Çalışanlar',
-    desc: 'Kimde ne var: cihaz, lisans ve hatlar — artı işe alım onboarding’i ve yapılandırılmış offboarding.',
+    desc: "İlk zimmet için bir çalışan seçin veya yeni bir çalışan kaydı oluşturun.",
     bullets: [
-      'Onboard: başlangıç tarihi seçin, stoktaki cihazları Rezerve edin',
-      'Başlangıç günü hatırlatması (zil + günlük modal) → zimmet yazdırın',
-      'Offboard tasfiyeleri (iade / transfer / hurda / satış) not arşiviyle',
+      "İşe başlayacak kişi için cihaz ayırın.",
+      "Teslim günü geldiğinde bildirimi açın.",
+      "Çalışan profilinden cihazları ve hatları kontrol edin.",
     ],
-    tip: 'Kişiyi açıp zimmetini görün; ilk günden önce Onboard, ayrılırken Offboard kullanın.',
+    tip: "Çalışanın şirketini kontrol edin. Zimmet formunda şirketin kendi tasarımı kullanılabilir.",
   },
   handover: {
     title: 'Zimmet',
-    desc: 'Tek atomik sepet: çalışanı seçin, donanım ve/veya hat ekleyin, onaylayın — yazdırın veya PDF indirin.',
+    desc: "Bir çalışana cihaz veya mobil hat teslim etmek için zimmet sepetini kullanın.",
     bullets: [
-      'Kalem başına tek veya ayrı belgeler',
-      'Planlı onboarding tamamlanırken Rezerve cihazları kabul eder',
-      'Birden çok görsel zimmet tasarımı ve düzenlenebilir önizleme',
+      "Zimmet formunu veya dijital onayı seçin.",
+      "Çalışanı seçip stoktaki cihazları ekleyin.",
+      "Sepetteki cihazları teslimden önce kontrol edin.",
     ],
-    tip: 'İmzalı zimmet akışı buradadır — sepeti onaylayın, sonra tutanağı yazdırın / indirin.',
+    tip: "Dijital onay isterseniz çalışan her cihazı ayrı ayrı onaylayabilir veya itiraz edebilir.",
   },
   licenses: {
     title: 'Yazılım ve Lisanslar',
@@ -1393,13 +1385,13 @@ const OB_TOUR_I18N = {
   },
   reports: {
     title: 'Raporlar',
-    desc: 'Hazır ve özel raporlar — kolon, filtre, CSV çıktısı ve antetli yazdırma.',
+    desc: "Envanter ve zimmet kayıtlarını ekibinizin ihtiyaçlarına göre raporlayın.",
     bullets: [
-      'Yaygın BT soruları için hazır şablonlar',
-      'Birden çok veri kaynağından kendi raporunuzu oluşturun',
-      'Excel için CSV çıktısı veya şirket markasıyla yazdırma',
+      "Hazır bir rapor seçin.",
+      "Görmek istediğiniz sütunları ve filtreleri belirleyin.",
+      "Sonuçları CSV olarak indirin veya yazdırın.",
     ],
-    tip: 'Önce hazır şablonla başlayın; her hafta aynı kesiti istiyorsanız özel rapor kaydedin.',
+    tip: "Düzenli kullandığınız filtreleri özel bir raporda kaydedin.",
   },
   audit: {
     title: 'Denetim Kaydı',
@@ -1912,7 +1904,7 @@ const OB_TOUR_GROUPS = [
 const obGroupOf = (i) => OB_TOUR_GROUPS.find((g) => i >= g.from && i <= g.to) || OB_TOUR_GROUPS[0];
 
 /**
- * Tour slides backed by a real UI screenshot at /media/tour/<id>.webp (1760×1011,
+ * Tour slides backed by a real UI screenshot at /media/tour/<lang>/<id>.webp (1320×758,
  * the app's content column with the sidebar clipped off so it reads near 1:1).
  * Slides not listed here (welcome, howto) keep the drawn preview instead.
  */
@@ -1922,40 +1914,38 @@ const OB_SHOTS = new Set([
   'integrations', 'users',
 ]);
 
-/**
- * Languages we actually ship shots for, under /media/tour/<lang>/. Everything else
- * shows the English set — which is honest rather than lazy: only ~13% of the visible
- * text on these module pages is translated today, so a localized shot would be ~87%
- * identical and cost 16 more images per language. Once a module's UI is genuinely
- * translated, capture that language and add the code here.
- */
-const OB_SHOT_LANGS = new Set(['en']);
+const OB_SHOT_LANGS = new Set(['en','tr','de','fr','es','it','pt','nl','pl','ru','ar','ja']);
 
-/**
- * Numbered markers pinned onto those screenshots, keyed by slide id.
- * `b` is the 1-based bullet the marker explains; x/y are percentages of the image,
- * read off each module's real DOM rather than eyeballed. A bullet describing something
- * the shot doesn't show simply gets no marker.
- * If a module's layout changes, re-run the capture + anchor scripts and update these.
- */
+function tourShotUrl(id, language = i18nLang()) {
+  const code = String(language).toLowerCase().split(/[-_]/)[0];
+  const locale = OB_SHOT_LANGS.has(code) ? code : 'en';
+  return `/media/tour/${locale}/${encodeURIComponent(id)}.webp?v=1164`;
+}
+
+// Coordinates are percentages of the localized demo viewport. b is the bullet number.
 const OB_HOTSPOTS = {
-  dashboard: [{ b: 1, x: 17.6, y: 41.4 }, { b: 3, x: 71.5, y: 48.7 }],
-  hardware: [{ b: 1, x: 11.1, y: 90.2 }, { b: 2, x: 33.5, y: 66 }],
-  network: [{ b: 1, x: 67.5, y: 87 }, { b: 2, x: 38.5, y: 87 }, { b: 3, x: 16, y: 57 }],
-  catalog: [{ b: 1, x: 64, y: 47.6 }],
-  employees: [{ b: 1, x: 13.6, y: 39.3 }, { b: 3, x: 89.4, y: 75.8 }],
-  handover: [{ b: 1, x: 77.4, y: 96.2 }, { b: 2, x: 28.7, y: 49.7 }, { b: 3, x: 77.4, y: 52.9 }],
-  licenses: [{ b: 1, x: 43.4, y: 43.2 }, { b: 2, x: 89.8, y: 43 }, { b: 3, x: 60.6, y: 43 }],
-  lines: [{ b: 1, x: 86, y: 36.9 }, { b: 2, x: 89, y: 73.5 }],
-  providers: [{ b: 1, x: 13.8, y: 69.1 }, { b: 2, x: 13.6, y: 39.3 }],
-  consumables: [{ b: 1, x: 42.5, y: 39.6 }, { b: 2, x: 63.9, y: 49.4 }, { b: 3, x: 92.8, y: 39.6 }],
-  maintenance: [{ b: 1, x: 19, y: 47.9 }, { b: 2, x: 88.6, y: 47.9 }],
-  stockcount: [{ b: 1, x: 14.9, y: 43.5 }, { b: 2, x: 91.7, y: 43.5 }],
-  reports: [{ b: 1, x: 13.8, y: 87.8 }, { b: 2, x: 26.5, y: 59.8 }, { b: 3, x: 13.8, y: 40.1 }],
-  audit: [{ b: 1, x: 50, y: 33.8 }, { b: 2, x: 41.5, y: 56.1 }],
-  integrations: [{ b: 1, x: 9, y: 23.8 }, { b: 2, x: 26.8, y: 57.5 }],
-  users: [{ b: 1, x: 17.8, y: 43.3 }],
+  dashboard: [{b:1,x:19,y:27},{b:2,x:52,y:89},{b:3,x:89,y:53}],
+  hardware: [{b:1,x:12,y:65},{b:2,x:46,y:43},{b:3,x:65,y:9}],
+  network: [{b:1,x:68,y:67},{b:2,x:42,y:79},{b:3,x:33,y:39}],
+  catalog: [{b:1,x:64,y:52}],
+  employees: [{b:1,x:84,y:12},{b:3,x:89,y:63}],
+  handover: [{b:1,x:85,y:80},{b:2,x:38,y:34},{b:3,x:76,y:48}],
+  licenses: [{b:1,x:48,y:32},{b:2,x:83,y:42},{b:3,x:67,y:48}],
+  lines: [{b:1,x:22,y:25},{b:2,x:63,y:54}],
+  providers: [{b:1,x:14,y:67},{b:2,x:28,y:41},{b:3,x:56,y:24}],
+  consumables: [{b:1,x:17,y:22},{b:2,x:44,y:23},{b:3,x:23,y:53}],
+  maintenance: [{b:1,x:50,y:24},{b:2,x:43,y:52}],
+  stockcount: [{b:1,x:81,y:12}],
+  reports: [{b:1,x:32,y:65},{b:2,x:31,y:37},{b:3,x:14,y:85}],
+  audit: [{b:1,x:54,y:23}],
+  integrations: [{b:1,x:86,y:28},{b:2,x:69,y:42}],
+  users: [{b:1,x:48,y:25}],
 };
+
+function tourSpots(id) {
+  const points = OB_HOTSPOTS[id] || [];
+  return i18nLang() === 'ar' ? points.map(h => ({...h,x:100-h.x})) : points;
+}
 
 /** Validate the current setup step's fields; on failure show an inline error + focus. */
 function validateObStep(step) {
@@ -2023,9 +2013,7 @@ function setObIndicator() {
  * thing. A bullet whose subject isn't visible in the shot stays unnumbered.
  */
 function obShotSlideHtml(s, badge) {
-  const uiLang = (typeof i18nLang === 'function') ? i18nLang() : 'en';
-  const lang = OB_SHOT_LANGS.has(uiLang) ? uiLang : 'en';
-  const spots = OB_HOTSPOTS[s.id] || [];
+  const spots = tourSpots(s.id);
   const numOf = (bulletNo) => {
     const k = spots.findIndex((h) => h.b === bulletNo);
     return k < 0 ? 0 : k + 1;
@@ -2046,7 +2034,7 @@ function obShotSlideHtml(s, badge) {
         <p class="ob-slide-desc">${esc(s.desc)}</p>
       </div>
       <figure class="obs-figure">
-        <img class="obs-img" src="/media/tour/${encodeURIComponent(lang)}/${encodeURIComponent(s.preview)}.webp"
+        <img class="obs-img" src="${tourShotUrl(s.preview)}"
              data-shot="${esc(s.preview)}" alt=""
              width="1320" height="758" fetchpriority="high" decoding="async">
         ${pins}
@@ -2091,7 +2079,7 @@ function renderObTourSlide() {
     shotImg.addEventListener('error', () => {
       if (shotImg.dataset.fellBack) return;
       shotImg.dataset.fellBack = '1';
-      shotImg.src = `/media/tour/en/${encodeURIComponent(shotImg.dataset.shot)}.webp`;
+      shotImg.src = tourShotUrl(shotImg.dataset.shot, 'en');
     }, { once: true });
   }
   const back = $('#ob-form-back'); if (back) back.style.visibility = obTourIdx === 0 ? 'hidden' : '';
@@ -2281,6 +2269,8 @@ function renderTour() {
   const scr = $('#onboarding-screen');
   if (!scr) return;
   scr.dataset.phase=obPhase;
+  const cover = scr.querySelector('.onb-showcase img');
+  if (cover && cover.getAttribute('src') !== tourShotUrl('dashboard')) cover.src = tourShotUrl('dashboard');
   $('.onb-main',scr).scrollTop=0;
   const nav = $('#onb-nav');
   if (nav) nav.classList.toggle('is-tour', obPhase === 'tour');
@@ -2472,11 +2462,6 @@ function bindOnboarding() {
         defaultTemplateId: obDefaultTplId,
         handoverTemplates: buildTemplatesForSetup(obDefaultTplId),
       };
-      // Tips preference (UI coach marks after first login)
-      const tipsBox = form.elements.enableTips;
-      localStorage.setItem('itacm_tips', tipsBox && tipsBox.checked ? '1' : '0');
-      if (tipsBox && tipsBox.checked) localStorage.setItem('itacm_tips_pending', '1');
-
       const res = await fetch('/api/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2485,6 +2470,11 @@ function bindOnboarding() {
       const json = await res.json();
       if (!res.ok || json.success === false) throw new Error(json.error || 'Setup failed');
 
+      // Only offer the tour after a completed setup and the Owner's login checks.
+      try {
+        if (form.elements.enableTips.checked) localStorage.setItem('itacm_tips_pending', body.adminEmail.toLowerCase());
+        else localStorage.removeItem('itacm_tips_pending');
+      } catch { /* Setup succeeded even when browser storage is unavailable. */ }
       await loadAppConfig();
       toast(`${body.companyName} · ${t('login.lead')}`, 'success');
       $('#login-form').elements.email.value = body.adminEmail;
@@ -2904,7 +2894,7 @@ function showHelp() {
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px">
         <button type="button" class="btn btn-outline" id="help-page-tip"><span class="ms">push_pin</span> ${esc(t('hlp.showTipPage'))}</button>
         <button type="button" class="btn btn-outline" id="help-ui-tour"><span class="ms">tour</span> ${esc(t('hlp.guidedTour'))}</button>
-        <button type="button" class="btn btn-outline" id="help-product-tour"><span class="ms">auto_awesome</span> ${esc(t('hlp.replayIntro'))}</button>
+        <button type="button" class="btn btn-outline" id="help-product-tour"><span class="ms">auto_awesome</span> ${esc(t('ob.tourNav'))}</button>
       </div>
       <div class="gs-section">${esc(t('hlp.keyboard'))}</div>
       <div class="gs-item"><span class="ms">keyboard_command_key</span><div style="flex:1">${esc(t('hlp.focusSearch'))}</div><code>Cmd/Ctrl + K</code></div>
@@ -2936,7 +2926,7 @@ function showHelp() {
       });
       $('#help-product-tour', overlay).addEventListener('click', () => {
         closeModal();
-        showProductTourModal();
+        startUiTour(true);
       });
     },
   });
@@ -2980,111 +2970,6 @@ function renderPageTip(opts = {}) {
     el.classList.add('hidden');
     toast(t('ob.tipsOffToast'), 'success');
   });
-}
-
-function showProductTourModal() {
-  let step = 0;
-  const paint = (overlay) => {
-    const s = obItem(OB_TOUR[step]);
-    $('#pt-body', overlay).innerHTML = `
-      <div class="ob-slide-grid" style="margin:0">
-        <div>
-          <span class="ob-slide-badge"><span class="ms ms-sm">${s.icon}</span> ${step + 1}/${OB_TOUR.length}</span>
-          <h2 class="ob-slide-title" style="font-size:20px">${esc(s.title)}</h2>
-          <p class="ob-slide-desc">${esc(s.desc)}</p>
-          <ul class="ob-bullets">${s.bullets.map((b) => `<li><span class="ms">check_circle</span> ${esc(b)}</li>`).join('')}</ul>
-          ${s.tip ? `<div class="ob-tip-callout"><span class="ms">lightbulb</span> ${esc(s.tip)}</div>` : ''}
-        </div>
-        <div class="ob-preview-wrap">${obPreviewHtml(s.preview)}</div>
-      </div>`;
-    $('#pt-back', overlay).disabled = step === 0;
-    $('#pt-next', overlay).innerHTML = step === OB_TOUR.length - 1
-      ? `<span class="ms">check</span> ${esc(t('ob.tourDone'))}`
-      : `${esc(t('ob.next'))} <span class="ms">arrow_forward</span>`;
-  };
-  openModal({
-    title: t('ob.tourTitle'),
-    wide: true,
-    body: '<div id="pt-body"></div>',
-    foot: `<button class="btn btn-outline" id="pt-back"><span class="ms">arrow_back</span> ${esc(t('ob.back'))}</button>
-           <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
-           <button class="btn btn-primary" id="pt-next">${esc(t('ob.next'))}</button>`,
-    onMount(overlay) {
-      const repaint = () => { paint(overlay); mountObHowtoMedia(overlay); };
-      repaint();
-      $('#pt-back', overlay).addEventListener('click', () => { if (step > 0) { step--; repaint(); } });
-      $('#pt-next', overlay).addEventListener('click', () => {
-        if (step >= OB_TOUR.length - 1) closeModal();
-        else { step++; repaint(); }
-      });
-    },
-  });
-}
-
-function startUiTour() {
-  const steps = OB_TOUR.filter((s) => s.route);
-  let i = 0;
-  const coach = $('#tip-coach');
-  if (!coach) return;
-
-  const clear = () => {
-    coach.classList.add('hidden');
-    coach.innerHTML = '';
-    $$('#nav a.tip-highlight').forEach((a) => a.classList.remove('tip-highlight'));
-  };
-
-  const show = () => {
-    if (i >= steps.length) {
-      clear();
-      toast(t('ob.sidebarTourDone'), 'success');
-      return;
-    }
-    const s = obItem(steps[i]);
-    location.hash = s.route;
-    setTimeout(() => {
-      $$('#nav a').forEach((a) => a.classList.toggle('tip-highlight', a.dataset.route === s.route));
-      const navLink = $(`#nav a[data-route="${s.route}"]`);
-      let top = 120;
-      let left = 280;
-      if (navLink) {
-        const r = navLink.getBoundingClientRect();
-        top = Math.max(72, r.top);
-        left = Math.min(window.innerWidth - 340, r.right + 12);
-      }
-      coach.classList.remove('hidden');
-      coach.style.top = `${top}px`;
-      coach.style.left = `${left}px`;
-      coach.innerHTML = `
-        <div class="tip-coach-card">
-          <div class="tip-coach-head">
-            <span class="ms">${s.icon}</span>
-            <strong>${esc(s.title)}</strong>
-            <span class="cell-sub">${i + 1}/${steps.length}</span>
-          </div>
-          <p>${esc(s.desc)}</p>
-          ${Array.isArray(s.bullets) && s.bullets.length
-            ? `<ul class="tip-coach-bullets">${s.bullets.slice(0, 2).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`
-            : ''}
-          ${s.tip ? `<p class="tip-coach-extra">${esc(s.tip)}</p>` : ''}
-          <div class="tip-coach-actions">
-            <button type="button" class="btn btn-outline btn-sm" id="coach-skip">${esc(t('ob.tourSkip') || 'Skip tour')}</button>
-            <button type="button" class="btn btn-primary btn-sm" id="coach-next">
-              ${i === steps.length - 1 ? esc(t('ob.tourDone')) : esc(t('ob.next'))} <span class="ms">arrow_forward</span>
-            </button>
-          </div>
-        </div>`;
-      // Now that the card is rendered we know its real height — clamp the top so
-      // the whole card (including the Skip / Next buttons) stays on-screen even
-      // for tall steps near the bottom of the sidebar.
-      const ch = coach.offsetHeight;
-      coach.style.top = `${Math.max(12, Math.min(top, window.innerHeight - ch - 16))}px`;
-      $('#coach-skip', coach).addEventListener('click', clear);
-      $('#coach-next', coach).addEventListener('click', () => { i++; show(); });
-      renderPageTip();
-    }, 280);
-  };
-  setTipsEnabled(true);
-  show();
 }
 
 async function showAccountSecurity() {

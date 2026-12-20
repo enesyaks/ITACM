@@ -39,3 +39,19 @@ test('toPrune — keeps the newest N, removes the rest', () => {
 test('toPrune — keep is floored at 1', () => {
   assert.deepEqual(toPrune(['b', 'a'], 0), ['a']);
 });
+
+test('Only nonempty SQL and document pairs count for scheduling and retention', t=>{
+  const fs=require('node:fs');
+  const path=require('node:path');
+  const dir=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'backup-pair-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const {pairInfo}=require('../src/providers/postgres/backupService');
+  const file={path:path.join(dir,'itacm-demo.sql.gz'),bytes:30};
+  const docs=path.join(dir,'itacm-demo.documents.tar.gz');
+  assert.equal(pairInfo(file).complete,false);
+  fs.writeFileSync(docs,'');
+  assert.equal(pairInfo(file).complete,false);
+  fs.writeFileSync(docs,'abc');
+  assert.equal(pairInfo({...file,bytes:0}).complete,false);
+  assert.deepEqual(pairInfo(file),{complete:true,documentBytes:3});
+});

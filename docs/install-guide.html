@@ -316,9 +316,11 @@
       <details class="card" open><summary>Ubuntu 24.04 · ${lang==='tr'?'Hızlı kurulum':'Quick start'}</summary>
       <p>${lang==='tr'?'Yeni kurulum için yalnızca Git ile başlayın. Bu yolu seçerseniz aşağıdaki manuel adımları atlayın.':'Start with Git on a fresh server. Skip the manual steps below if you use this installer.'}</p>
       ${term(C.clone+'\nbash scripts/install-ubuntu.sh')}
-      <p>${lang==='tr'?'Sunucuda terminalin gösterdiği anahtar komutunu çalıştırın. Anahtarı paylaşmayın. Uzak sunucu kullanıyorsanız kendi bilgisayarınızdan SSH tüneli açın.':'Run the key command shown on the server and keep the key private. For a remote server, open an SSH tunnel from your computer.'}</p>
-      ${term('ssh -N -L 8000:127.0.0.1:8000 user@SERVER_IP')}
-      <a href="http://127.0.0.1:8000">http://127.0.0.1:8000</a>
+      <p>${lang==='tr'?'Sunucuda terminalin gösterdiği komutla kurulum anahtarını alın. Anahtarı paylaşmayın.':'Run the displayed key command on the server and keep the key private.'}</p>
+      <h3>${lang==='tr'?'Aynı ağdaki bilgisayardan erişim':'Local network access'}</h3>
+      <p>${lang==='tr'?'Kurulum sırasında listelenen sunucu IP’sini yazın ve terminaldeki LAN URL adresini açın. Örneğin IP 10.42.0.12 ise http://10.42.0.12:8000 kullanın. HTTP şifresizdir. Yalnızca güvenilir ağlarda kullanın.':'Enter a listed server IP and open the printed LAN URL. For example, use http://10.42.0.12:8000 for 10.42.0.12. HTTP is unencrypted. Use only on trusted networks.'}</p>
+      <h3>${lang==='tr'?'Yalnızca sunucu ve SSH':'Local access and SSH'}</h3>
+      <p>${lang==='tr'?'Enter ile devam ederseniz ağdan doğrudan erişim kapalıdır. Kendi bilgisayarınızda terminalin önerdiği SSH komutunu çalıştırın ve http://127.0.0.1:8000 adresini açın.':'Press Enter to keep network access disabled. On your computer, run the suggested SSH command and open http://127.0.0.1:8000.'}</p>
       <details><summary>${lang==='tr'?'8000 portu kullanımda mı?':'Port 8000 in use?'}</summary>
       <p>${lang==='tr'?'Yeni kurulumda farklı bir port seçin. .env oluştuysa yalnızca API_PORT=127.0.0.1:8080 satırını düzenleyin. Tarayıcıda ve SSH tünelinde aynı portu kullanın.':'Choose another port for a fresh install. If .env already exists, edit only API_PORT=127.0.0.1:8080. Use that port in your browser and SSH tunnel.'}</p>
       ${term('bash scripts/install-ubuntu.sh --port 8080')}</details></details>

@@ -6,6 +6,18 @@ async function mountBackupSettings(host){
   catch(e){host.textContent=message(e);return;}
   if(!host.isConnected)return;
   const ownerTarget=cfg.provider;
+  const date=value=>new Date(value).toLocaleString(i18nLang(),{dateStyle:'medium',timeStyle:'short'});
+  const history=cfg.last?.history||[];
+  const rows=history.map(item=>{
+    const issue=['partial','failed'].includes(item.outcome);
+    const source=item.scheduled?t('dash.scheduled'):label('manual');
+    const provider=({s3:'Amazon S3',minio:'MinIO',local:label('local')})[item.provider]||'—';
+    const seconds=new Intl.NumberFormat(i18nLang(),{style:'unit',unit:'second',maximumFractionDigits:1}).format(item.durationMs/1000);
+    const size=item.bytes?' · '+(item.bytes/1048576).toLocaleString(i18nLang(),{maximumFractionDigits:2})+' MiB':'';
+    return `<li><span class="ms ${issue?'bk-error':''}" aria-hidden="true">${issue?'warning':'check_circle'}</span>
+      <div><strong>${esc(label(item.outcome))}</strong><small>${esc(provider)} · ${esc(source)}</small></div>
+      <div><time>${esc(date(item.at))}</time><small>${esc(seconds+size)}</small></div></li>`;
+  }).join('');
   const field=(key,title,type='text',attrs='')=>`<label>${esc(title)}
     <input dir="ltr" type="${type}" name="${key}" value="${esc(cfg[key]??'')}" ${attrs}></label>`;
   host.innerHTML=`<form class="bk-form" autocomplete="off">
@@ -41,6 +53,8 @@ async function mountBackupSettings(host){
     <div class="sh-line bk-status"><div><strong>${esc(t('common.status'))}</strong><small data-status></small></div>
       <button class="btn btn-outline" type="button" data-start><span class="ms">backup</span>${esc(label('run'))}</button>
     </div>
+    ${ownerTarget==='local'?'':`<div class="sh-line"><strong>${esc(label('lastUpload'))}</strong><span>${cfg.last?.last_upload?esc(date(cfg.last.last_upload)):'—'}</span></div>`}
+    ${rows?`<details class="bk-history"><summary>${esc(t('common.history'))} · ${history.length}</summary><ol>${rows}</ol></details>`:''}
   </form>`;
   const form=host.querySelector('form'),f=form.elements;
   const probe=form.querySelector('[data-probe]'),run=form.querySelector('[data-start]');
