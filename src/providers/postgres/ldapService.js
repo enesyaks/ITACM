@@ -496,6 +496,11 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
     throw HttpError.badRequest(msg);
   }
 
+  // Never adopt a cloud-managed identity implicitly on a reverse sync.
+  const cloud = new Set((await query(`SELECT lower(e.email) AS email FROM entra_people p
+    JOIN employees e ON e.id=p.employee_id WHERE (p.managed OR p.managed_user) AND e.ldap_guid IS NULL`)).rows.map(r=>r.email));
+  people=people.filter(p=>{if(!cloud.has(p.email))return true;skip('entraManaged');return false;});
+  if(!people.length)throw HttpError.badRequest('Directory contains only cloud-managed identities');
   const seenGuids = [];
   const dnToEmployee = new Map(); // directory DN → employee id, for the manager pass
 

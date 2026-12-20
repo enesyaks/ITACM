@@ -75,6 +75,21 @@ router.post('/sso/test', authenticate, requirePermission('integration', 'manage'
 }));
 
 /* ---- Directory (Active Directory / LDAP) — bind password is write-only ---- */
+const entra = require('../providers/postgres/entraService');
+for(const [method,path,fn] of [
+  ['get','',()=>entra.get()],
+  ['put','',(b,a)=>entra.save(b,a)],
+  ['post','/test',b=>entra.test(b)],
+  ['post','/preview',(_,actor)=>entra.run({actor,preview:true})],
+  ['post','/sync',(_,actor)=>entra.run({actor})],
+  ['post','/resolve',(b,a)=>entra.resolve(b,a)],
+  ['get','/people',(_,a,req)=>entra.directory(req.query.q)]
+]){
+  router[method]('/entra'+path,authenticate,requireRole('Owner'),asyncHandler(async(req,res)=>{
+    res.json({success:true,data:await fn(req.body||{},req.user.email,req)});
+  }));
+}
+
 const ldapService = require('../providers/postgres/ldapService');
 
 router.get('/ldap', authenticate, requirePermission('integration', 'read'), asyncHandler(async (req, res) => {

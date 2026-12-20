@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.20.1](https://img.shields.io/badge/release-v1.20.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.1)
+[![v1.21.0](https://img.shields.io/badge/release-v1.21.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.21.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,7 +17,16 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 
 </div>
 
-**New in v1.20.1** — A verification campaign covering several departments appears under each department filter and only once in the full calendar. This patch also localizes 292 interface entries across the 12 supported languages. No new database migration is needed when upgrading from v1.20.0.
+## v1.21 · Microsoft Entra ID
+
+**Keep your existing AD/LDAP setup and add Microsoft sign-in.** Local accounts remain available. Owners can review identity matches before linking an existing account.
+
+1. Register a single-tenant web app with the redirect URI `https://your-host/api/auth/sso/callback`. Grant Microsoft Graph application permission `User.Read.All` and, for group rules, `GroupMember.Read.All` with admin consent.
+2. Open **Integrations → Microsoft Entra ID** as Owner. Enter the tenant and client IDs, configure a client secret or certificate, test the connection and save.
+3. Preview the directory and run the first sync manually. Group rules assign roles to managed accounts in priority order. They do not limit employee imports.
+4. Review conflicts, test Microsoft sign-in with a pilot account and schedule hourly or daily updates. Check sync history for failures.
+
+**Upgrading?** Back up PostgreSQL before migration 123. Entra ID stays off until configured. Keep a local Owner account for recovery.
 
 ## v1.20 · Plan work, review approvals and track costs
 

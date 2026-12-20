@@ -25,7 +25,7 @@ function isReady(cfg) {
 // config change in the UI transparently rebuilds it.
 let cache = { sig: null, config: null };
 function sigOf(cfg) {
-  return [cfg.issuer, cfg.clientId, cfg.redirectUri, cfg.clientSecret ? 'y' : 'n'].join('|');
+  return [cfg.issuer, cfg.clientId, cfg.redirectUri, cfg.revision || require('node:crypto').createHash('sha256').update(cfg.clientSecret || '').digest('hex')].join('|');
 }
 
 /** Discovered provider metadata + client credentials, ready to use. */
@@ -33,7 +33,16 @@ async function getConfig(cfg) {
   if (!isReady(cfg)) throw HttpError.badRequest('SSO is not enabled or is misconfigured');
   const sig = sigOf(cfg);
   if (cache.sig === sig && cache.config) return cache.config;
-  const config = await oidcClient.discovery(new URL(cfg.issuer), cfg.clientId, cfg.clientSecret);
+  let auth;
+  if (cfg.entra && cfg.cert) {
+    const {key,thumb}=require('./entraGraph').certificate(cfg);
+    const pk=await require('node:crypto').webcrypto.subtle.importKey('pkcs8',key.export({format:'der',type:'pkcs8'}),{name:'RSA-PSS',hash:'SHA-256'},false,['sign']);
+    auth=oidcClient.PrivateKeyJwt(pk,{[oidcClient.modifyAssertion]:(header,payload)=>{
+      header['x5t#S256']=thumb;
+      payload.aud=require('./entraGraph').authority(cfg)+'/oauth2/v2.0/token';
+    }});
+  } else if(cfg.entra) auth=oidcClient.ClientSecretPost(cfg.clientSecret);
+  const config = await oidcClient.discovery(new URL(cfg.issuer), cfg.clientId, cfg.cert?undefined:cfg.clientSecret,auth);
   cache = { sig, config };
   return config;
 }

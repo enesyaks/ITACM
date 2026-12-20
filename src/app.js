@@ -272,6 +272,7 @@ function createApp() {
         configError,
         onboardingVideoUrl,
         ownerMfaRequired,
+        entraEnabled: await require('./providers/postgres/entraService').loginConfig().then(()=>true,()=>false),
         sso,
         // Which answer this is. The client uses it to notice it is holding the
         // anonymous one and fetch again once it has a session.

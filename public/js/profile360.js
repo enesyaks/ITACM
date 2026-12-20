@@ -1,9 +1,9 @@
 /* Common drawer components. Callers supply only sections available to this viewer. */
 const Profile360 = (() => {
   const icon = name => `<span class="ms" aria-hidden="true">${esc(name)}</span>`;
-  function hero({ symbol, initials, title, status, type, meta, tag, vip }) {
+  function hero({ symbol, photo, initials, title, status, type, meta, tag, vip }) {
     return `<header class="p360-hero">
-      <div class="p360-avatar">${symbol ? icon(symbol) : esc(initials)}</div>
+      <div class="p360-avatar">${photo && /^[A-Za-z0-9+/]+=*$/.test(photo) ? '<img src="data:image/jpeg;base64,'+photo+'" alt="" style="width:100%;height:100%;border-radius:inherit;object-fit:cover">' : symbol ? icon(symbol) : esc(initials)}</div>
       <div class="p360-identity">
         <div class="p360-kicker">${esc(type)} 360°${tag ? ' · ' + esc(tag) : ''}</div>
         <h2>${esc(title)}</h2>

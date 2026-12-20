@@ -85,7 +85,7 @@ async function issueSession(user, meta = {}, { rememberMe = false, sso = false, 
       mustChangePassword: !!user.must_change_password,
       // Directory accounts have no local password to change; the profile screen
       // hides the form. The server refuses regardless (assertPasswordIsOurs).
-      directoryManaged: !!user.ldap_guid,
+      directoryManaged: !!(user.ldap_guid || user.entra_managed),
     },
     ...(!sso && (policy.mandatory||roleRequiresMfa(user.role)) && !user.mfa_enabled
       ? { mfaEnrollmentRequired: true }
@@ -308,6 +308,7 @@ function auditLockout(user, count, meta) {
 async function verifyAgainstDirectory(user, password) {
   try {
     const ldapService = require('./ldapService');
+    if(user.entra_managed)return false;
     const person = await ldapService.authenticate(user.email, password);
     if (!person) return false;
     // The filter could, if mis-written, match a different person than the one
@@ -335,7 +336,7 @@ async function verifyAgainstDirectory(user, password) {
 async function login({ email, password, rememberMe }, meta = {}) {
   if (!email || !password) throw HttpError.badRequest('email and password are required');
 
-  const { rows } = await query('SELECT * FROM users WHERE email = $1', [email.toLowerCase()]);
+  const { rows } = await query('SELECT users.*, EXISTS(SELECT FROM entra_people WHERE user_id=users.id AND managed_user) AS entra_managed FROM users WHERE email = $1', [email.toLowerCase()]);
   const user = rows[0];
   try {
     assertNotLocked(user);
@@ -348,7 +349,7 @@ async function login({ email, password, rememberMe }, meta = {}) {
     throw err;
   }
   const match = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
-  let valid = user && match;
+  let valid = user && match && !user.entra_managed;
   let viaDirectory = false;
   // Directory (AD/LDAP) fallback. Invite-only, like SSO: the directory can
   // verify the password of an account that ALREADY exists here, but a
@@ -432,6 +433,20 @@ async function loginWithOidc(claims, cfg = {}, meta = {}) {
   const sub = String((claims && claims.sub) || '').trim();
   const email = String((claims && claims.email) || '').trim().toLowerCase();
   if (!iss || !sub) throw HttpError.unauthorized('SSO token is missing a subject');
+  if (cfg.entra) {
+    const denied=()=>HttpError.forbidden('Microsoft account not linked',{code:'sso_no_account'});
+    if(iss!==cfg.issuer||claims.tid!==cfg.tenant||!require('../../utils/entraGraph').guid(claims.oid))throw denied();
+    const {rows:[linked]}=await query(`SELECT u.* FROM entra_people p JOIN users u ON u.id=p.user_id
+      JOIN employees e ON e.id=p.employee_id WHERE p.tenant=$1 AND p.oid=$2 AND NOT p.ignored
+      AND p.profile->>'accountEnabled'='true' AND p.profile->>'userType'='Member'
+      AND u.status='Active' AND e.status='Active' AND u.role<>'Owner' AND lower(u.email)=lower(e.email)
+      AND lower(u.email)=lower(coalesce(nullif(p.profile->>'mail',''),p.profile->>'userPrincipalName'))`,[cfg.tenant,claims.oid]);
+    if(!linked)throw denied();
+    await clearLoginFailure(linked.id);
+    auditSsoLogin(linked,iss,meta);
+    linked.entra_managed=true;
+    return issueSession(linked,meta,{rememberMe:true,sso:true});
+  }
   // An unverified email must never be trusted for account matching — that is the
   // classic SSO account-takeover vector.
   if (!email || claims.email_verified !== true) {
@@ -456,6 +471,8 @@ async function loginWithOidc(claims, cfg = {}, meta = {}) {
         { code: 'sso_no_account' }
       );
     }
+    if ((await query('SELECT 1 FROM entra_people WHERE user_id=$1 AND managed_user',[user.id])).rowCount)
+      throw HttpError.forbidden('Use Microsoft sign-in',{code:'sso_conflict'});
     if (user.oidc_sub && (user.oidc_sub !== sub || user.oidc_iss !== iss)) {
       throw HttpError.forbidden('This account is already linked to a different SSO identity', { code: 'sso_conflict' });
     }
@@ -602,7 +619,7 @@ async function recordLogin() { /* no-op */ }
  * login() refuses a password for this user, there is nothing to change.
  */
 async function assertPasswordIsOurs(row) {
-  if (row.ldap_guid) {
+  if (row.ldap_guid || (await query('SELECT 1 FROM entra_people WHERE user_id=$1 AND managed_user',[row.id])).rowCount) {
     throw HttpError.forbidden(
       'Your password is managed by the directory — change it there, not here.',
       { code: 'password_external' }
@@ -929,7 +946,7 @@ async function setUserRole(uid, role, actor) {
 
 async function getVerifiedProfile(user) {
   const { rows } = await query(
-    `SELECT username, mfa_enabled, must_change_password, ldap_guid,
+    `SELECT username, mfa_enabled, must_change_password, ldap_guid, EXISTS(SELECT FROM entra_people WHERE user_id=users.id AND managed_user) AS entra_managed,
             permission_group_id AS "permissionGroupId",
             custom_constraints AS "customConstraints"
      FROM users WHERE id = $1`,
@@ -963,7 +980,7 @@ async function getVerifiedProfile(user) {
     // is where the UI reads it from: /auth/verify-token rebuilds Auth.profile on
     // every session restore, so the flag has to live here and not only on the
     // object issueSession() hands back at login.
-    directoryManaged: !!row?.ldap_guid,
+    directoryManaged: !!(row?.ldap_guid || row?.entra_managed),
     permissionGroupId: enriched.permissionGroupId,
     customConstraints: enriched.customConstraints,
     permissions: uiPermissionsFromIam(iamPermissions, enriched.role),

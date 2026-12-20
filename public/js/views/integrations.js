@@ -20,6 +20,7 @@ Views.integrations = async function (el, params = {}) {
     api('/integrations/email-templates').catch(() => ({})),
     api('/ai/config').catch(() => ({ enabled: false, provider: 'ollama', providers: [] })),
   ]);
+  const entraCfg = canExport ? await api('/integrations/entra') : null;
   const sso = await api('/integrations/sso').catch(() => ({}));
   const inbound = await api('/integrations/inbound-mail').catch(() => ({}));
   const ldapCfg = await api('/integrations/ldap').catch(() => ({}));
@@ -231,6 +232,7 @@ Views.integrations = async function (el, params = {}) {
         </div>` : ''}
       </section>
 
+      ${entraCfg ? '<section class="card card-pad int-pane en121" data-int="entra"></section>' : ''}
       <section class="card card-pad int-pane" data-int="ldap" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">domain</span> ${esc(t('int.ldap.title'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('int.ldap.hint'))}</p>
@@ -588,6 +590,7 @@ GET /api/integrations/licenses/:id/sam
 
   // Wall of forms -> status board + side nav. Sections keep their markup and
   // ids, so every listener below still finds its element.
+  if(entraCfg) entraPanel(el.querySelector('.en121'),entraCfg);
   buildIntegrationShell();
 
   /** Per-integration status, derived from the config we already fetched. */
@@ -615,6 +618,7 @@ GET /api/integrations/licenses/:id/sam
       sso: sso.ready || sso.issuer
         ? { state: sso.enabled === false ? 'warn' : 'on', label: sso.enabled === false ? (t('int.st.configured') || 'Configured') : (t('int.st.on') || 'On'), detail: hostOf(sso.issuer) }
         : { state: 'none', label: t('int.st.none') || 'Not set up', detail: '' },
+      entra:{state:entraCfg?.enabled?'on':'idle',label:t(entraCfg?.enabled?'int.st.on':'int.st.off'),detail:'Microsoft Graph · OIDC'},
       ldap: ldapReady
         ? { state: ldapCfg.enabled ? 'on' : 'warn', label: ldapCfg.enabled ? (t('int.st.on') || 'On') : (t('int.st.configured') || 'Configured'), detail: [hostOf(ldapCfg.url), lastLdap].filter(Boolean).join(' · ') }
         : { state: 'none', label: t('int.st.none') || 'Not set up', detail: '' },
@@ -644,7 +648,7 @@ GET /api/integrations/licenses/:id/sam
   /** Icon per section — falls back to a generic plug. */
   function intIcon(key) {
     return ({
-      ai: 'auto_awesome', smtp: 'mail', sso: 'passkey', ldap: 'domain', mailoauth: 'link',
+      ai: 'auto_awesome', smtp: 'mail', sso: 'passkey', ldap: 'domain', entra:'diamond', mailoauth: 'link',
       inbound: 'forward_to_inbox', templates: 'markunread_mailbox', apikeys: 'key',
       webhooks: 'webhook', customfields: 'tune', migration: 'swap_horiz', updates: 'system_update_alt',
       ocr: 'document_scanner', ticketing: 'confirmation_number', sync: 'api',

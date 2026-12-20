@@ -120,6 +120,13 @@ async function getEmployee(id) {
   );
   if (!rows[0]) throw HttpError.notFound(`Employee ${id} not found`);
   const emp = mapRow(rows[0]);
+  const {rows:[cloud]}=await query(`SELECT photo, profile->>'officeLocation' AS office,profile->>'companyName' AS company
+      FROM entra_people WHERE employee_id=$1 AND NOT ignored AND profile->>'accountEnabled'='true'`,[id]);
+  if(cloud){
+    emp.entraOffice=cloud.office;
+    emp.entraCompany=cloud.company;
+    if(cloud.photo)emp.entraPhoto=cloud.photo.toString('base64');
+  }
   const email = String(emp.email || '').trim().toLowerCase();
   if (email) {
     const { rows: portal } = await query(

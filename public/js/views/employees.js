@@ -680,9 +680,9 @@ async function showEmployeeDetail(emp, stacked = false) {
     title: `${t('emp.colEmployee')} 360° · ${emp.fullName}`,
     wide: true, drawer: true, stack: stacked,
     body: `<div class="p360 p360-person">
-      ${Profile360.hero({initials:initials(emp.fullName),title:emp.fullName,type:t('emp.colEmployee'),
+      ${Profile360.hero({photo:emp.entraPhoto,initials:initials(emp.fullName),title:emp.fullName,type:t('emp.colEmployee'),
         tag:String(emp.id).slice(0,8).toUpperCase(),status:emp.status,vip:emp.vip,
-        meta:[emp.title,emp.email,Companies.isMulti() && (emp.companyName || Companies.nameOf(emp.companyId))]})}
+        meta:[emp.title,emp.email,emp.entraOffice,(Companies.isMulti() && (emp.companyName || Companies.nameOf(emp.companyId))) || emp.entraCompany]})}
       ${profileCards}
       <div class="ws-profile">
         ${info(t('hr.department'),[emp.department,emp.teamName].filter(Boolean).join(' · '))}

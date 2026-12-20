@@ -92,6 +92,8 @@ function start() {
     if (ticks % LDAP_SYNC_EVERY_TICKS === 0) {
       // runIfDue is a no-op unless a schedule is configured and this hour/day
       // has not run yet, so the tick itself costs one settings read.
+      require('../providers/postgres/entraService').run({scheduled:true})
+        .catch(()=>console.warn('[scheduler] Entra sync failed'));
       ldapService.runIfDue()
         .then((r) => { if (r) console.log(`[scheduler] directory sync: ${r.created} created, ${r.updated} updated, ${r.deactivated} deactivated`); })
         .catch((err) => { console.warn('[scheduler] directory sync failed:', err.message); });

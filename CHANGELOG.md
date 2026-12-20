@@ -4,6 +4,15 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.21.0] — 2026-12-20
+
+- Enable Microsoft sign-in alongside local accounts and AD/LDAP. Review matching accounts before linking identities.
+- Sync people, managers and optional photos through Microsoft Graph. Preview changes and schedule hourly or daily updates.
+- Map direct group memberships to ITACM roles, review conflicts and inspect sync history from the Owner console.
+- Manage the integration on desktop or mobile with dark mode and 12 interface languages.
+
+- Apply PostgreSQL migration 123 for configuration, linked identities and sync history.
+
 ## [1.20.1] — 2026-12-20
 
 - Complete 292 previously untranslated interface entries across the supported languages.

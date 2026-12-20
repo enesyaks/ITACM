@@ -11,6 +11,7 @@ const oidc = require('../utils/oidc');
 const ssoService = require('../providers/postgres/ssoService');
 const config = require('../config');
 
+const entra = require('../providers/postgres/entraService');
 const SSO_COOKIE = 'itacm_sso';
 function isSecureReq(req) {
   return req.secure || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
@@ -118,14 +119,15 @@ router.post('/mfa/verify', loginLimiter, asyncHandler(async (req, res) => {
 // are now persisted — one row in login_failures, repeatable without limit.
 // A real sign-in touches each once, so the 20-per-15-minutes budget is ample.
 router.get('/sso/start', loginLimiter, asyncHandler(async (req, res) => {
-  const cfg = await ssoService.getSsoConfig();
+  const microsoft = req.query.provider === 'entra';
+  const cfg = microsoft ? await entra.loginConfig() : await ssoService.getSsoConfig();
   // Only 'select_account' is accepted, and only because the login screen offers
   // it after a refusal. Forwarding the query value as-is would let anyone craft
   // a link carrying 'none' — a silent sign-in with whatever session the browser
   // already holds — or 'consent', neither of which this app has a use for.
   const prompt = req.query.prompt === 'select_account' ? 'select_account' : undefined;
   const { url, codeVerifier, state, nonce } = await oidc.beginAuth(cfg, { prompt });
-  const stash = jwt.sign({ codeVerifier, state, nonce }, config.jwtSecret, { expiresIn: '10m' });
+  const stash = jwt.sign({ codeVerifier, state, nonce, microsoft, revision:cfg.revision }, config.jwtSecret, { expiresIn: '10m' });
   res.cookie(SSO_COOKIE, stash, {
     httpOnly: true, secure: isSecureReq(req), sameSite: 'lax',
     maxAge: 10 * 60 * 1000, path: '/api/auth/sso',
@@ -141,7 +143,8 @@ router.get('/sso/callback', loginLimiter, asyncHandler(async (req, res) => {
   // Pin the algorithm here too, like every other verify in the codebase.
   try { stash = jwt.verify(stashRaw || '', config.jwtSecret, { algorithms: ['HS256'] }); }
   catch { return res.redirect('/#sso_error=expired'); }
-  const cfg = await ssoService.getSsoConfig();
+  const cfg = stash.microsoft ? await entra.loginConfig() : await ssoService.getSsoConfig();
+  if(stash.microsoft && cfg.revision!==stash.revision)return res.redirect('/#sso_error=expired');
   const callbackUrl = new URL(cfg.redirectUri).origin + req.originalUrl;
   let claims;
   try {

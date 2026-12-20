@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.20.1](https://img.shields.io/badge/release-v1.20.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.1)
+[![v1.21.0](https://img.shields.io/badge/release-v1.21.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.21.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,7 +17,20 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 
 </div>
 
-**v1.20.1 yenilikleri** — Birden fazla departmanı kapsayan zimmet doğrulama kampanyalarını her departmanın filtresinde bulabilirsiniz. Tüm takvimde kampanya yalnızca bir kez görünür. Ayrıca 12 dilde 292 arayüz metninin çevirileri tamamlandı. v1.20.0’dan geçişte ek veritabanı güncellemesi gerekmez.
+## v1.21 · Microsoft Entra ID
+
+**Mevcut AD/LDAP bağlantınızı koruyarak Microsoft ile girişi açabilirsiniz.** Yerel hesaplar kullanılmaya devam eder. Aynı e-postaya sahip kayıtları bağlamadan önce inceleyebilirsiniz.
+
+| Adım | Yapılacak işlem |
+|---|---|
+| Bağlantı | Owner hesabıyla **Entegrasyonlar → Microsoft Entra ID** ekranını açın. Sertifika veya istemci gizli değeriyle bağlantıyı test edin. |
+| Önizleme | Çalışanları ve yönetici ilişkilerini kontrol edin. Grup kuralları erişim rolünü belirler. Çalışan aktarımı tüm uygun üyeleri kapsar. |
+| İlk eşitleme | Eşitlemeyi elle başlatın. Çakışan kayıtları inceleyin ve pilot hesapla Microsoft girişini deneyin. |
+| Takip | Saatlik veya günlük eşitlemeyi açın. İşlem geçmişinden hataları takip edin. |
+
+**Güncelleme öncesinde** PostgreSQL yedeği alın. 123 numaralı veritabanı güncellemesi Entra ID tablolarını ekler. Entegrasyon varsayılan olarak kapalıdır. Kurtarma için yerel Owner hesabını koruyun.
+
+[Adım adım Entra ID kurulumu →](docs/ENTRA.tr.md)
 
 ## v1.20 · İşleri planlayın, onayları ve maliyetleri takip edin
 

@@ -870,7 +870,10 @@ function showLogin() {
   const ssoBox = $('#login-sso');
   if (ssoBox) {
     const on = !!(AppConfig && AppConfig.sso && AppConfig.sso.enabled);
-    ssoBox.classList.toggle('hidden', !on);
+    ssoBox.classList.toggle('hidden', !on && !AppConfig?.entraEnabled);
+    $('#login-sso-btn')?.classList.toggle('hidden',!on);
+    $('#login-entra')?.classList.toggle('hidden',!AppConfig?.entraEnabled);
+    if($('#entra-label')) $('#entra-label').textContent=t('entra.signIn');
     if (on) {
       const lbl = $('#login-sso-label');
       if (lbl) lbl.textContent = (AppConfig.sso.label || '').trim() || (t('login.ssoBtn') || 'Sign in with SSO');
@@ -3655,6 +3658,7 @@ async function init() {
   const rememberBox = $('#login-remember');
   if (rememberBox) rememberBox.checked = rememberPref;
 
+  $('#login-entra')?.addEventListener('click',()=>{ window.location.href='/api/auth/sso/start?provider=entra&prompt=select_account'; });
   const ssoBtn = $('#login-sso-btn');
   if (ssoBtn) ssoBtn.addEventListener('click', () => { window.location.href = '/api/auth/sso/start'; });
 
@@ -3758,7 +3762,7 @@ async function init() {
       $('#login-form').classList.remove('hidden');
       // Restore the SSO/“or” block that the MFA step hid (only if SSO is on).
       const on = !!(AppConfig && AppConfig.sso && AppConfig.sso.enabled);
-      $('#login-sso')?.classList.toggle('hidden', !on);
+      $('#login-sso')?.classList.toggle('hidden', !on && !AppConfig?.entraEnabled);
       $('#mfa-error').classList.add('hidden');
     });
 
