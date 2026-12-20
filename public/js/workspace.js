@@ -383,7 +383,7 @@ const Workspace = (() => {
       toast(err.message, 'error');
       return;
     }
-    if (!document.getElementById('ws-purchases')) return;
+    if (!document.getElementById('ws-purchases') && !document.querySelector('.lc-budget')) return;
     const rates = () => ({
       name: 'currency',
       type: 'select',

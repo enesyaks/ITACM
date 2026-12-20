@@ -152,3 +152,225 @@
   font-weight: 800;
   margin-top: 22px;
 }
+.loan-panel {
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.loan-panel h3,
+.loan-panel header,
+.renew-report header,
+.renew-tabs,
+.renew-report form,
+.renew-report form label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.loan-panel header,
+.renew-report header {
+  justify-content: space-between;
+}
+.loan-panel h3 .ms,
+.loan-panel summary,
+.renew-report summary,
+.lc123 summary {
+  color: var(--primary);
+}
+.loan-panel article,
+.renew-report details {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.loan-panel header b,
+.loan-alert {
+  border-radius: 20px;
+  padding: 5px 11px;
+  font-size: 13px;
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+.loan-panel .loan-alert,
+.loan-alert {
+  background: color-mix(in srgb, #f59e0b 17%, var(--surface));
+  border: 1px solid #db9409;
+}
+.loan-panel summary,
+.renew-report summary,
+.lc123 summary {
+  cursor: pointer;
+  font-weight: 650;
+  padding: 6px 0;
+}
+.loan-panel form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  gap: 14px;
+  align-items: end;
+  margin-top: 12px;
+}
+.loan-panel label,
+.loan-panel .input {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  margin-top: 5px;
+}
+.loan-panel textarea.input {
+  height: auto;
+  resize: vertical;
+}
+.loan-log,
+.renew-report ul {
+  list-style: none;
+  padding: 0;
+}
+.loan-log li,
+.renew-report li {
+  border-inline-start: 3px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  padding: 12px;
+  margin-block: 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.loan-log small {
+  display: block;
+  margin-top: 5px;
+}
+.loan-log li p {
+  white-space: pre-wrap;
+  margin: 6px 0 0;
+}
+.renew-tabs {
+  margin-bottom: 16px;
+}
+.renew-tabs .btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: inherit;
+  white-space: normal;
+}
+.renew-tabs [aria-pressed='true'] {
+  background: #4842c5;
+  color: white;
+}
+.renew-report {
+  overflow-wrap: anywhere;
+}
+.renew-report form input {
+  width: 100px;
+}
+.renew-report h2 {
+  margin: 0;
+  line-height: 1.3;
+}
+.renew-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+  align-items: start;
+}
+.renew-grid article {
+  min-width: 0;
+}
+.renew-grid header {
+  margin-bottom: 16px;
+}
+.renew-grid label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 13px;
+  margin-top: 15px;
+}
+.renew-grid progress {
+  width: 100%;
+  height: 10px;
+  accent-color: var(--primary);
+}
+.renew-grid .renew-bar-1 {
+  accent-color: #d78b12;
+}
+.renew-grid .renew-bar-2 {
+  accent-color: #488ae3;
+}
+.renew-grid .renew-bar-3 {
+  accent-color: #15ab89;
+}
+@media (max-width: 760px) {
+  .loan-panel form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .loan-panel .btn,
+  .renew-tabs .btn {
+    white-space: normal;
+    flex: 1 1 auto;
+  }
+  .renew-grid article {
+    padding: 14px;
+  }
+}
+.renew-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.renew-tools details {
+  min-width: 0;
+  padding: 14px;
+}
+.renew-tools summary .ms {
+  vertical-align: middle;
+}
+.renew-tools form,
+.renew-tools details > div {
+  display: flex;
+  align-items: end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.renew-tools details > div {
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.renew-tools form label {
+  min-width: 0;
+  display: block;
+  flex: 1 1 150px;
+}
+.renew-tools form .input {
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+}
+.renew-grid progress {
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  background: var(--border);
+  overflow: hidden;
+}
+.renew-grid progress::-webkit-progress-bar {
+  background: var(--border);
+}
+.renew-grid progress::-webkit-progress-value {
+  background: var(--primary);
+  border-radius: 10px;
+}
+.renew-grid .renew-bar-1::-webkit-progress-value {
+  background: #d78b12;
+}
+.renew-grid .renew-bar-2::-webkit-progress-value {
+  background: #488ae3;
+}
+.renew-grid .renew-bar-3::-webkit-progress-value {
+  background: #15ab89;
+}

@@ -25,6 +25,10 @@ async function currentEmployee(req) {
 
 router.use(authenticate);
 
+router.get('/renewals/report',asyncHandler(async(req,res)=>{
+  const data=await require('../providers/postgres/renewalReport').report(req.user,Number(req.query.year));
+  res.set('Cache-Control','no-store').json({success:true,data});
+}));
 const verification = require('../providers/postgres/verificationService');
 router.get('/verification', asyncHandler(async (req,res) => {
   res.json({success:true,data:await verification.mine(req.user)});
@@ -74,7 +78,13 @@ router.post('/notifications/:id/read', asyncHandler(async (req, res) => {
 
 /** GET /api/me/zimmet — assets, licenses and mobile lines assigned to the caller. */
 router.get('/zimmet', asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await selfService.getMyZimmet(req.user) });
+  const data=await selfService.getMyZimmet(req.user);
+  if(data.linked)data.loans=await require('../providers/postgres/lifecycle').mine(req.user);
+  res.set('Cache-Control','no-store').json({ success:true,data });
+}));
+router.post('/loans/:id/extend',asyncHandler(async(req,res)=>{
+  await require('../providers/postgres/lifecycle').change({id:req.params.id,action:'extend',due:req.body?.due,reason:req.body?.reason},req.user,true);
+  res.json({success:true,data:{requested:true}});
 }));
 
 /* --- Self-service tickets: a user's OWN service-desk tickets (module-gated). --- */

@@ -98,10 +98,37 @@
           ${metricTile('blue', 'workspace_premium', d.counts.licenses, 'myz.licenses')}
           ${metricTile('amber', 'sim_card', d.counts.lines, 'myz.lines')}
         </div>`
+      + (d.loans?.length ? `<section class="loan-panel card card-pad">
+        <h3><span class="ms">event_repeat</span> ${t('lc.loans')} · ${d.loans.length}</h3>
+        ${d.loans.map(x=>`<article>
+        <header><strong>${esc(x.asset_tag)} · ${esc(x.model)}</strong>
+        <b class="${x.days<=2?'loan-alert':''}">${x.days<0?t('lc.late'):x.days+' '+t('ops.days')}</b></header>
+        <p>${t('lc.returnDue')} · ${x.due}</p>
+        ${loanHistory(x)}
+        ${x.requested?`<b>${t('ch.status.pending_approval')} · ${x.requested}</b>`:
+        `<details><summary>${t('lc.requestExtension')}</summary>
+        <form data-extension="${x.id}">
+          <label>${t('lc.newDate')}<input class="input" type="date" name="due" min="${x.earliest}" required></label>
+          <label>${t('live.reason')}<textarea class="input" name="reason" rows="2" maxlength="500" required></textarea></label>
+          <button class="btn btn-primary">${t('lc.requestExtension')}</button>
+        </form></details>`}</article>`).join('')}</section>`:'')
       + '<div data-verify-mine></div>'
       + assetsCard(d.assets || [],d.receiptStatus)
       + licensesCard(d.licenses || [])
       + linesCard(d.lines || [],d.receiptStatus);
+    el.querySelectorAll('[data-extension]').forEach(form=>form.onsubmit=async event=>{
+      event.preventDefault();
+      const reason=form.elements.reason.value.trim();
+      if(!reason)return toast(t('lc.check'),'error');
+      const button=form.querySelector('button');
+      button.disabled=true;
+      try{
+        await api('/me/loans/'+form.dataset.extension+'/extend',{method:'POST',body:{due:form.elements.due.value,reason}});
+        toast(t('common.saved'),'success');
+        if(generation===el.dataset.navGen)await Views.myZimmet(el);
+      }catch(err){toast(lifecycleMessage(err.message),'error');}
+      finally{button.disabled=false;}
+    });
     Verification.mine(el.querySelector('[data-verify-mine]'));
     el.querySelectorAll('[data-jump]').forEach(btn=>btn.onclick=()=>{
       const section=document.getElementById(btn.dataset.jump);

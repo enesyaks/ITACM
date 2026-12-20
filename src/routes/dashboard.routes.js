@@ -102,7 +102,7 @@ router.post(
   '/purchases',
   ...purchaseAccess,
   asyncHandler(async (req, res) => {
-    res.json({ success: true, data: await procurement.change(req.body || {}) });
+    res.json({ success: true, data: await procurement.change(req.body || {}, req.user) });
   })
 );
 

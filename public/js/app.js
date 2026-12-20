@@ -16,7 +16,7 @@ const ROUTES = {
   // from the Dashboard HR card, so the filing surface and the approving surface
   // stay separate.
   '#/hr': { title: 'HR Requests', view: 'hr', icon: 'group_add', hrOnly: true },
-  '#/renewals': {title:'Refresh budget',view:'renewals',icon:'savings',module:'renewals',perm:'isOwner'},
+  '#/renewals': {title:'Refresh budget',view:'renewals',icon:'savings',module:'renewals',perm:'viewRenewals'},
   '#/assets': { title: 'Hardware', view: 'assets', icon: 'devices' },
   '#/network': { title: 'Network & Server', view: 'network', icon: 'dns' },
   '#/catalog': { title: 'Product Catalog', view: 'catalog', icon: 'category' },
@@ -121,6 +121,7 @@ function selfServiceTarget(rawHash, params) {
 }
 
 function isSelfServiceHash(hash) {
+  if(hash==='#/renewals')return moduleOn('renewals')&&Auth.can('viewRenewals');
   if (hash === '#/notifications') return true;
   if (hash === '#/my-tickets' || hash === '#/my-kb') return moduleOn('ticketing');
   return false;

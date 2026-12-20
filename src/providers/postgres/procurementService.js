@@ -68,7 +68,7 @@ async function prepareSubmission(input) {
   return { plan, index, emp };
 }
 
-async function change(input) {
+async function change(input, actor) {
   const { action, id } = input;
   if (action === 'create') {
     const item = String(input.item || '').trim();
@@ -79,6 +79,15 @@ async function change(input) {
         +input.quantity > 0 &&
         +input.quantity <= 1000000
     );
+    if (input.renewalAssetId != null) {
+      requireValue(actor && require('./renewalAccess').manages(actor) && isUuid(input.renewalAssetId) && +input.quantity===1);
+      const result=await query(`INSERT INTO purchase_drafts(item,quantity,renewal_asset_id)
+        SELECT $1,1,id FROM assets WHERE id=$2 AND status NOT IN ('Sold','Scrap')
+          AND EXISTS(SELECT FROM app_settings WHERE id=1 AND renewals_enabled)
+        ON CONFLICT DO NOTHING RETURNING id`,[item,input.renewalAssetId]);
+      requireValue(result.rowCount,'Renewal unavailable');
+      return result.rows[0];
+    }
     const { rows } = await query('INSERT INTO purchase_drafts(item,quantity) VALUES($1,$2) RETURNING id', [
       item,
       input.quantity,

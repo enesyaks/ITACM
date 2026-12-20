@@ -40,7 +40,8 @@ test(
     await assert.rejects(l.change({ id: a.id, action: 'price', price: 900 }, u));
     const settings = require(root + 'settingsService');
     await settings.saveSettings({ renewalsEnabled: true });
-    await assert.rejects(l.list(other, true));
+    // Unrestricted IT administrators plan budgets, scoped administrators cannot.
+    await assert.rejects(l.list({ ...other, customConstraints: { department: ['IT'] } }, true));
     await l.change({ id: a.id, action: 'price', price: 900 }, u);
     assert.equal((await l.list(u, true)).assets.find((x) => x.id === a.id).price, 900);
     assert.equal((await l.list(u)).assets.find((x) => x.id === a.id).price, undefined);

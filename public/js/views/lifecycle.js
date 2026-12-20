@@ -1,18 +1,33 @@
 function lifecycleMessage(message) {
   const key = {
-    'Check dates or use a different reviewer':'lc.review',
-    'Invalid state or independent reviewer required':'lc.review',
-    'Invalid date':'lc.conflict',
-    'Return date is in the past':'lc.conflict',
-    'Repair is closed':'lc.conflict',
-    'Date conflict or asset unavailable':'lc.conflict',
-    'Only available stock can be selected':'lc.conflict',
-    'Reserved equipment':'lc.blocked',
-    'Rezervasyon veya imha süreci var / Equipment reserved or pending disposal':'lc.blocked',
-    'Temporary loans require hardware only':'lc.invalid',
-    'Invalid lifecycle operation':'lc.check'
+    'Check dates or use a different reviewer': 'lc.review',
+    'Invalid state or independent reviewer required': 'lc.review',
+    'Renewal unavailable': 'lc.duplicate',
+    'Invalid date': 'lc.conflict',
+    'Return date is in the past': 'lc.conflict',
+    'Repair is closed': 'lc.conflict',
+    'Date conflict or asset unavailable': 'lc.conflict',
+    'Only available stock can be selected': 'lc.conflict',
+    'Reserved equipment': 'lc.blocked',
+    'Rezervasyon veya imha süreci var / Equipment reserved or pending disposal': 'lc.blocked',
+    'Temporary loans require hardware only': 'lc.invalid',
+    'Invalid lifecycle operation': 'lc.check',
   };
-  return Object.hasOwn(key,message)?t(key[message]):message;
+  return Object.hasOwn(key, message) ? t(key[message]) : message;
+}
+function loanHistory(x) {
+  const events = x.review_log
+    .slice()
+    .reverse()
+    .map(
+      (
+        e,
+      ) => `<li><strong>${t({ extend: 'lc.requestExtension', accept: 'ch.status.approved', deny: 'ch.status.rejected' }[e.action])} · ${esc(e.date)}</strong>
+ <small>${esc(new Date(e.at).toLocaleString())}</small>${e.reason ? `<p>${esc(e.reason)}</p>` : ''}</li>`,
+    );
+  return events.length
+    ? `<ol class="loan-log">${events[0]}</ol>${events.length > 1 ? `<details><summary>${t('common.history')} · ${events.length - 1}</summary><ol class="loan-log">${events.slice(1).join('')}</ol></details>` : ''}`
+    : '';
 }
 function lifeButton() {
   const p = Auth.profile;
@@ -22,6 +37,69 @@ function lifeButton() {
       !Object.keys(p.customConstraints || {}).length)
     ? `<button data-life-open class="btn btn-outline"><span class="ms">cycle</span>${t('lc.lifecycle')}</button>`
     : '';
+}
+async function setupPlan(host, year, reload) {
+  const path = '/assets/renewals/access';
+  try {
+    const { managers, departments, grants } = await api(path);
+    const dept = departments.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    const picker = `<label>${t('hr.department')}<select class="input" required name="department"><option value="">—</option>${dept}</select></label>`;
+    host.innerHTML = `<details class="card card-pad"><summary><span class="ms">savings</span> ${t('po.budget')} · ${year}</summary>
+    <form data-plan>${picker}
+    <label>${t('po.currency')}<select class="input" name="currency">${Intl.supportedValuesOf('currency')
+      .map((c) => `<option ${c === appCurrency() ? 'selected' : ''}>${c}</option>`)
+      .join('')}</select></label>
+    <label>${t('po.limit')}<input class="input" name="amount" type="number" required min="0.01" step="0.01"></label>
+    <button class="btn btn-primary">${t('common.save')}</button></form></details>
+    <details class="card card-pad"><summary><span class="ms">group_add</span> ${t('lc.share')}</summary>
+    <p>${t('lc.scope')}</p>
+    <form data-share><label>${t('hr.manager')}<select required class="input" name="user"><option value="">—</option>
+    ${managers.map((m) => `<option value="${m.id}">${esc(m.full_name)} · ${esc(m.email)}</option>`).join('')}</select></label>
+    ${picker}<button class="btn btn-primary" ${managers.length ? '' : 'disabled'}>${t('lc.share')}</button></form>
+    ${!managers.length ? t('lc.empty') : ''}
+    ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>`;
+    async function save(button, body, plan = false) {
+      const target = plan
+        ? [body.department, year, fmtMoney(+body.amount, body.currency)]
+        : [departments.find(x => x.id === body.department)?.name,
+           (body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove])?.email];
+      if (!confirm(button.textContent + '?\n' + target.join(' · '))) return;
+      button.disabled = true;
+      try {
+        await api(plan ? '/assets/renewals/budget' : path, { method: 'POST', body });
+        toast(t('common.saved'), 'success');
+        if (plan) return reload();
+        await setupPlan(host, year, reload);
+        host.querySelector('details:last-child').open = true;
+      } catch (err) {
+        toast(err.message === 'Invalid grant' ? t('lc.check') : err.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    }
+    host.querySelector('[data-plan]').onsubmit = (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      body.department = departments.find((x) => x.id === body.department).name;
+      save(e.target.querySelector('button'), { ...body, year }, true);
+    };
+    host.querySelector('[data-share]').onsubmit = (e) => {
+      e.preventDefault();
+      save(e.target.querySelector('button'), {
+        ...Object.fromEntries(new FormData(e.target)),
+        enabled: true,
+      });
+    };
+    host.querySelectorAll('[data-remove]').forEach(
+      (button) =>
+        (button.onclick = () => {
+          const g = grants[button.dataset.remove];
+          save(button, { user: g.user_id, department: g.department_id, enabled: false });
+        }),
+    );
+  } catch (err) {
+    host.textContent = err.message;
+  }
 }
 Views.renewals = async (el) => openLife(() => {}, 'budget', '', el);
 async function openLife(refresh, tab = 'loan', term = '', page = null) {
@@ -33,11 +111,12 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
     department = '',
     weights = [25, 15, 25, 20, 15];
   try {
-    d = await api(path);
+    d = page && !Auth.can('manageRenewals') ? null : await api(path);
   } catch (e) {
     if (page) page.textContent = e.message;
     return toast(e.message, 'error');
   }
+  const canBuy = page && Auth.canIam('procurement', 'manage') && Auth.canIam('dashboard', 'read');
   const btn = (a, title, id = '', primary = false) =>
     `<button type="button" class="btn ${primary ? 'btn-primary' : 'btn-outline'}" data-act="${a}" data-id="${id}">${title}</button>`;
   const field = (name, label, type = 'text', extra = '') =>
@@ -103,7 +182,8 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
           x,
         ) => `<article><header><b>${esc(x.asset_tag)} · ${esc(x.full_name)}</b>${tag(x.days < 0 ? t('providers.overdue') : x.days + ' ' + t('ops.days'), x.days <= 2)}</header>
  <p>${x.started} → ${x.due} ${x.repair ? ' · ' + esc(x.repair) : ''}</p>
- <div>${x.requested ? tag(x.requested) + (x.requester !== d.uid ? btn('accept', t('lc.extend'), x.id, true) + btn('deny', t('ch.reject'), x.id) : labels.pending) : field('due', t('lc.newDate'), 'date') + btn('extend', t('lc.requestExtension'), x.id)}
+ ${loanHistory(x)}
+ <div>${x.requested ? tag(x.requested) + (x.requester !== d.uid ? btn('accept', t('ch.approve'), x.id, true) + field('reason', t('v120.rejection.reason'), 'text', 'maxlength="500"') + btn('deny', t('ch.reject'), x.id) : labels.pending) : field('due', t('lc.newDate'), 'date') + btn('extend', t('lc.requestExtension'), x.id)}
  ${btn('return', t('lc.receive'), x.id, true)}${btn('print', t('vf.record'), x.handover_id)}</div></article>`,
       )
       .join('');
@@ -134,7 +214,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
  ${['pending', 'approved'].includes(x.state) ? btn('cancel', t('common.cancel'), x.id) : ''}
  ${x.state === 'verified' ? btn('device', t('lc.finish'), x.asset_id) : ''}</div>
  ${['verified', 'closed'].includes(x.state) ? btn('certificate', 'PDF', x.id) : ''}
- <details><summary>${t('common.history')}</summary>${x.history.map((h) => `<p>${esc(({start:t('lc.approval'),approve:t('ch.approve'),upload:t('lc.upload'),verify:t('login.mfaVerify'),reject:t('ch.reject'),cancel:t('common.cancel'),Sold:labels.Sold,Scrap:labels.Scrap}[h.action]||h.action) + ' · ' + (h.name || '') + ' · ' + new Date(h.at).toLocaleString())}</p>`).join('')}</details></article>`,
+ <details><summary>${t('common.history')}</summary>${x.history.map((h) => `<p>${esc(({ start: t('lc.approval'), approve: t('ch.approve'), upload: t('lc.upload'), verify: t('login.mfaVerify'), reject: t('ch.reject'), cancel: t('common.cancel'), Sold: labels.Sold, Scrap: labels.Scrap }[h.action] || h.action) + ' · ' + (h.name || '') + ' · ' + new Date(h.at).toLocaleString())}</p>`).join('')}</details></article>`,
         )
         .join('')
     );
@@ -174,13 +254,109 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
             a,
           ) => `<article><header><b>${esc(a.asset_tag + ' · ' + a.model)}</b>${tag((a.score ?? '—') + ' / 100', a.score < 50)}</header>
  <p>${esc(a.department || '—')} · ${a.age}/${a.life} ${t('cat.mo')} · ${t('ob.mock.repair')} ${money(a.expense)} · ${t('lic.colPurchase')} ${money(a.cost)} ${!a.cost || a.expired == null ? ' · ' + t('common.missing') : ''}</p>
- <div>${btn('purchase', t('lc.draft'), a.id)}${field('price', t('lc.estimate'), 'number', 'min=".01" step=".01" value="' + (a.price || '') + '"')}${btn('price', t('common.save'), a.id)}</div></article>`,
+ <div>${canBuy ? btn('purchase', t('lc.draft'), a.id) : ''}${field('price', t('lc.estimate'), 'number', 'min=".01" step=".01" value="' + (a.price || '') + '"')}${btn('price', t('common.save'), a.id)}</div></article>`,
         )
         .join('')
     );
   }
   if (page) {
-    page.innerHTML = '<div class="lc123 lc-budget"></div>';
+    page.innerHTML = `<div class="renew-tabs"><button class="btn" aria-pressed="true">${t('lc.refresh')}</button><button class="btn" aria-pressed="false"><span class="ms">monitoring</span>${t('lc.balance')}</button></div>
+    <div class="lc123 lc-budget"></div><section class="renew-report" hidden></section>`;
+    const panel = page.querySelector('.renew-report'),
+      forecast = page.querySelector('.lc-budget');
+    let year = new Date().getFullYear();
+    const tabs = page.querySelectorAll('.renew-tabs button');
+    tabs.forEach(
+      (button, i) =>
+        (button.onclick = () => {
+          tabs.forEach((x) => x.setAttribute('aria-pressed', String(x === button)));
+          forecast.style.display = i ? 'none' : '';
+          panel.hidden = !i;
+          if (i) loadReport();
+        }),
+    );
+    if (!d) {
+      page.querySelector('.renew-tabs').remove();
+      forecast.remove();
+      panel.hidden = false;
+      return loadReport();
+    }
+    function reportPath() {
+      return (d ? path : '/me/renewals') + '/report?year=' + year;
+    }
+    async function loadReport() {
+      panel.innerHTML = `<header><h2>${t('lc.balance')}</h2>
+      <form><label>${t('po.year')} <input class="input" type="number" min="2000" max="2200" required value="${year}"></label>
+      <button class="btn btn-outline" aria-label="${esc(t('common.refresh'))}"><span class="ms">refresh</span></button></form>
+      <button class="btn btn-primary" data-xlsx disabled><span class="ms">download</span>Excel</button></header>
+      <div class="renew-tools"></div><p>${t('lc.basis')}</p><div class="renew-grid" aria-live="polite">…</div>`;
+      const grid = panel.querySelector('.renew-grid'),
+        form = panel.querySelector('form'),
+        download = panel.querySelector('[data-xlsx]');
+      if (!d) download.remove();
+      else setupPlan(panel.querySelector('.renew-tools'), year, loadReport);
+      form.onchange = () => {
+        if (form.checkValidity()) form.requestSubmit();
+      };
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        year = form.querySelector('input').valueAsNumber;
+        loadReport();
+      };
+      download.onclick = async () => {
+        download.disabled = true;
+        const filename = 'ITACM-' + year + '.xlsx';
+        try {
+          const file = await api(reportPath() + '&xlsx=1&lang=' + encodeURIComponent(i18nLang()));
+          const a = document.createElement('a');
+          a.href =
+            'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + file.body;
+          a.download = filename;
+          a.click();
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          download.disabled = false;
+        }
+      };
+      try {
+        const report = await api(reportPath());
+        const line = (p) =>
+          `<li><strong>${esc(p.po)} · ${esc(p.asset || p.item)}</strong><br>${esc(p.item)}${p.quantity ? `<br>${t('po.received')} ${p.received}/${p.quantity} · ${t('po.total')} ${p.total.toLocaleString()} · ${p.ordered ? esc(p.ordered.slice(0, 10)) : t('lc.approvedOpen')}` : ''}</li>`;
+        grid.innerHTML =
+          report.rows
+            .map((x) => {
+              const format = (n) =>
+                n == null
+                  ? '—'
+                  : n.toLocaleString(i18nLang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              const ceiling = Math.max(x.planned, x.ordered + x.approved, 1);
+              return `<article class="card card-pad">
+          <header><strong>${esc(x.department)} · ${esc(x.currency)}</strong>
+          ${x.available < 0 || x.planned == null ? `<b class="loan-alert">${t(x.planned == null ? 'lc.unplanned' : 'lc.exceeded')}</b>` : ''}</header>
+          <small>${t('lc.available')}</small><h2>${format(x.available)}</h2>
+          ${[
+            ['po.limit', x.planned],
+            ['lc.approvedOpen', x.approved],
+            ['po.ordered', x.ordered],
+            ['lc.actual', x.actual],
+          ]
+            .map(
+              ([k, n], i) =>
+                `<label>${t(k)}<b>${format(n)}</b><progress class="renew-bar-${i}" value="${n || 0}" max="${ceiling}"></progress></label>`,
+            )
+            .join('')}
+          ${x.items.length ? `<details><summary>${t('po.title')} · ${x.items.length}</summary><ul>${x.items.map(line).join('')}</ul></details>` : ''}</article>`;
+            })
+            .join('') +
+            (report.drafts.length
+              ? `<article class="card card-pad"><strong>${t('lc.refresh')} · ${t('po.plain')}</strong><ul>${report.drafts.map(line).join('')}</ul></article>`
+              : '') || t('lc.empty');
+        download.disabled = false;
+      } catch (err) {
+        grid.textContent = err.message;
+      }
+    }
     mount(page);
     return;
   }
@@ -197,7 +373,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
   function mount(overlay) {
     const root = overlay.querySelector('.lc123');
     function render() {
-      root.innerHTML = `<header><div><small>ITACM / ${d.assets.length}</small><h2>${names[tab]}</h2></div><div>${page ? btn('purchases', t('lc.orders')) : tag(d.loans.length + ' · ' + names.loan) + tag(d.loans.filter((x) => x.days < 0).length + ' · ' + t('providers.overdue'), true)}</div></header>
+      root.innerHTML = `<header><div><small>ITACM / ${d.assets.length}</small><h2>${names[tab]}</h2></div><div>${page ? (canBuy ? btn('purchases', t('lc.orders')) : '') : tag(d.loans.length + ' · ' + names.loan) + tag(d.loans.filter((x) => x.days < 0).length + ' · ' + t('providers.overdue'), true)}</div></header>
  ${page ? '' : '<nav>' + tabs() + '</nav>'}${tab === 'loan' ? btn('scan', t('qs.scanAsset')) : ''}<input type="search" class="input" placeholder="${esc(t('common.search'))}" value="${esc(term)}"><main></main>`;
       root.querySelector('input').oninput = (e) => {
         term = e.target.value;
@@ -208,9 +384,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
     function fill() {
       root.querySelector('main').innerHTML =
         { book: bookings, loan: loans, wipe: wipes, budget }[tab]() ||
-        '<article>' +
-          t('lc.empty') +
-          '</article>';
+        '<article>' + t('lc.empty') + '</article>';
     }
     root.onchange = (e) => {
       if (e.target.name === 'department') {
@@ -266,11 +440,9 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
             method: 'POST',
             body: {
               action: 'create',
+              renewalAssetId: x.id,
               quantity: 1,
-              item: (x.asset_tag + ' · ' + x.brand + ' ' + x.model + ' · ' + t('lc.refresh')).slice(
-                0,
-                160,
-              ),
+              item: (x.asset_tag + ' · ' + x.brand + ' ' + x.model + ' · ' + t('lc.refresh')).slice(0, 160),
             },
           });
           closeModal();
@@ -309,6 +481,15 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
         }
         if (action === 'policy') body.enabled = !d.require_wipe;
         if (action === 'price') body.price = get('price').valueAsNumber;
+        if (['accept', 'deny'].includes(action))
+          body.version = d.loans.find((x) => x.id === id).review_log.length;
+        if (action === 'deny') {
+          body.reason = get('reason').value.trim();
+          if (!body.reason) {
+            get('reason').focus();
+            return toast(t('v120.rejection.reason'), 'error');
+          }
+        }
         if (action === 'extend') body.due = get('due').value;
         if (action === 'start') {
           const ids = [...card.querySelectorAll(':checked[type=checkbox]')].map((x) => x.value);
@@ -328,14 +509,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null) {
             r.readAsDataURL(file);
           });
         }
-        if (
-          action !== 'price' &&
-          !confirm(
-            (action === 'return'
-              ? t('lc.confirm')
-              : b.textContent) + '?',
-          )
-        )
+        if (action !== 'price' && !confirm((action === 'return' ? t('lc.confirm') : b.textContent) + '?'))
           return;
         b.disabled = true;
         await api(path, { method: 'POST', body });

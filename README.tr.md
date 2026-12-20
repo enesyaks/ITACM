@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.23.0](https://img.shields.io/badge/release-v1.23.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.0)
+[![v1.23.1](https://img.shields.io/badge/release-v1.23.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,20 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 [![Demo verileriyle ITACM tanıtımı](docs/media/tour-tr.webp)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
 </div>
+
+## v1.23.1 · Süre uzatma ve departman bütçeleri
+
+**Geçici bilgisayarınıza bir hafta daha mı ihtiyacınız var?** **Zimmetlerim → Geçici zimmetler** ekranında yeni iade tarihini ve gerekçenizi girin. BT ekibi talebi **Donanım → Yaşam döngüsü → Geçici zimmetler** ekranında değerlendirir. Onaylandığında iade tarihi ve hatırlatmalar güncellenir. Ret durumunda eski tarih korunur ve ret gerekçesi kaydedilir. Her iki taraf da işlem geçmişini görebilir. E-posta için posta bağlantısı yapılandırılmalıdır.
+
+### Bütçeyi planlama ve paylaşma
+
+1. Owner hesabıyla şirket ayarlarından **Yenileme bütçesi** modülünü açın. Modül varsayılan olarak kapalıdır.
+2. Owner veya kapsam kısıtı olmayan BT yöneticisi olarak **Plan ve gerçekleşen → Bütçe tanımla** bölümünde yıl, departman, para birimi ve tutarı belirleyin.
+3. **Bütçeyi paylaş** ile aktif bir yöneticiye seçtiğiniz departmanın özetini görüntüleme yetkisi verin. Yönetici sayfayı yenileyerek modüle erişebilir. Satın alma ayrıntıları, Excel çıktısı ve erişim yönetimi bütçe yöneticilerinde kalır.
+
+**Tutarlar nasıl hesaplanıyor?** Rapor tüm satın alımları sipariş yılına ve para birimine göre ayırır. Sipariş bekleyen onaylı alımlar bu yılın kullanılabilir bütçesinden düşülür. Örneğin 10.000 TL tutarındaki siparişin yarısı geldiğinde bütçeden 10.000 TL ayrılır. Teslim alınan 5.000 TL bu tutara dahildir.
+
+Güncellemeden önce PostgreSQL yedeği alın. Uygulama açılırken 126 ve 127 numaralı veritabanı güncellemeleri uygulanır.
 
 ## v1.23 · Geçici teslimden iadeye
 
@@ -28,7 +42,7 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 | **Veri imha** | Stoktaki cihazları satış veya hurda için onaya gönderin. Kanıtı yükleyip başka bir yetkiliye doğrulatın. Türkçe ve İngilizce PDF tutanağını indirin ve işlemi cihaz kaydından tamamlayın. |
 | **Şirket ayarları → Yenileme bütçesi** | Owner hesabıyla modülü açın. Departman bazında 12, 24 ve 36 aylık tahminleri karşılaştırın, cihazdan satın alma taslağı oluşturun. |
 
-**Yenileme bütçesi varsayılan olarak kapalıdır.** Kapatıldığında kayıtlı fiyatlar korunur. Sağlık puanı ağırlıkları açık ekran için geçerlidir. Satış ve hurda işlemlerinde kanıt zorunluluğu ayrı bir ayardır. 125 numaralı güncellemeden önce PostgreSQL yedeği alın.
+**Yenileme bütçesi varsayılan olarak kapalıdır.** Kapatıldığında kayıtlı fiyatlar korunur. Sağlık puanı ağırlıkları açık ekran için geçerlidir. Satış ve hurda işlemlerinde kanıt zorunluluğu ayrı bir ayardır.
 
 ## v1.22 · Microsoft 365 ve entegrasyon sağlığı
 

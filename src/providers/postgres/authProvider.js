@@ -983,7 +983,11 @@ async function getVerifiedProfile(user) {
     directoryManaged: !!(row?.ldap_guid || row?.entra_managed),
     permissionGroupId: enriched.permissionGroupId,
     customConstraints: enriched.customConstraints,
-    permissions: uiPermissionsFromIam(iamPermissions, enriched.role),
+    permissions: {
+      ...uiPermissionsFromIam(iamPermissions, enriched.role),
+      manageRenewals: require('./renewalAccess').manages(enriched),
+      viewRenewals: require('./renewalAccess').manages(enriched) || !!(await require('./renewalAccess').scope(enriched)).length,
+    },
     iamPermissions,
   };
 }

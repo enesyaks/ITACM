@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.23.0](https://img.shields.io/badge/release-v1.23.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.0)
+[![v1.23.1](https://img.shields.io/badge/release-v1.23.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,20 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 [![ITACM product tour with demo data](docs/media/tour-en.webp)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
 
 </div>
+
+## v1.23.1 · Loan extensions and department budgets
+
+**Need the replacement laptop for another week?** Open **My Assets → Loans**, choose a new return date and explain why. IT reviews the request under **Hardware → Lifecycle → Loans**. Approval updates the due date and resets reminders. A rejection keeps the original date and records the reason. Both sides can see the history. Email requires a configured mail transport.
+
+### Plan and share a budget
+
+1. The Owner enables **Refresh budget** in company settings. The module is off by default.
+2. The Owner or an unrestricted IT administrator opens **Plan vs actual → Set budget** and selects a year, department, currency and amount.
+3. Use **Share budget** to give an active manager read-only access to a department summary. Managers can refresh the page to see the module. Purchase details, Excel exports and access controls stay with budget administrators.
+
+**How to read the figures** — The report covers all purchases by order year, separately for each currency. Approved purchases awaiting an order reserve funds in the current year. A 10,000 order with half the units received commits 10,000 and shows 5,000 delivered. Delivery value is included in the order total.
+
+Back up PostgreSQL before upgrading. Startup applies migrations 126 and 127.
 
 ## v1.23 · From checkout to return
 
@@ -28,7 +42,7 @@ A laptop goes in for repair. Issue a temporary replacement from the **Handover B
 | **Data disposal** | Select stock for sale or scrapping, request approval, upload evidence and have a second person verify it. Download the bilingual PDF and finish on the device record. |
 | **Company settings → Refresh budget** | Owners can enable this separate module. Compare 12, 24 and 36-month forecasts by department and create purchase drafts. |
 
-**Off by default** — The refresh budget retains saved prices when disabled. Score weights apply to the current view. The disposal evidence requirement is a separate opt-in policy. Back up PostgreSQL before upgrading to migration 125.
+**Off by default** — The refresh budget retains saved prices when disabled. Score weights apply to the current view. The disposal evidence requirement is a separate opt-in policy.
 
 ## v1.22 · Microsoft 365 and integration health
 

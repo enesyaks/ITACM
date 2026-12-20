@@ -569,6 +569,7 @@ Views.assets = async function (el, params = {}) {
     location: (vals) => rerender({ location: vals.join(','), page: 1 }),
     companyId: (vals) => rerender({ companyId: vals.join(','), page: 1 }),
   });
+  if(params.loans==='1' && el.querySelector('[data-life-open]')) openLife(()=>rerender({loans:null}));
   el.querySelector('[data-life-open]')?.addEventListener('click',()=>openLife(()=>rerender({})));
   cols.mountGear($('#asset-filters', el));
   if (canCreate) {

@@ -38,24 +38,25 @@ async function loan(db, id, employee, assets, due, repair) {
 }
 async function remind() {
   const text = require('../../../public/js/i18n');
-  const {rows:[settings]}=await query('SELECT language FROM app_settings WHERE id=1');
+  const {
+    rows: [settings],
+  } = await query('SELECT language FROM app_settings WHERE id=1');
 
-  await query(`WITH due AS (UPDATE asset_loans SET reminded=current_date WHERE returned IS NULL AND due<=current_date+2 AND (reminded IS NULL OR (due<current_date AND reminded<=due)) RETURNING *)
+  await query(
+    `WITH due AS (UPDATE asset_loans SET reminded=current_date WHERE returned IS NULL AND due<=current_date+2 AND (reminded IS NULL OR (due<current_date AND reminded<=due)) RETURNING *)
  INSERT INTO notifications(user_id,type,title,body,link)
- SELECT u.id,'handover',CASE WHEN d.due<current_date THEN $1::text ELSE $2::text END,a.asset_tag||' · '||d.due,CASE WHEN lower(e.email)=lower(u.email) THEN '#/zimmetlerim' ELSE '#/assets' END FROM due d JOIN assets a ON a.id=d.asset_id JOIN employees e ON e.id=d.employee_id JOIN users u ON u.status='Active' AND (lower(e.email)=lower(u.email) OR u.role='Owner')`,[text('lc.late',settings.language),text('lc.returnDue',settings.language)]);
+ SELECT u.id,'handover',CASE WHEN d.due<current_date THEN $1::text ELSE $2::text END,a.asset_tag||' · '||d.due,CASE WHEN lower(e.email)=lower(u.email) THEN '#/zimmetlerim' ELSE '#/assets' END FROM due d JOIN assets a ON a.id=d.asset_id JOIN employees e ON e.id=d.employee_id JOIN users u ON u.status='Active' AND (lower(e.email)=lower(u.email) OR u.role='Owner')`,
+    [text('lc.late', settings.language), text('lc.returnDue', settings.language)],
+  );
 }
 async function list(user, budget = false) {
   const owner = user.role === 'Owner';
-  if (
-    budget &&
-    (!owner || !(await query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled')).rowCount)
-  )
-    throw HttpError.notFound('Module disabled');
+  if (budget) await require('./renewalAccess').requireAccess(user);
   const loans = budget
     ? []
     : (
         await query(
-          `SELECT l.id,l.asset_id,l.handover_id,l.due::text,l.started::text,l.requested::text,l.requester,l.due-current_date AS days,a.asset_tag,e.full_name,m.asset_tag repair FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id LEFT JOIN maintenance_logs m ON m.id=l.repair_id WHERE l.returned IS NULL ORDER BY l.due`,
+          `SELECT l.id,l.asset_id,l.handover_id,l.due::text,l.started::text,l.requested::text,l.requester,l.review_log,l.due-current_date AS days,a.asset_tag,e.full_name,m.asset_tag repair FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id LEFT JOIN maintenance_logs m ON m.id=l.repair_id WHERE l.returned IS NULL ORDER BY l.due`,
         )
       ).rows;
   const wipes = budget
@@ -109,8 +110,62 @@ async function list(user, budget = false) {
       .rows[0],
   };
 }
-async function change(b, u) {
-  return withTransaction(async (db) => {
+
+const ownLoan = `FROM asset_loans l JOIN employees e ON e.id=l.employee_id
+ JOIN assets a ON a.id=l.asset_id AND a.current_employee_id=e.id
+ JOIN users u ON lower(e.email)=lower(u.email)
+ WHERE u.id=$1 AND u.status='Active' AND e.status='Active' AND l.returned IS NULL
+ AND NOT EXISTS(SELECT FROM employees dup WHERE lower(dup.email)=lower(e.email) AND dup.id<>e.id)`;
+async function mine(u) {
+  return (
+    await query(
+      `SELECT l.id,a.asset_tag,a.model,l.due::text,l.due-current_date AS days,
+ l.requested::text,l.review_log,(greatest(l.due,current_date)+1)::text earliest ${ownLoan} ORDER BY l.due`,
+      [u.uid],
+    )
+  ).rows;
+}
+async function notifyReview(db, id, action, actor) {
+  const text = require('../../../public/js/i18n');
+  const {
+    rows: [s],
+  } = await db.query('SELECT language FROM app_settings WHERE id=1');
+  const title =
+    text('lc.loans', s.language) +
+    ' · ' +
+    text(
+      { extend: 'lc.requestExtension', accept: 'ch.status.approved', deny: 'ch.status.rejected' }[action],
+      s.language,
+    );
+  const { rows } = await db.query(
+    `WITH sent AS (
+ INSERT INTO notifications(user_id,type,title,body,link)
+ SELECT u.id,'handover',$2,a.asset_tag||' · '||(l.review_log->-1->>'date'),
+ CASE WHEN $3 THEN '#/assets?loans=1' ELSE '#/zimmetlerim' END
+ FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id
+ JOIN users u ON u.status='Active' AND CASE WHEN $3 THEN
+ (u.id<>$4 AND (u.role='Owner' OR (u.role='Admin' AND (u.permission_group_id IS NULL OR u.permission_group_id='00000000-0000-0000-0000-000000000002') AND coalesce(u.custom_constraints::jsonb,'{}')='{}')))
+ ELSE lower(e.email)=lower(u.email) END
+ WHERE l.id=$1 RETURNING user_id,title,body)
+ SELECT DISTINCT u.email,s.title,s.body FROM sent s JOIN users u ON u.id=s.user_id`,
+    [id, title, action === 'extend', actor],
+  );
+  return rows;
+}
+async function mailReviews(rows) {
+  const mail = require('./notificationService');
+  const config = await mail.getMailConfig();
+  if (!mail.hasMailTransport(config.smtp)) return;
+  for (const r of rows)
+    if (r.email)
+      await mail
+        .sendMail({ topic: 'loan', to: r.email, subject: r.title, text: r.title + '\n' + r.body }, config)
+        .catch(() => console.warn('Loan notification email failed'));
+}
+async function change(b, u, portal = false) {
+  if (portal) check(b.action === 'extend');
+  let recipients = [];
+  const value = await withTransaction(async (db) => {
     const { action, id } = b,
       actor = u.uid;
     const event = JSON.stringify([{ action, actor, name: u.username || u.email, at: new Date() }]);
@@ -129,7 +184,10 @@ async function change(b, u) {
       check(l);
       await db.query('SELECT id FROM assets WHERE id=$1 FOR UPDATE', [l.asset_id]);
       const current = (
-        await db.query('SELECT * FROM asset_loans WHERE id=$1 AND returned IS NULL FOR UPDATE', [id])
+        await db.query(
+          'SELECT *,requested::text AS target FROM asset_loans WHERE id=$1 AND returned IS NULL FOR UPDATE',
+          [id],
+        )
       ).rows[0];
       check(current);
       if (action === 'return')
@@ -138,6 +196,23 @@ async function change(b, u) {
           { conditionNote: 'Temporary loan returned' },
           u,
           db,
+        );
+      if (portal)
+        check((await db.query(`SELECT 1 ${ownLoan} AND l.id=$2 FOR SHARE OF e,u`, [actor, id])).rowCount);
+      const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
+      check(reason.length <= 500 && (!(portal || action === 'deny') || reason.length));
+      if (action !== 'extend' && (current.review_log.at(-1)?.portal || b.version != null))
+        check(b.version === current.review_log.length, 'Check dates or use a different reviewer');
+      const target = action === 'extend' ? date(b.due) : current.target;
+      if (action !== 'deny' && target)
+        check(
+          !(
+            await db.query(
+              `SELECT FROM loan_slots WHERE asset_id=$1 AND cancelled_by IS NULL AND starts<=$2 AND ends>=current_date`,
+              [l.asset_id, target],
+            )
+          ).rowCount,
+          'Date conflict or asset unavailable',
         );
       const result =
         action === 'extend'
@@ -150,9 +225,14 @@ async function change(b, u) {
               [id, action === 'accept', actor],
             );
       check(result.rowCount, 'Check dates or use a different reviewer');
+      await db.query('UPDATE asset_loans SET review_log=review_log || $2::jsonb WHERE id=$1', [
+        id,
+        JSON.stringify([{ action, date: target, reason, at: new Date(), portal }]),
+      ]);
+      recipients = await notifyReview(db, id, action, actor);
       await db.query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES('loan.review',$1,$2)", [
         actor,
-        { id, action, date: b.due || current.requested },
+        { id, action, date: target },
       ]);
       return;
     }
@@ -187,7 +267,12 @@ async function change(b, u) {
         (await db.query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled FOR SHARE')).rowCount,
         'Module disabled',
       );
-      check(u.role === 'Owner' && Number.isFinite(b.price) && b.price >= 0.01 && b.price < 1e12);
+      check(
+        require('./renewalAccess').manages(u) &&
+          Number.isFinite(b.price) &&
+          b.price >= 0.01 &&
+          b.price < 1e12,
+      );
       await db.query(
         'INSERT INTO renewal_prices VALUES($1,$2) ON CONFLICT(asset_id) DO UPDATE SET price=$2',
         [id, b.price],
@@ -243,8 +328,10 @@ async function change(b, u) {
       event,
     ]);
   });
+  if (recipients.length) void mailReviews(recipients).catch(() => console.warn('Loan mail unavailable'));
+  return value;
 }
-module.exports = { list, change, loan, remind };
+module.exports = { mine, list, change, loan, remind };
 
 module.exports.certificate = async function (id) {
   check(isUuid(id));

@@ -4,6 +4,23 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.23.1] — 2026-12-20
+
+### Loan extensions
+
+Employees can request more time in **My Assets**. IT can approve or decline with a reason. Review history, in-app notifications and email updates keep both sides informed. Approval resets reminders.
+
+### Refresh budget
+
+- Set annual department budgets as Owner or unrestricted IT administrator. Share read-only summaries with selected managers and revoke access at any time.
+- Compare approved commitments, orders and delivered amounts by currency. Track partial deliveries, flag overspending and export Excel reports.
+- Link renewal drafts to the original asset and prevent duplicate open drafts.
+- Use the new screens in 12 languages, including mobile and dark mode.
+
+### Upgrade
+
+Back up PostgreSQL first. Startup applies migrations 126 and 127. Refresh budget remains off by default. Configure mail delivery for email notifications.
+
 ## [1.23.0] — 2026-12-20
 
 - Set a return date in the handover basket and optionally link an open repair. Overdue equipment stays assigned until returned.

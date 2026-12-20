@@ -12,6 +12,24 @@ const lifecycleAccess=(req,res,next)=>{
  if(req.user.role!=='Owner' && (req.user.role!=='Admin'||(req.user.permissionGroupId&&req.user.permissionGroupId!==permissionService.SYSTEM_GROUPS.ADMIN)||Object.keys(req.user.customConstraints||{}).length))return next(HttpError.forbidden('Lifecycle manager required'));
  res.set('Cache-Control','no-store');next();
 };
+const renewalAccess=require('../providers/postgres/renewalAccess');
+router.get('/renewals/access',lifecycleAccess,asyncHandler(async(req,res)=>{
+ res.json({success:true,data:await renewalAccess.settings(req.user)});
+}));
+router.post('/renewals/access',lifecycleAccess,asyncHandler(async(req,res)=>{
+ await renewalAccess.grant(req.user,req.body||{});
+ res.json({success:true,data:{ok:true}});
+}));
+router.post('/renewals/budget',lifecycleAccess,asyncHandler(async(req,res)=>{
+ await renewalAccess.requireAccess(req.user);
+ const data=await require('../providers/postgres/procurementService').change({...req.body,action:'budget'},req.user);
+ res.json({success:true,data});
+}));
+router.get('/renewals/report',lifecycleAccess,asyncHandler(async(req,res)=>{
+ const report=require('../providers/postgres/renewalReport');
+ const data=await report.report(req.user,Number(req.query.year));
+ res.json({success:true,data:req.query.xlsx==='1'?{body:await report.excel(data,String(req.query.lang||'en'))}:data});
+}));
 router.get('/renewals',lifecycleAccess,asyncHandler(async(req,res)=>res.json({success:true,data:await lifecycle.list(req.user,true)})));
 router.post('/renewals',lifecycleAccess,asyncHandler(async(req,res)=>{
  await lifecycle.change({action:'price',id:req.body?.id,price:req.body?.price},req.user);
