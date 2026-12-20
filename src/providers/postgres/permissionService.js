@@ -230,6 +230,10 @@ function mergeConstraints(groupValue, customConstraints) {
 function checkRoleFallback(user, resource, action) {
   if (!user || !user.role) return false;
 
+  if (['security','storage','automation','procurement','report_schedule'].includes(resource)) {
+    return user.role === 'Owner' ||
+      (user.role === 'Admin' && ['security','storage'].includes(resource) && action === 'read');
+  }
   switch (user.role) {
     case 'Owner':
       return true;
@@ -494,6 +498,8 @@ async function addPermissionEntry(groupId, { resource, action, constraintType, c
   // assigned to users) and escalate. Owners bypass.
   await assertActorMayGrant(actor, resource, action);
 
+  if(constraintType && ['security','storage','procurement','automation','report_schedule'].includes(resource))
+    throw HttpError.badRequest('This permission applies to the entire organization');
   const ct = constraintType || null;
   const cv = constraintValue !== undefined ? JSON.stringify(constraintValue) : null;
 
@@ -561,6 +567,9 @@ async function updatePermissionEntry(entryId, { resource, action, constraintType
   // they lack (would otherwise escalate a group already assigned to users).
   await assertActorMayGrant(actor, resource_, action_);
   const ct = constraintType !== undefined ? (constraintType || null) : entry.constraint_type;
+  if(!isValidResourceAction(resource_,action_))throw HttpError.badRequest('Invalid permission');
+  if(ct && ['security','storage','procurement','automation','report_schedule'].includes(resource_))
+    throw HttpError.badRequest('This permission applies to the entire organization');
   if (ct && !CONSTRAINT_TYPES.includes(ct)) {
     throw HttpError.badRequest(`Invalid constraint type "${ct}"`);
   }

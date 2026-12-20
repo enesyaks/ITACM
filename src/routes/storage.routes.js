@@ -2,7 +2,7 @@ const router=require('express').Router();
 const {authenticate,requireRole,requirePermission}=require('../middleware/auth');
 const {asyncHandler}=require('../utils/asyncHandler');
 const health=require('../providers/postgres/storageHealth');
-router.use(authenticate,requireRole('Owner','Admin'));
+router.use(authenticate,requirePermission('storage','read'));
 router.get('/',asyncHandler(async(req,res)=>{
   const data=await health.overview();
   if(req.user.role!=='Owner'&&data.scan)data.scan={...data.scan,orphans:[]};

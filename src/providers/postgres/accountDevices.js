@@ -63,4 +63,4 @@ async function deliver(){
     }
   }
 }
-module.exports={sessions,revoke,allowed,subscribe,keys,deliver};
+module.exports={active,sessions,revoke,allowed,subscribe,keys,deliver};

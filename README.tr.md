@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.18.0](https://img.shields.io/badge/release-v1.18.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.18.0)
+[![v1.19.0](https://img.shields.io/badge/release-v1.19.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.19.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,23 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 [![Demo verileriyle ITACM tanıtımı](docs/media/tour-tr.webp)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
 </div>
+
+## v1.19 · Güvenlik Merkezi ve grup izinleri
+
+Kurum genelindeki erişimleri incelemek için **Ana panel → Güvenlik Merkezi** ekranını açın. Kendi oturumlarınızı ve iki aşamalı doğrulamanızı **Hesap güvenliği** ekranından yönetin.
+
+| Görünüm | Neyi kontrol edebilirsiniz? |
+|---|---|
+| Aktif oturumlar | Hesabı, IP adresini, tarayıcıyı ve oturumun bitiş zamanını karşılaştırın. Geçerli bir oturum o anda kullanılmıyor olabilir. |
+| Başarısız girişler | Son 24 saat, 7 gün veya 30 gün içinde hesap ya da IP arayın. Hatalı MFA denemelerinde kodun kendisi saklanmaz. |
+| Şüpheli hareketler | Kilitlenen hesapları, tekrarlanan hataları ve farklı IP adreslerinden açılan oturumları inceleyin. VPN ve ortak ağ kullanımı da uyarı oluşturabilir. |
+| MFA durumu | Yerel MFA ayarı kapalı hesapları filtreleyin. Harici kimlik sağlayıcının politikaları bu orana dahil değildir. |
+
+**BT kullanıcıları → İzin grupları** bölümünde `security:read` gibi bir izin arayın. Matris, izin tanımlarını doğrudan sunucudan alır.
+
+- **Görüntüleme** — Yerleşik Admin grubunda `security:read` ve `storage:read` açıktır. Yedekleme ayarlarını ve geri yüklemeyi yalnızca Owner yönetir.
+- **Operasyon** — Kuralları yönetmek için `automation:manage` gerekir. Satın alma için `procurement:manage` ve `dashboard:read` izinlerini birlikte verin.
+- **Zamanlanmış özetler** — `report_schedule:manage`, `report:read` ve `report:export` izinlerini birlikte verin. Sistem, kurum geneli özetlerini göndermeden önce izinleri yeniden kontrol eder.
 
 ## v1.18 · Sayımdan satışa
 
@@ -38,7 +55,7 @@ Tarayıcı bildirimleri için HTTPS üzerinden **Hesap güvenliği** ekranında 
 | Birden çok lisansın süresi dolmak üzere | Her çalıştırmada kural başına tek özet e-postayı kurum sahiplerine gönderir. |
 | Uzak sunucuya yükleme başarısız oldu | Yerel kopyayı korur, kurum sahiplerine ve yöneticilere haber verir. Aynı hata sürdükçe bildirimi tekrarlamaz. |
 
-**Otomasyon merkezi** · Kurum sahipleri 30 adede kadar özel kural oluşturabilir. Koşulu, eşiği, isteğe bağlı etiket filtresini ve işlemi seçin. Beş dakikalık zamanlamayı etkinleştirmeden önce yeni eşleşmeleri önizleyin. İşlem geçmişinden başarısız işlemleri tekrar deneyebilirsiniz.
+**Otomasyon merkezi** · Otomasyon yetkisi olan kullanıcılar 30 adede kadar özel kural oluşturabilir. Koşulu, eşiği, isteğe bağlı etiket filtresini ve işlemi seçin. Beş dakikalık zamanlamayı etkinleştirmeden önce yeni eşleşmeleri önizleyin. İşlem geçmişinden başarısız işlemleri tekrar deneyebilirsiniz.
 
 **Sistem sağlığı ve depolama** · Tanılama kontrollerini çalıştırın veya yerel disk, S3 ya da MinIO üzerinden tam bir yedek seçin. Veritabanını ve belgeleri doğruladıktan sonra kurtarma paketini indirin (en fazla 2 GiB). Paketi boş bir sunucuda ilk kurulum sırasında içe aktarın. Şifreli ayarlar için eski `JWT_SECRET` değerini güvenli şekilde saklayın. Uzak yedekleri kullanmak için depolama alanında listeleme ve nesne okuma izinleri gerekir.
 

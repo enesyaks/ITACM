@@ -57,8 +57,9 @@ const ROUTES = {
   '#/stockcount': { title: 'Stock Count', view: 'stockcount', icon: 'fact_check' },
   '#/reports': { title: 'Reports', view: 'reports', icon: 'summarize' },
   '#/audit': { title: 'Audit Log', view: 'audit', icon: 'history', perm: 'canViewAudit' },
-  '#/automation': { title: 'Automation center', view: 'automation', icon: 'bolt' },
-  '#/storage': { title: 'System health', view: 'storage', icon: 'monitor_heart' },
+  '#/automation': { iam: [['automation','manage']], title: 'Automation center', view: 'automation', icon: 'bolt' },
+  '#/security': { iam: [['security','read']], title: 'Security Center', view: 'security', icon: 'shield' },
+  '#/storage': { iam: [['storage','read']], title: 'System health', view: 'storage', icon: 'monitor_heart' },
   '#/integrations': { title: 'Integrations', view: 'integrations', icon: 'hub', perm: 'canAccessIntegrations' },
   '#/users': { title: 'IT Users', view: 'users', icon: 'vpn_key', perm: 'canManageUsers' },
 };
@@ -166,8 +167,6 @@ function permittedNavEntries() {
   return Object.entries(ROUTES).filter(([hash, r]) => {
     if (isPortalUser()) return hash === PORTAL_HASH || isSelfServiceHash(hash);
     if (isHrConfined()) return HR_ALLOWED_HASHES.has(hash) || isSelfServiceHash(hash);
-    if (hash === '#/automation') return Auth.profile?.role==='Owner';
-    if (hash === '#/storage') return ['Owner','Admin'].includes(Auth.profile?.role);
     if (hash === '#/notifications') return false; // staff use the bell
     if (r.portalOnly) return false; // self-service-only routes never show for staff
     // Optional module (e.g. Service Desk): hidden unless the Owner enabled it.
@@ -449,7 +448,7 @@ async function navigate() {
   // Dashboard, and this page is scoped to the people who file the tickets.
   if (route.hrOnly && !isHrUser()) { location.hash = homeHash; return; }
   // A route the user isn't permitted to open → 403 screen (clearer than a silent bounce).
-  if ((route.view==='automation'&&Auth.profile?.role!=='Owner') || (route.view==='storage'&&!['Admin','Owner'].includes(Auth.profile?.role)) || (route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
+  if ((route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
     markActiveNav(null);
     view.dataset.navGen = String(gen);
     renderErrorState(view, {
@@ -3139,8 +3138,8 @@ async function showSettings() {
     xwide: true,
     body: `
       <div class="settings-shell">
-        ${Auth.profile?.role==='Owner'?`<a class="btn btn-outline" href="#/automation"><span class="ms">bolt</span>${esc(t('recovery.automation'))}</a>`:''}
-        ${['Owner','Admin'].includes(Auth.profile?.role)?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
+        ${Auth.canIam('automation','manage')?`<a class="btn btn-outline" href="#/automation"><span class="ms">bolt</span>${esc(t('recovery.automation'))}</a>`:''}
+        ${Auth.canIam('storage','read')?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
         <div class="settings-intro">
           <p class="settings-lede">Workspace identity, zimmet look, and barcode labels used across the app.</p>
           <span class="draft-chip">Owner only</span>

@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.18.0](https://img.shields.io/badge/release-v1.18.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.18.0)
+[![v1.19.0](https://img.shields.io/badge/release-v1.19.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.19.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,6 +17,23 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 
 </div>
 
+## v1.19 · Security Center and group permissions
+
+Open **Dashboard → Security Center** to review access across the organization. Choose **Account security** to manage your own sessions and second factor.
+
+| View | What to check |
+|---|---|
+| Active sessions | Compare account, IP, browser and expiry. A valid session can be idle. |
+| Failed sign-ins | Search by account or IP over 24 hours, 7 days or 30 days. Invalid MFA codes are logged without storing the code. |
+| Review signals | Investigate lockouts, repeated failures and sessions from multiple IPs. Shared networks and VPNs can explain some patterns. |
+| MFA coverage | Filter accounts without local MFA. External identity provider policies are outside this count. |
+
+In **IT Users → Permission groups**, search for a permission such as `security:read`. The matrix now uses the server’s permission definitions.
+
+- **View access** — `security:read` and `storage:read` are enabled for the built-in Admin group. Backup settings and recovery remain Owner-only.
+- **Operational access** — `automation:manage` controls rules. `procurement:manage` requires `dashboard:read`.
+- **Scheduled summaries** — grant `report_schedule:manage`, `report:read` and `report:export` together. ITACM checks access again before sending organization-wide summaries.
+
 ## v1.18 · From stock count to sale
 
 | Task | Start here |
@@ -26,7 +43,7 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 | Investigate missing equipment | Scope the count by company. Keep the tab open to retry offline scans, then open one ticket for missing items. |
 | Balance the queue | Review team workload and filter tickets due within the next 60 minutes. |
 | Receive part of an order | Record the quantity delivered. The balance stays open for the next delivery. |
-| Schedule a summary | Owners with export access can schedule daily or weekly PDF and Excel summaries to their own address. |
+| Schedule a summary | Users with scheduling and export access can schedule daily or weekly PDF and Excel summaries to their own address. |
 
 For browser notifications, opt in under **Account security** over HTTPS. Set `VAPID_SUBJECT` to your administrator contact during deployment.
 
@@ -38,7 +55,7 @@ For browser notifications, opt in under **Account security** over HTTPS. Set `VA
 | Several licenses are about to expire | Send owners one email digest per rule and run. |
 | A remote upload fails | Notify owners and admins while keeping the local copy. Repeated failures of the same kind stay grouped until recovery. |
 
-**Automation center** · Owners can create up to 30 custom rules. Choose a condition, threshold, optional label filter and action. Preview new matches before enabling the five-minute schedule. Review delivery history and retry failed actions.
+**Automation center** · Users with automation access can create up to 30 custom rules. Choose a condition, threshold, optional label filter and action. Preview new matches before enabling the five-minute schedule. Review delivery history and retry failed actions.
 
 **System health and storage** · Run diagnostics or select a complete local, S3 or MinIO backup. Verify the database and documents, then download the recovery package (up to 2 GiB). Import it during setup on a fresh instance. Keep the original `JWT_SECRET` available for encrypted settings. Remote recovery needs bucket listing and object read access.
 

@@ -516,6 +516,7 @@ async function verifyMfaLogin({ mfaToken, code, backupCode, rememberMe }, meta =
     }
   }
 
+  await logLoginFailure({ email:user.email, reason:'bad_mfa', method:'mfa', ip:meta.ip, userAgent:meta.userAgent });
   throw HttpError.unauthorized('Invalid authentication code');
 }
 

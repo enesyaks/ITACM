@@ -16,6 +16,7 @@ const RESOURCES = Object.freeze([
   'line', 'consumable', 'maintenance', 'stock_count', 'report',
   'audit', 'dashboard', 'settings', 'user_management',
   'integration', 'document', 'handover_document', 'catalog', 'handover', 'onboarding',
+  'security', 'storage', 'automation', 'procurement', 'report_schedule',
   'hr_request', 'ai', 'ticket', 'problem', 'change',
 ]);
 
@@ -78,6 +79,11 @@ const ACTIONS_BY_RESOURCE = Object.freeze({
   ]),
   report: Object.freeze(['read', 'export']),
   dashboard: Object.freeze(['read']),
+  security: Object.freeze(['read']),
+  storage: Object.freeze(['read']),
+  automation: Object.freeze(['manage']),
+  procurement: Object.freeze(['manage']),
+  report_schedule: Object.freeze(['manage']),
   audit: Object.freeze(['read']),
   settings: Object.freeze(['manage']),
   user_management: Object.freeze([

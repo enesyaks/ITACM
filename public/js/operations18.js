@@ -87,7 +87,7 @@ async function account18(host){
 }
 
 function schedules18(el){
-  if(Auth.profile.role!=='Owner'||!Auth.canIam('report','export'))return;
+  if(!Auth.canIam('report_schedule','manage')||!Auth.canIam('report','read')||!Auth.canIam('report','export'))return;
   const section=document.createElement('details');
   section.className='card card-pad flow18';
   el.querySelector('#rep-panel-ready').prepend(section);

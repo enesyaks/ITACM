@@ -157,43 +157,6 @@ Views.users = async function (el) {
       </tbody>
     </table></div></div>`;
 
-  // IAM matrix — only meaningful actions per resource (mirrors src/utils/iamSchema.js)
-  const IAM_RESOURCES = [
-    'asset', 'license', 'employee', 'contract', 'provider',
-    'line', 'consumable', 'maintenance', 'stock_count', 'report',
-    'audit', 'dashboard', 'settings', 'user_management',
-    'integration', 'document', 'handover_document', 'catalog', 'handover', 'onboarding',
-    'ai', 'ticket', 'problem', 'change',
-  ];
-  const ACTIONS_BY_RESOURCE = {
-    asset: ['read', 'create', 'update', 'delete', 'assign', 'unassign', 'sell', 'export', 'import', 'manage'],
-    license: ['read', 'create', 'update', 'delete', 'assign', 'unassign', 'view_confidential', 'manage'],
-    line: ['read', 'create', 'update', 'delete', 'assign', 'unassign', 'view_confidential', 'manage'],
-    employee: ['read', 'create', 'update', 'delete', 'view_inventory', 'view_history', 'view_handover', 'manage'],
-    handover: ['read', 'create', 'update'],
-    document: ['read', 'download', 'upload', 'delete'],
-    handover_document: ['read', 'download', 'upload', 'delete'],
-    contract: ['read', 'create', 'update', 'delete', 'view_confidential', 'manage'],
-    provider: ['read', 'create', 'update', 'delete', 'manage'],
-    consumable: ['read', 'create', 'update', 'delete', 'manage'],
-    maintenance: ['read', 'create', 'update', 'delete', 'view_confidential', 'manage'],
-    stock_count: ['read', 'create', 'update', 'delete', 'manage'],
-    catalog: ['read', 'create', 'update', 'delete'],
-    onboarding: ['read', 'create', 'update'],
-    report: ['read', 'export'],
-    dashboard: ['read'],
-    audit: ['read'],
-    settings: ['manage'],
-    user_management: ['read', 'create', 'update', 'delete'],
-    integration: ['read', 'update', 'manage'],
-    ai: ['use'],
-    // Service desk / ITIL. report = the Report screen; configure = request
-    // templates, SLA targets, approval settings; manage implies both.
-    ticket: ['read', 'create', 'update', 'assign', 'report', 'configure', 'manage'],
-    problem: ['read', 'create', 'update', 'manage'],
-    change: ['read', 'create', 'update', 'approve', 'manage'],
-  };
-  const IAM_ACTIONS_FLAT = [...new Set(Object.values(ACTIONS_BY_RESOURCE).flat())];
   const IAM_CONSTRAINTS = [
     '', 'department', 'location', 'category', 'cost_limit', 'seats_limit', 'max_assets', 'owner_only',
   ];
@@ -649,7 +612,18 @@ Views.users = async function (el) {
   };
 
   const openGroupDetail = async (groupId) => {
-    const detail = await api(`/auth/permission-groups/${groupId}`);
+    const [detail,schema] = await Promise.all([api(`/auth/permission-groups/${groupId}`),api('/auth/iam-schema')]);
+    const {resources:IAM_RESOURCES,actionsByResource:ACTIONS_BY_RESOURCE,actions:IAM_ACTIONS_FLAT}=schema;
+    const tr=i18nLang().startsWith('tr');
+    const labels={security:t('nav.security'),storage:t('nav.storage'),automation:t('recovery.automation'),procurement:t('po.title'),report_schedule:t('v18.schedules'),hr_request:tr?'İK talepleri':'HR requests'};
+    const notes={
+      security:tr?'Tüm hesapların IP, oturum, giriş ve MFA bilgilerini görür.':'View sign-ins, IPs, sessions and MFA for all accounts.',
+      storage:tr?'Sağlık ve tanılama bilgilerini görür. Yedekleri yönetemez.':'Read health and diagnostics. Backup controls stay restricted.',
+      automation:tr?'Sistem genelinde e-posta ve talep kurallarını çalıştırır ve değiştirir.':'Edit and run system-wide email and ticket rules.',
+      procurement:tr?'Tüm bütçeleri, siparişleri ve teslimatları yönetir. dashboard:read gerekir.':'Manage all budgets, orders and receipts. Requires dashboard:read.',
+      report_schedule:tr?'Genel özetleri kendi adresine planlar. report:read ve report:export gerekir.':'Schedule organization-wide summaries to own email. Requires report:read and report:export.',
+      hr_request:tr?'İK taleplerini oluşturur, görüntüler veya günceller.':'Create, view or update HR requests.'
+    };
     const editable = !detail.is_system || canEditSystem;
 
     const renderEntriesModal = () => {
@@ -675,15 +649,15 @@ Views.users = async function (el) {
               <span>${esc(act)}</span>
             </label>`;
         }).join('');
-        const resLabelRaw = (typeof t === 'function') ? t(`iam.resource.${res}`) : '';
+        const resLabelRaw = labels[res] || (typeof t === 'function') ? t(`iam.resource.${res}`) : '';
         const resLabel = (resLabelRaw && resLabelRaw !== `iam.resource.${res}`) ? resLabelRaw : res;
         return `<tr>
           <td class="iam-resource-cell">
             <strong title="${esc(res)}">${esc(resLabel)}</strong>
-            <button type="button" class="iam-row-help" data-iam-resource-help="${esc(res)}"
+            ${notes[res]?`<small class="cell-sub" style="display:block;max-width:26ch;min-width:15ch;white-space:normal">${esc(notes[res])}</small>`:`<button type="button" class="iam-row-help" data-iam-resource-help="${esc(res)}"
               title="What does ${esc(res)} control?" aria-label="Help for ${esc(res)}">
               <span class="ms">help</span>
-            </button>
+            </button>`}
           </td>
           <td><div class="iam-action-grid">${actionCells}</div></td>
         </tr>`;
@@ -723,7 +697,8 @@ Views.users = async function (el) {
             </button>
           </div>
           <p class="cell-sub" style="margin:-2px 0 12px">${esc(t('iam.matrixHint'))}</p>
-          <div class="table-wrap iam-matrix-wrap" style="margin-bottom:18px">
+          <input id="iam-filter" type="search" class="input" style="width:100%;margin-bottom:10px" placeholder="${tr?'Modül veya izin ara':'Find module or permission'}" aria-label="${esc(t('iam.matrixTitle'))}">
+          <div class="table-wrap iam-matrix-wrap"  style="margin-bottom:18px">
             <table class="data iam-matrix">
               <thead><tr><th style="width:140px">${esc(t('iam.colResource'))}</th><th>${esc(t('iam.colActions'))}</th></tr></thead>
               <tbody>${rowsHtml}</tbody>
@@ -818,6 +793,13 @@ Views.users = async function (el) {
         });
       });
 
+      document.getElementById('iam-filter').oninput=e=>{
+        const value=e.target.value.trim().toLocaleLowerCase(i18nLang());
+        document.querySelectorAll('.iam-matrix tbody tr').forEach(row=>{
+          const res=row.querySelector('strong').title;
+          row.hidden=![row.textContent,...ACTIONS_BY_RESOURCE[res].map(a=>res+':'+a)].join(' ').toLocaleLowerCase(i18nLang()).includes(value);
+        });
+      };
       document.getElementById('iam-open-guide')?.addEventListener('click', () => openIamPermissionGuide('general'));
       document.querySelectorAll('[data-iam-resource-help]').forEach((btn) => {
         btn.addEventListener('click', (e) => {
@@ -834,12 +816,9 @@ Views.users = async function (el) {
           const resource = cb.dataset.resource;
           const action = cb.dataset.action;
           showErr('iam-toggle-error', '');
+          cb.disabled=true;
           try {
             if (cb.checked) {
-              // Clear any stale duplicate rows first, then add unconstrained grant
-              await api(`/auth/permission-groups/${groupId}/entries?resource=${encodeURIComponent(resource)}&action=${encodeURIComponent(action)}`, {
-                method: 'DELETE',
-              }).catch(() => {});
               const created = await api(`/auth/permission-groups/${groupId}/entries`, {
                 method: 'POST',
                 body: { resource, action },
@@ -866,7 +845,7 @@ Views.users = async function (el) {
             cb.checked = !cb.checked;
             showErr('iam-toggle-error', err.message);
             toast(err.message, 'error');
-          }
+          } finally { cb.disabled=false; }
         });
       });
 

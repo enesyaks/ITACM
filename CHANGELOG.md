@@ -4,6 +4,17 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.19.0] — 2026-12-20
+
+- Review active sessions, failed sign-ins, account lockouts and local MFA coverage in the new Security Center.
+- Search the permission matrix by module or permission key. The matrix reads the server schema and supports mobile layouts and dark mode.
+- Delegate security monitoring, storage visibility, automation, purchasing and scheduled summaries separately. Scheduled reports recheck permissions before delivery.
+- Record invalid MFA sign-in attempts without storing the submitted code.
+
+### Upgrading from v1.18
+
+Back up PostgreSQL and uploaded files before upgrading. Apply migration `121_center_permissions.sql` and review custom groups. The built-in Admin group gets Security Center and storage read access. Backup configuration and recovery remain Owner-only.
+
 ## [1.18.0] — 2026-12-20
 
 - Route device sales to a manager or allow direct sales according to company policy.

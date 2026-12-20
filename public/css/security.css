@@ -1,0 +1,59 @@
+.sec19{display:grid;gap:18px;grid-template-columns:minmax(0,1fr);color:var(--on-surface)}
+.sec19 [hidden]{display:none!important}
+.sec19 :is(h2,h3,p){margin:0;line-height:1.35}
+.sec19 header,.sec19 header>div,.sec19 footer,.sec-tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.sec19 header{justify-content:space-between;padding:24px;border-radius:22px;color:#fff;background:radial-gradient(circle at 75% -130%,#7566fa,transparent 60%),linear-gradient(115deg,#102238,#302d79)}
+.sec19 header>div>.ms{font-size:30px;background:#ffffff19;padding:13px;border-radius:17px;color:#8ef2df}
+.sec19 header h2{font-size:clamp(20px,3vw,28px);color:inherit}
+.sec19 header .btn{background:#ffffff14;color:white;border-color:#ffffff55}
+.sec19 small,.sec19 p,.sec-row details{color:var(--on-surface-variant);font-size:13px}
+.sec19 small{display:block;margin-top:4px}
+.sec19 header small{color:#dde6ff}
+.sec19 nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.sec19 nav button,.sec19 article{border:1px solid var(--outline-variant);border-radius:18px;background:var(--surface);min-width:0}
+.sec19 nav button{cursor:pointer;color:inherit;text-align:start;padding:18px;font:inherit;overflow-wrap:anywhere}
+.sec19 nav button:is([aria-pressed=true],:hover){border-color:var(--primary);background:color-mix(in srgb,var(--primary) 7%,var(--surface));box-shadow:inset 0 0 0 1px var(--primary)}
+.sec19 nav .ms{display:block;width:fit-content;padding:8px;border-radius:12px;color:var(--primary);background:color-mix(in srgb,currentColor 11%,transparent);margin-bottom:12px}
+.sec19 nav button:nth-child(2) .ms{color:var(--error)}
+.sec19 nav strong{display:block;margin-top:8px;font-size:25px;line-height:1.2}
+.sec19 nav b{font-size:14px}
+.sec-tools,.sec19 footer{padding:18px}
+.sec-tools h3,.sec19 footer small{margin-inline-end:auto}
+.sec-tools .input{width:auto;max-width:100%;min-width:0;min-height:44px}
+.sec19 [data-hint]{padding:0 18px 16px}
+.sec-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);align-items:center;gap:9px 18px;border-top:1px solid var(--outline-variant);padding:17px 20px;overflow-wrap:anywhere;font-size:14px}
+.sec-row details{grid-column:1/-1}
+.sec-row summary{cursor:pointer;width:fit-content}
+.sec-tag{justify-self:start;color:var(--primary);padding:6px 12px;background:color-mix(in srgb,currentColor 9%,transparent);border-radius:20px;font-weight:650}
+.sec-tag.warn{color:var(--error)}
+.sec19 footer{border-top:1px solid var(--outline-variant)}
+.sec-empty{display:grid;text-align:center;gap:8px;padding:42px}
+@media(max-width:900px){.sec19 nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){
+ .sec19{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+ .sec19,.sec19 nav{gap:10px}
+ .sec19 header,.sec19 nav button,.sec-tools,.sec-row{padding:14px}
+ .sec19 header>div>.ms{display:none}
+ .sec19 nav strong{font-size:21px}
+ .sec-tools .input,.sec-tools h3{width:100%}
+ .sec-row{grid-template-columns:minmax(0,1fr);background:var(--surface)}
+ .sec-row details{padding-block:6px}
+ .sec19 footer{gap:6px;padding:12px}
+}
+
+/* Use the same surface and focus colors as the central security view. */
+.iam-matrix .iam-action-cell{background:var(--surface);font-size:12px;min-height:34px}
+.iam-matrix .iam-action-cell.is-on{background:color-mix(in srgb,var(--primary) 13%,var(--surface));color:var(--on-surface)}
+.iam-matrix .iam-action-cell:focus-within{outline:2px solid var(--primary);outline-offset:1px}
+.iam-matrix tr[hidden]{display:none!important}
+@media(max-width:720px){
+ .iam-matrix-wrap table.data.iam-matrix,.iam-matrix-wrap .iam-matrix :is(tbody,tr,td,td:last-child){
+   display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere
+ }
+ .iam-matrix-wrap table.data.iam-matrix thead{display:none}
+ .iam-matrix-wrap table.data.iam-matrix td{padding:8px 12px;border:none}
+ .iam-matrix-wrap .iam-matrix tr+tr{border-top:1px solid var(--outline-variant)}
+ .iam-matrix .iam-action-cell{min-height:44px;max-width:100%}
+ .iam-matrix .iam-action-cell span{flex:1;min-width:0;white-space:normal}
+ .iam-matrix .iam-action-cell input{width:17px;height:17px}
+}

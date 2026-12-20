@@ -46,14 +46,20 @@ async function file(report,format){
   return buffer;
 }
 async function drain(){
-  const {rows}=await query(`SELECT s.*,u.email FROM report_schedules s JOIN users u ON u.id=s.user_id
-    WHERE s.next_at<=now() AND u.status='Active' AND u.role='Owner' ORDER BY next_at LIMIT 10`);
+  const {rows}=await query(`SELECT s.*,u.email,u.role,u.permission_group_id AS "permissionGroupId",u.custom_constraints AS "customConstraints" FROM report_schedules s JOIN users u ON u.id=s.user_id
+    WHERE s.next_at<=now() AND u.status='Active' ORDER BY next_at LIMIT 10`);
   for(const r of rows){
     const claimed=await query(`UPDATE report_schedules SET next_at=$2,last_at=now(),last_state='running'
       WHERE id=$1 AND next_at<=now()`,[r.id,next(r.hour,r.frequency)]);
     if(!claimed.rowCount)continue;
     let state='done';
     try{
+      // A schedule must not keep delivering after a group change or revocation.
+      const {checkPermission}=require('./permissionService');
+      const actor={uid:r.user_id,role:r.role,permissionGroupId:r.permissionGroupId,customConstraints:r.customConstraints};
+      for(const [resource,action] of [['report_schedule','manage'],['report','read'],['report','export']]){
+        if(!await checkPermission(actor,resource,action))throw Error('Schedule permission revoked');
+      }
       if(!/^[^\s,;<>@]+@[^\s,;<>@]+$/.test(r.email))throw Error('Invalid recipient');
       await require('./notificationService').sendMail({topic:'reports',to:r.email,subject:'ITACM · '+r.report,
         text:'ITACM · '+r.report,attachments:[{filename:r.report+'.'+r.format,content:await file(r.report,r.format)}]});

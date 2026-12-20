@@ -41,7 +41,7 @@ Views.dashboard = async function (el, params = {}) {
   const time = updated.toLocaleTimeString(i18nLang(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   el.innerHTML = `
     ${pageHead(t('dash.title'), t('dash.sub'), `
-      ${Auth.profile?.role==='Owner'?`<button class="btn btn-outline" id="ws-purchases"><span class="ms">shopping_cart</span>${esc(t('po.title'))}</button><button class="btn btn-outline" id="ws-ops"><span class="ms">monitoring</span>${esc(t('ops.title'))}</button>`:''}
+      ${Auth.canIam('procurement','manage')?`<button class="btn btn-outline" id="ws-purchases"><span class="ms">shopping_cart</span>${esc(t('po.title'))}</button>`:''}${Auth.canIam('automation','manage')?`<button class="btn btn-outline" id="ws-ops"><span class="ms">monitoring</span>${esc(t('ops.title'))}</button>`:''}
       <button type="button" id="ws-layout"  class="btn btn-outline" title="${esc(t('ws.layout'))}" aria-label="${esc(t('ws.layout'))}"><span class="ms">dashboard_customize</span></button>
       <button type="button" class="btn btn-outline dash-refresh"  data-refresh title="${esc(t('common.refresh'))}" aria-label="${esc(t('common.refresh'))}">
         <span class="ms" aria-hidden="true">refresh</span>
@@ -314,14 +314,14 @@ Views.dashboard = async function (el, params = {}) {
     card.append(link);
   });
   const allowed=new Map(permittedNavEntries());
-  const shortcuts={Owner:['automation','storage','reports','approvals'],Admin:['tickets','stockcount','storage','approvals'],Helpdesk:['tickets','handover','stockcount','approvals'],HR:['hr','approvals']};
-  const links=(shortcuts[Auth.profile.role]||['reports','approvals']).map(k=>'#/'+k).filter(h=>allowed.has(h));
+  const shortcuts={Owner:['security','automation','storage','reports','approvals'],Admin:['security','tickets','stockcount','storage','approvals'],Helpdesk:['tickets','handover','stockcount','approvals'],HR:['hr','approvals']};
+  const links=[...new Set(['security',...(shortcuts[Auth.profile.role]||['reports','approvals'])])].map(k=>'#/'+k).filter(h=>allowed.has(h));
   el.querySelector('.grid-metrics').insertAdjacentHTML('beforebegin',`<nav class="quick18">${links.map(h=>`<a href="${h}"><span class="ms">${esc(allowed.get(h).icon)}</span>${esc(navLabel(allowed.get(h)))}</a>`).join('')}<button type="button" data-account-security><span class="ms" aria-hidden="true">shield</span>${esc(t('account.security'))}</button></nav>`);
   el.querySelector('[data-account-security]').addEventListener('click', showAccountSecurity);
   Workspace.dashboard(el);
   const ops = el.querySelector('#ws-ops');
+  el.querySelector('#ws-purchases')?.addEventListener('click',()=>Workspace.purchases());
   if (ops) {
-    el.querySelector('#ws-purchases').onclick = () => Workspace.purchases();
     ops.onclick = () => Workspace.operations();
     if (new URLSearchParams(location.hash.split('?')[1]).get('operations')==='1') ops.click();
   }

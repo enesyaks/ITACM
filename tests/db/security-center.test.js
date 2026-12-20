@@ -1,0 +1,40 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const db=require('./helpers/db');
+test('Security overview limits exposure and separates current risks from historical failures',db.skipReason?{skip:db.skipReason}:{},async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const {query}=require('../../src/providers/postgres/pool');
+  const router=require('../../src/routes/dashboard.routes');
+  const gate=router.stack.find(layer=>layer.route?.path==='/security').route.stack[1].handle;
+  for(const role of ['Helpdesk','HR','Portal','Owner','Admin']){
+    let result;
+    await gate({user:{role}}, {},err=>{result=err?.status||200;});
+    assert.equal(result,['Owner','Admin'].includes(role)?200:403);
+  }
+  const permissions=require('../../src/providers/postgres/permissionService');
+  const {rows:[group]}=await query("INSERT INTO permission_groups(name) VALUES ('Security review') RETURNING id");
+  const actor={role:'Viewer',permissionGroupId:group.id};
+  const allowed=async()=>{let status; await gate({user:actor},{},err=>{status=err?.status||200;});return status;};
+  assert.equal(await allowed(),403);
+  await permissions.addPermissionEntry(group.id,{resource:'security',action:'read'},{role:'Owner'});
+  assert.equal(await allowed(),200);
+  await query('DELETE FROM permission_entries WHERE group_id=$1',[group.id]);
+  assert.equal(await allowed(),403);
+  const {overview}=require('../../src/providers/postgres/securityCenter');
+  const {rows:[u]}=await query('SELECT id,email FROM users LIMIT 1');
+  await query("INSERT INTO login_logs(user_id,email,session_jti,expires_at) SELECT $1,$2,x,now()+interval '1 day' FROM unnest(ARRAY['hidden1','hidden2']) x",[u.id,u.email]);
+  await query("INSERT INTO jwt_denylist(jti,expires_at) VALUES('hidden2',now()+interval '1 day')");
+  await query("INSERT INTO login_failures(email,reason,ip) SELECT CASE WHEN x<6 THEN 'a' ELSE x::text END,'bad_password','192.0.2.1' FROM generate_series(1,7) x");
+  await query("INSERT INTO login_failures(email,reason,created_at) VALUES ('old','locked',now()-interval '2 days')");
+  const live=await overview();
+  assert.equal(live.sessions,1);
+  assert.ok(!JSON.stringify(live).includes('hidden'));
+  assert.equal(live.failures,7);
+  assert.deepEqual((await overview({tab:'signals'})).items.map(x=>x.kind).sort(),['burst','spread']);
+  assert.equal((await overview({tab:'failures',days:'7',q:'OLD'})).total,1);
+  const mfa=await overview({tab:'mfa',missing:'1'});
+  assert.equal(mfa.total,mfa.accounts-mfa.mfa);
+  assert.ok(!JSON.stringify(mfa).includes('secret'));
+  await assert.rejects(overview({tab:'invalid'}));
+});
