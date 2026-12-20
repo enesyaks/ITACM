@@ -4,6 +4,12 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.20.1] — 2026-12-20
+
+- Complete 292 previously untranslated interface entries across the supported languages.
+- Show a multi-department verification campaign under each relevant department without duplicating the event in the IT calendar.
+- Reject year zero before querying the calendar. Add regression checks for date boundaries, duplicate plans and untranslated entries.
+
 ## [1.20.0] — 2026-12-20
 
 - Plan maintenance and review upcoming deadlines in the IT calendar. Export filtered events with reminders to ICS.

@@ -47,7 +47,11 @@ Views.calendar=async function(el){
     <div data-grid></div><div data-agenda></div></article></section>`;
   const root=el.querySelector('.center20'),get=s=>root.querySelector(s),grid=get('[data-grid]'),agenda=get('[data-agenda]');
   const filters=['kind','company','department'];
-  const filtered=()=>events.filter(e=>filters.every(k=>!get('[data-'+k+']').value||get('[data-'+k+']').value===e[k]));
+  const valuesFor=(event,key)=>key==='department' && event.departments?.length ? event.departments : [event[key]];
+  const filtered=()=>events.filter(event=>filters.every(key=>{
+    const selected=get('[data-'+key+']').value;
+    return !selected || valuesFor(event,key).includes(selected);
+  }));
   function draw(){
     const rows=filtered(),first=mode==='month'?new Date(focus.getFullYear(),focus.getMonth(),1,12):mode==='week'?monday(focus):focus;
     const count=mode==='month'?new Date(first.getFullYear(),first.getMonth()+1,0).getDate():mode==='week'?7:1;
@@ -73,7 +77,7 @@ Views.calendar=async function(el){
       events=data;
       for(const key of filters.slice(1)){
         const f=get('[data-'+key+']'),value=f.value;
-        f.innerHTML=options([...new Set([value,...data.map(e=>e[key])].filter(Boolean))].sort(),key==='company'?t('co.allCompanies'):t('vf.all'));
+        f.innerHTML=options([...new Set([value,...data.flatMap(e=>valuesFor(e,key))].filter(Boolean))].sort(),key==='company'?t('co.allCompanies'):t('vf.all'));
         f.value=value;
       }
       draw();

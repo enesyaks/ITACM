@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.20.0](https://img.shields.io/badge/release-v1.20.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.0)
+[![v1.20.1](https://img.shields.io/badge/release-v1.20.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,8 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 [![ITACM product tour with demo data](docs/media/tour-en.webp)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
 
 </div>
+
+**New in v1.20.1** — A verification campaign covering several departments appears under each department filter and only once in the full calendar. This patch also localizes 292 interface entries across the 12 supported languages. No new database migration is needed when upgrading from v1.20.0.
 
 ## v1.20 · Plan work, review approvals and track costs
 

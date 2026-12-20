@@ -16,6 +16,18 @@ test('Calendar scope, security actions, MFA, warning deduplication and monthly r
   await assert.rejects(cal.events(owner,{...range,end:'2027-02-31'}));
   assert.equal((await cal.events(owner,range)).length,1);
   assert.equal((await cal.events({permissionGroupId:g.id,role:'Viewer'},range)).length,0);
+  assert.equal(cal.validDate('0000-01-01'),false);
+  assert.equal(cal.validDate('2028-02-29'),true);
+  await assert.rejects(cal.events(owner,{start:range.end,end:range.start}),/Invalid calendar range/);
+  await assert.rejects(cal.plan(owner,{tag:a.asset_tag,day:range.start,title:' Disk check '}),/duplicate plan/);
+  await query(`WITH p AS (
+    INSERT INTO verification_plans(department,departments,months,created_by)
+    VALUES ('IT · Field · Finance',ARRAY['IT · Field','Finance'],0,$1) RETURNING id
+  ) INSERT INTO verification_rounds(plan_id,due) SELECT id,'2027-01-31 12:00:00+00' FROM p`,[owner.uid]);
+  const month=await cal.events(owner,range);
+  assert.equal(month.length,2);
+  assert.deepEqual(month.find(e=>e.kind==='campaign').departments,['IT · Field','Finance']);
+  assert.equal((await cal.events(owner,{start:range.end,end:range.end})).length,1);
   await security.change(owner,{action:'group',id:g.id,enabled:true});
   assert.equal((await security.policy()).groups.find(x=>x.id===g.id).require_mfa,true);
   await assert.rejects(security.securityAction(owner,{id:owner.uid,action:'lock'}));

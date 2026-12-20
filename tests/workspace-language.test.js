@@ -8,7 +8,7 @@ test('language keys exist and localized substitutions match English', () => {
   const result = audit();
   assert.ok(result.keys > 2500);
   for (const [lang, count] of Object.entries(result.fallback)) assert.equal(count, 0, lang);
-  for (const k of ['duplicates', 'missing', 'placeholders']) assert.deepEqual(result[k], []);
+  for (const k of ['duplicates', 'missing', 'placeholders', 'untranslated']) assert.deepEqual(result[k], []);
 });
 
 test('all locales, region fallback, direction and reverting to organization language', () => {
