@@ -17,6 +17,8 @@ const { confinedPath } = require('./confinedPath');
 // Mirrors PORTAL_AUTH_PATHS today — deliberately duplicated, not imported.
 const HR_AUTH_PATHS = new Set([
   '/api/auth/logout',
+  '/api/auth/my-logins',
+  '/api/auth/devices',
   '/api/auth/password',
   '/api/auth/verify-token',
   '/api/auth/my-permissions',

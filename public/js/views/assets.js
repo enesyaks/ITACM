@@ -2109,43 +2109,14 @@ async function showAssetDetail(id, onChange, stacked = false) {
       // Sell → status Sold (+ sale note). Backend clears an existing assignment
       // and routes through the approval workflow when the sale policy requires it.
       const adSell = $('#ad-sell', overlay);
-      if (adSell) adSell.addEventListener('click', () => formModal({
-        title: 'hw.sellTitle',
-        fields: [
-          ...(x.status === 'Assigned'
-            ? [{ type: 'html', full: true, html: `<p class="cell-sub">${esc(t('hw.sellHintAssigned'))}</p>` }]
-            : []),
-          { name: 'approvedBy', label: `${t('hw.saleApprover')} *`, required: true, full: true, placeholder: t('hw.saleApproverPh') },
-          { name: 'buyer', label: t('hw.saleBuyer'), full: true },
-          { name: 'price', label: t('hw.salePrice'), type: 'number', step: '0.01' },
-          { name: 'currency', label: t('hw.saleCurrency'), type: 'select', value: appCurrency(),
-            options: currencyOptionsForSelect(appCurrency()) },
-          { name: 'date', label: t('hw.saleDate'), type: 'date' },
-          { name: 'note', label: t('hw.saleNote'), type: 'textarea', full: true },
-        ],
-        submitLabel: 'hw.d.sell',
-        async onSubmit(d) {
-          const amount = (d.price != null ? String(d.price) : '').trim();
-          const cur = (d.currency || appCurrency() || '').trim();
-          const sale = {
-            approvedBy: (d.approvedBy || '').trim(),
-            buyer: (d.buyer || '').trim(),
-            // Price is stored as free text on the sale note — keep the currency
-            // alongside the amount (e.g. "1500 USD") so the record is unambiguous.
-            price: amount ? `${amount}${cur ? ` ${cur}` : ''}` : '',
-            date: d.date || '',
-            note: (d.note || '').trim(),
-          };
-          const result = await api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Sold', sale } });
-          if (result && result.pendingApproval) {
-            toast(t('hw.soldPending'), 'success');
-          } else {
-            toast(t('hw.soldOk'), 'success');
-          }
-          refresh();
-          showAssetDetail(id, onChange);
-        },
-      }));
+      if(adSell)adSell.onclick=async()=>{
+        adSell.disabled=true;
+        try{
+          const info=await api('/assets/'+x.id+'/sale-options');
+          openSaleForm(x,info,()=>{refresh();showAssetDetail(id,onChange);});
+        }catch(err){toast(err.message,'error');}
+        finally{adSell.disabled=false;}
+      };
     },
   });
 }

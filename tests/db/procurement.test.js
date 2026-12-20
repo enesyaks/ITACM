@@ -38,7 +38,16 @@ test(
     await assert.rejects(po.change({ action: 'order', id }));
     const req = (await po.list()).items[0];
     await approvals.decide(req.approvalId, { decision: 'approved', deciderEmployeeId: boss.id });
+    const forecast=(await po.list()).budgets[0];
+    assert.equal(+forecast.committed,0);
+    assert.equal(+forecast.approvedUnordered,250.25);
     await po.change({ action: 'order', id });
+    assert.equal(+(await po.list()).budgets[0].approvedUnordered,0);
+    await po.change({action:'receive',units:1,invoice:'PART',id});
+    const partial=(await po.list()).items.find(x=>x.id===id);
+    assert.equal(partial.receivedQuantity,1);
+    assert.equal(partial.receivedAt,null);
+    await assert.rejects(po.change({action:'receive',units:3,invoice:'OVER',id}));
     const receive = () => po.change({ action: 'receive', invoice: 'INV1', id });
     const results = await Promise.allSettled([receive(), receive()]);
     assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);

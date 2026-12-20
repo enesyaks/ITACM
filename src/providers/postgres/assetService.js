@@ -597,6 +597,11 @@ async function updateAsset(assetId, body, itUser) {
     const current = rows[0];
     if (!current) throw HttpError.notFound(`Asset ${assetId} not found`);
 
+    if(data.status==='Sold'&&current.status!=='Sold'){
+      if(body.saleSnapshot&&(body.saleSnapshot.status!==current.status||body.saleSnapshot.holder!==current.current_employee_id))
+        throw HttpError.conflict('Device changed');
+      await require('./saleFlow').checkAvailable(t,current);
+    }
     if (data.status === 'Assigned' && current.status !== 'Assigned') {
       throw HttpError.badRequest('Use POST /api/handovers to assign assets');
     }

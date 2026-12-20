@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.17.0](https://img.shields.io/badge/release-v1.17.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.17.0)
+[![v1.18.0](https://img.shields.io/badge/release-v1.18.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.18.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,19 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 [![ITACM product tour with demo data](docs/media/tour-en.webp)](https://enesyaks.github.io/ITACM/media/itacm-en.mp4)
 
 </div>
+
+## v1.18 · From stock count to sale
+
+| Task | Start here |
+|---|---|
+| Review sessions | Choose **Dashboard → Account security** or click your name in the sidebar. Review recent logins and end other sessions. |
+| Sell a device | Open **Sell** in device details. Request manager approval or complete a direct sale when policy permits. |
+| Investigate missing equipment | Scope the count by company. Keep the tab open to retry offline scans, then open one ticket for missing items. |
+| Balance the queue | Review team workload and filter tickets due within the next 60 minutes. |
+| Receive part of an order | Record the quantity delivered. The balance stays open for the next delivery. |
+| Schedule a summary | Owners with export access can schedule daily or weekly PDF and Excel summaries to their own address. |
+
+For browser notifications, opt in under **Account security** over HTTPS. Set `VAPID_SUBJECT` to your administrator contact during deployment.
 
 ## New in v1.17 · From alerts to action
 

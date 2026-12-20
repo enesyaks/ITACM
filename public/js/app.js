@@ -3033,6 +3033,23 @@ async function showAccountSecurity() {
   const modal = document.querySelector('.modal-overlay .modal') || document.querySelector('.modal');
   const root = modal || document;
 
+  const devices=document.createElement('section');
+  devices.className='flow18';
+  root.querySelector('.settings-shell').prepend(devices);
+  account18(devices);
+  const recent=document.createElement('details');
+  recent.className='settings-panel';
+  recent.innerHTML=`<summary>${esc(t('usr.loginHistory'))} · 10</summary><div aria-live="polite"></div>`;
+  root.querySelector('.settings-shell').append(recent);
+  recent.ontoggle=async()=>{
+    if(!recent.open)return;
+    const slot=recent.querySelector('div');
+    slot.textContent=t('common.loading');
+    try{
+      const rows=await api('/auth/my-logins');
+      slot.innerHTML=rows.map(r=>`<div class="v18-login"><b>${esc(fmtDateTime(r.timestamp))}</b> · ${esc(r.ip||'—')}<div class="cell-sub">${esc(r.userAgent||'')}</div></div>`).join('')||esc(t('common.noResults'));
+    }catch(e){slot.textContent=e.message;}
+  };
   $('#sec-pwd', root)?.addEventListener('click', async () => {
     const cur = $('#sec-cur', root).value;
     const n1 = $('#sec-new', root).value;

@@ -21,6 +21,7 @@ test('HR allowlist admits self-service + HR surfaces', () => {
     '/api/dashboard/hr-stats',
     '/api/config',
     '/api/auth/logout',
+    '/api/auth/my-logins',
     '/api/auth/password',
     '/api/auth/verify-token',
     '/api/auth/my-permissions',

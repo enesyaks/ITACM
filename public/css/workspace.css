@@ -534,3 +534,17 @@
 .ws-schedule button:hover {
   color: var(--primary);
 }
+
+.ws-layout [draggable] {cursor:grab}
+.ws-layout [draggable]:active {cursor:grabbing}
+.ws-layout [draggable]>.ms {color:var(--on-surface-variant)}
+.v18-report {position:relative;min-width:0}
+.v18-report .rep-preset-card {width:100%;height:100%;text-align:start;overflow-wrap:anywhere}
+.v18-report .rep-preset-top {width:100%;padding-inline-end:40px;flex-wrap:wrap}
+.v18-report [data-fav] {position:absolute;inset-inline-end:6px;top:9px;width:42px;height:42px}
+.v18-report [aria-pressed=true] {color:var(--primary);background:var(--surface-low);font-variation-settings:'FILL' 1}
+.v18-login,.v18-budget {padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--outline-variant)}
+.v18-budget progress {width:100%;margin:8px 0;accent-color:var(--primary);height:9px}
+.v18-budget:has(.pill-rose) progress {accent-color:var(--error)}
+#sc-active [data-sync]:not([hidden]) {display:flex;align-items:center;gap:10px;margin:12px 0}
+@media(max-width:420px){.rep-preset-grid{grid-template-columns:minmax(0,1fr)}}

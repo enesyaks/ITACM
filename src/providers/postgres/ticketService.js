@@ -72,6 +72,7 @@ async function getSlaConfig() {
     const o = stored[p] || {};
     merged[p] = { responseMins: sanitizeMins(o.responseMins, d.responseMins), resolveMins: sanitizeMins(o.resolveMins, d.resolveMins) };
   }
+  merged.escalateToAdmins=stored.escalateToAdmins===true;
   _slaCache = merged;
   _slaCacheAt = Date.now();
   return merged;
@@ -89,6 +90,7 @@ async function saveSlaConfig(input) {
       throw HttpError.badRequest(`${p}: first-response target cannot exceed the resolution target`);
     }
   }
+  out.escalateToAdmins=input.escalateToAdmins===true;
   await query('UPDATE app_settings SET sla_json = $1::jsonb WHERE id = 1', [JSON.stringify(out)]);
   _slaCache = null;
   return getSlaConfig();
@@ -1047,6 +1049,13 @@ async function listTickets(opts = {}) {
   if (opts.priority && PRIORITIES.has(opts.priority)) add('t.priority = $?', opts.priority);
   if (opts.category) add('t.category = $?', String(opts.category).slice(0, 120));
   if (opts.requesterEmployeeId && isUuid(opts.requesterEmployeeId)) add('t.requester_employee_id = $?', opts.requesterEmployeeId);
+  if(['slaSoon','slaLate'].includes(opts.queue)){
+    where.push("t.status NOT IN ('resolved','closed','cancelled')");
+    const next="least(CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END,t.resolve_due_at)";
+    where.push(opts.queue==='slaSoon'
+      ? `t.sla_paused_at IS NULL AND ${next}>now() AND ${next}<=now()+interval '1 hour'`
+      : `${next}<=coalesce(t.sla_paused_at,now())`);
+  }
   if (opts.queue === 'general') where.push("t.assignee_user_id IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
   if (opts.queue === 'waiting') where.push("ar.status='pending' AND ar.approver_employee_id IS NULL AND ar.step_state IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
   if (opts.assigneeUserId && isUuid(opts.assigneeUserId)) add('t.assignee_user_id = $?', opts.assigneeUserId);
@@ -1942,6 +1951,13 @@ async function sweepSlaBreaches() {
       else breached.set(r.id, { ...r, legs: [l.label] });
       flagged += 1;
     }
+  }
+  if(breached.size && (await getSlaConfig()).escalateToAdmins){
+    await query(`INSERT INTO notifications(user_id,type,title,body,link)
+      SELECT u.id,'sla','SLA · '||t.number,t.subject,'#/tickets?open='||t.id
+      FROM users u CROSS JOIN tickets t WHERE t.id=ANY($1::uuid[])
+      AND u.status='Active' AND u.role IN ('Owner','Admin') AND u.id IS DISTINCT FROM t.assignee_user_id`,
+      [[...breached.keys()]]);
   }
   for (const tk of breached.values()) escalateBreach(tk); // fire-and-forget notifications
   return flagged;

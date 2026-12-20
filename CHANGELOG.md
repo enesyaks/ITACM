@@ -4,6 +4,17 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] — 2026-12-20
+
+- Route device sales to a manager or allow direct sales according to company policy.
+- Review logins, revoke other sessions and opt into browser notifications from Dashboard → Account security.
+- Customize dashboard cards, monitor SLA deadlines and review team workload.
+- Schedule PDF and Excel summaries, record partial receipts and track missing assets by company.
+
+### Upgrade
+
+Back up PostgreSQL and uploaded files before upgrading. Apply migrations 119 and 120. Configure `VAPID_SUBJECT` and HTTPS for Web Push and SMTP for scheduled reports.
+
 ## [1.17.0] — 2026-12-20
 
 ### Backup and recovery

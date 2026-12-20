@@ -107,8 +107,8 @@ Views.approvals = async function (el, params = {}) {
         <td>${esc(r.requesterName || '—')}</td>
         <td class="cell-sub">${esc(when(r.createdAt))}</td>
         <td class="actions">
-          <button class="btn btn-primary btn-sm" data-approve="${esc(r.id)}"><span class="ms">check</span> ${esc(T('Approve', 'Onayla'))}</button>
-          <button class="btn btn-outline btn-sm" data-reject="${esc(r.id)}"><span class="ms">close</span> ${esc(T('Reject', 'Reddet'))}</button>
+          ${r.canDecide === false ? esc(r.approverName || "—") : `<button class="btn btn-primary btn-sm" data-approve="${esc(r.id)}"><span class="ms">check</span> ${esc(T('Approve', 'Onayla'))}</button>
+          <button class="btn btn-outline btn-sm" data-reject="${esc(r.id)}"><span class="ms">close</span> ${esc(T('Reject', 'Reddet'))}</button>`}
         </td>
       </tr>`;
   }
@@ -126,7 +126,7 @@ Views.approvals = async function (el, params = {}) {
   function render(pending, mine, config) {
     el.innerHTML = `
       ${pageHead(T('Approvals', 'Onaylar'), T('Approve requests you manage; track requests you raised.', 'Yöneticisi olduğun talepleri onayla; açtığın talepleri izle.'))}
-      ${config && !config.enabled ? `
+      ${config && !config.enabled && !pending.length && !mine.length ? `
         <div class="card card-pad" style="margin-bottom:16px;border-left:3px solid var(--outline-variant)">
           <div class="cell-title"><span class="ms" style="vertical-align:-3px">info</span> ${esc(T('The approval workflow is currently off', 'Onay akışı şu an kapalı'))}</div>
           <div class="cell-sub" style="margin-top:2px">${esc(T('Turn it on from the Organization page and requests will appear here.', 'Organizasyon sayfasından açtığında talepler burada görünür.'))}</div>
@@ -186,7 +186,7 @@ Views.approvals = async function (el, params = {}) {
   function openDetail(r, { mine = false } = {}) {
     const amount = r.payload && r.payload.amount;
     const pendingNow = r.status === 'pending';
-    const canApprove = pendingNow && !mine;
+    const canApprove = pendingNow && !mine && r.canDecide !== false;
     const canWithdraw = pendingNow && mine;
     const waiting = Array.isArray(r.stepState) && r.stepState.length
       ? r.stepState.filter((e) => e.status === 'pending').map((e) => e.name)
@@ -204,6 +204,7 @@ Views.approvals = async function (el, params = {}) {
         </div>
         <div class="form-grid">
           ${field(T('Requester', 'Talep eden'), esc(r.requesterName || '—'))}
+          ${r.type==='asset_sale' ? ['buyer','price','date','note'].map(k=>r.payload?.sale?.[k]?field(t('hw.sale'+k[0].toUpperCase()+k.slice(1)),esc(r.payload.sale[k])):'').join(''):''}
           ${amount != null ? field(T('Amount', 'Tutar'), `<strong>${esc(fmtMoney(amount, r.payload.currency || 'TRY'))}</strong>`) : ''}
           ${field(T('Opened', 'Açılış'), `<span class="cell-sub">${esc(when(r.createdAt))}</span>`)}
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}

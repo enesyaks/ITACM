@@ -28,6 +28,7 @@ test('portal allowlist admits only self-service paths', () => {
     '/api/me/zimmet',
     '/api/me/zimmet?x=1',
     '/api/auth/logout',
+    '/api/auth/my-logins',
     '/api/auth/password',
     '/api/auth/verify-token',
     '/api/auth/my-permissions',

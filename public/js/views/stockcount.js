@@ -20,6 +20,9 @@ Views.reports = async function (el, initialTab = 'ready') {
   const companyScope = repMultiCompany();
   const presetReports = visibleReportDefs();
   const customSourceKeys = visibleCustomSourceKeys();
+  const favKey='itacm:reports:'+Auth.profile.uid;
+  let favorites=new Set();
+  try{ favorites=new Set(JSON.parse(localStorage.getItem(favKey)||'[]')); }catch{}
   const FEATURED = new Set(['inventory', 'eol', 'in-stock', 'assignments', 'open-repairs', 'expiring-licenses', 'low-stock']);
 
   const [assetsRes, maintenance] = await Promise.all([
@@ -104,6 +107,7 @@ Views.reports = async function (el, initialTab = 'ready') {
         </div>
         <div class="rep-group-pills" id="rep-groups">
           <button type="button" class="rep-pill on" data-group="all">${esc(t('rep.filterAll'))}</button>
+          <button type="button" class="rep-pill" data-group="favorites">★ ${esc(t('v18.favorites'))}</button>
           <button type="button" class="rep-pill" data-group="featured">${esc(t('rep.filterRecommended'))}</button>
           ${groups.map((g) => `<button type="button" class="rep-pill" data-group="${esc(g)}">${esc(t('rep.group.' + g.replace(/[^A-Za-z]/g, '')))}</button>`).join('')}
         </div>
@@ -183,8 +187,9 @@ Views.reports = async function (el, initialTab = 'ready') {
   function filteredPresets() {
     const q = state.q.trim().toLowerCase();
     return presetReports.filter((r) => {
+      if (state.group==='favorites'&&!favorites.has(r.id))return false;
       if (state.group === 'featured' && !FEATURED.has(r.id)) return false;
-      if (state.group !== 'all' && state.group !== 'featured' && r.group !== state.group) return false;
+      if (state.group !== 'all' && state.group !== 'featured' && state.group!=='favorites' && r.group !== state.group) return false;
       if (!q) return true;
       return normalizeReportText(`${r.title} ${r.desc} ${r.group} ${t('rep.'+r.id+'.t')} ${t('rep.'+r.id+'.d')}`).includes(normalizeReportText(q));
     });
@@ -200,10 +205,10 @@ Views.reports = async function (el, initialTab = 'ready') {
     }
     // Featured first when showing all
     const ordered = state.group === 'all'
-      ? [...list].sort((a, b) => Number(FEATURED.has(b.id)) - Number(FEATURED.has(a.id)) || a.group.localeCompare(b.group) || a.title.localeCompare(b.title))
+      ? [...list].sort((a, b) => Number(favorites.has(b.id))-Number(favorites.has(a.id)) || Number(FEATURED.has(b.id)) - Number(FEATURED.has(a.id)) || a.group.localeCompare(b.group) || a.title.localeCompare(b.title))
       : list;
     grid.innerHTML = ordered.map((r) => `
-      <button type="button" class="rep-preset-card${FEATURED.has(r.id) ? ' is-featured' : ''}" data-report="${esc(r.id)}">
+      <div class="v18-report"><button type="button" class="rep-preset-card${FEATURED.has(r.id) ? ' is-featured' : ''}" data-report="${esc(r.id)}">
         <div class="rep-preset-top">
           ${iconChip(r.icon, r.tone)}
           ${FEATURED.has(r.id) ? `<span class="rep-badge">${esc(t('rep.filterRecommended'))}</span>` : `<span class="rep-badge muted">${esc(t('rep.group.' + r.group.replace(/[^A-Za-z]/g, '')))}</span>`}
@@ -211,7 +216,16 @@ Views.reports = async function (el, initialTab = 'ready') {
         <div class="rep-preset-title">${esc(t('rep.' + r.id + '.t') || r.title)}</div>
         <div class="rep-preset-desc">${esc(t('rep.' + r.id + '.d') || r.desc)}</div>
         <div class="rep-preset-go"><span>${esc(t('rep.open'))}</span><span class="ms">arrow_forward</span></div>
-      </button>`).join('');
+      </button><button type="button" data-fav="${esc(r.id)}" aria-label="${esc(t('v18.favorites')+' · '+r.title)}" aria-pressed="${favorites.has(r.id)}" class="icon-btn"><span class="ms">${favorites.has(r.id)?'star':'star_outline'}</span></button></div>`).join('');
+    grid.onclick=e=>{
+      const btn=e.target.closest('[data-fav]');
+      if(!btn)return;
+      const id=btn.dataset.fav;
+      if(favorites.has(id))favorites.delete(id);else favorites.add(id);
+      try{localStorage.setItem(favKey,JSON.stringify([...favorites]));}catch{toast(t('ws.storage'),'error');}
+      renderPresets();
+      [...grid.querySelectorAll('[data-fav]')].find(b=>b.dataset.fav===id)?.focus();
+    };
   }
 
   function normalizeReportText(text) {
@@ -389,6 +403,7 @@ Views.reports = async function (el, initialTab = 'ready') {
     Views.reports(el, state.tab);
   });
   el.querySelectorAll('[data-rep-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.repTab)));
+  schedules18(el);
   $('#rep-q', el)?.addEventListener('input', (e) => { state.q = e.target.value; renderPresets(); });
   el.querySelectorAll('[data-group]').forEach((b) => b.addEventListener('click', () => {
     state.group = b.dataset.group;

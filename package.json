@@ -1,6 +1,6 @@
 {
   "name": "itacm",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "IT Asset Control Pro — self-hosted IT asset management (PostgreSQL + Docker Compose) with a built-in web UI",
   "main": "server.js",
   "engines": {
@@ -59,7 +59,8 @@
     "pdfjs-dist": "^6.4.299",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "web-push": "^3.6.7"
   },
   "author": "enesyaks",
   "repository": {

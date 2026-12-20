@@ -20,6 +20,15 @@ const requireTicketing = asyncHandler(async (req, res, next) => {
 });
 
 router.use(authenticate, requireTicketing);
+router.get('/workload',requirePermission('ticket','read'),asyncHandler(async(req,res)=>{
+  const {rows}=await require('../providers/postgres/pool').query(`SELECT u.username AS name,count(*)::int AS total,
+    count(*) FILTER(WHERE least(CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END,t.resolve_due_at)
+      <=coalesce(t.sla_paused_at,now()))::int AS overdue
+    FROM tickets t LEFT JOIN users u ON t.assignee_user_id=u.id
+    WHERE t.status NOT IN ('resolved','closed','cancelled')
+    GROUP BY u.id,u.username ORDER BY overdue DESC,total DESC LIMIT 50`);
+  res.json({success:true,data:rows});
+}));
 
 // GET /api/tickets — list (filters: status, type, assigneeUserId, open, assetId)
 router.get('/', requirePermission('ticket', 'read'), asyncHandler(async (req, res) => {

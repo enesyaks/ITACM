@@ -22,15 +22,11 @@ async function createCount({ name, location, companyId }, itUser) {
   if (companyId != null && companyId !== '' && !isUuid(companyId)) {
     throw HttpError.badRequest('companyId must be a company id');
   }
-  let company = companyId || null;
-  if (!company) {
-    const fallback = await require('./companyService').getDefaultCompany().catch(() => null);
-    company = fallback ? fallback.id : null;
-  }
+  const company=companyId||(await require('./companyService').getDefaultCompany())?.id||null;
   const { rows } = await query(
-    `INSERT INTO stock_counts (name, location, created_by_name, company_id)
-     VALUES ($1, $2, $3, $4) RETURNING *`,
-    [title.slice(0, 80), location || null, itUser.username || itUser.email, company]
+    `INSERT INTO stock_counts (name, location, created_by_name, company_id, company_scoped)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [title.slice(0, 80), location || null, itUser.username || itUser.email, company, !!companyId]
   );
   return mapRow(rows[0]);
 }
@@ -45,11 +41,12 @@ async function listCounts({ limit = 50 } = {}) {
 }
 
 /** Expected set for a count: every non-scrap asset (optionally one location). */
-async function expectedAssets(location) {
+async function expectedAssets(location,companyId,run=query) {
   const params = [];
-  let where = `status <> 'Scrap'`;
+  let where = `status NOT IN ('Scrap','Sold')`;
   if (location) { params.push(location); where += ` AND location = $1`; }
-  const { rows } = await query(
+  if(companyId!==undefined){params.push(companyId);where+=` AND company_id = $${params.length}`;}
+  const { rows } = await run(
     `SELECT id, asset_tag, brand, model, category, status, location,
             current_employee_name, serial_number
      FROM assets WHERE ${where} ORDER BY asset_tag`, params
@@ -60,7 +57,7 @@ async function expectedAssets(location) {
 /** Snapshot fields stored in the closed-count summary JSON. */
 function toSummaryAsset(a) {
   return {
-    assetTag: a.asset_tag,
+    id:a.id,assetTag: a.asset_tag,
     brand: a.brand,
     model: a.model,
     category: a.category,
@@ -88,11 +85,17 @@ async function getCount(id) {
   const scans = await query(
     'SELECT * FROM stock_count_scans WHERE count_id = $1 ORDER BY scanned_at DESC', [id]
   );
-  const expected = await expectedAssets(count.location);
+  const expected = await expectedAssets(count.location,count.companyScoped?count.companyId:undefined);
   count.scans = mapRows(scans.rows);
   count.expectedTotal = expected.length;
-  count.matchedTotal = count.scans.filter((s) => s.matched).length;
+  const ids=new Set(expected.map(a=>a.id));
+  count.scans.forEach(s=>{s.matched=ids.has(s.assetId);});
+  count.matchedTotal = new Set(count.scans.filter(s=>s.matched).map(s=>s.assetId)).size;
+  count.unexpectedTotal=count.scans.filter(s=>!s.matched).length;
   if (count.status === 'closed' && count.summary) {
+    count.expectedTotal=count.summary.expected;
+    count.matchedTotal=count.summary.found;
+    count.unexpectedTotal=count.summary.unexpectedCount;
     count.summary = ensureFoundDevices(count.summary, expected, count.scans);
   }
   return count;
@@ -114,7 +117,7 @@ async function suggestAssets(countId, q, { limit = 8 } = {}) {
   const term = String(q || '').trim();
   if (term.length < 2) return [];
 
-  const { rows: countRows } = await query('SELECT location FROM stock_counts WHERE id = $1', [countId]);
+  const { rows: countRows } = await query('SELECT location,company_id,company_scoped FROM stock_counts WHERE id = $1', [countId]);
   if (!countRows[0]) throw HttpError.notFound('Count not found');
 
   const escaped = likeEscape(term.slice(0, 120));
@@ -124,6 +127,10 @@ async function suggestAssets(countId, q, { limit = 8 } = {}) {
     params.push(countRows[0].location);
     locationSql = ` AND a.location = $${params.length}`;
   }
+  if(countRows[0].company_scoped){
+    params.push(countRows[0].company_id);
+    locationSql+=` AND a.company_id=$${params.length}`;
+  }
   params.push(Math.min(Math.max(Number(limit) || 8, 1), 25));
 
   const { rows } = await query(
@@ -132,7 +139,7 @@ async function suggestAssets(countId, q, { limit = 8 } = {}) {
             EXISTS (SELECT 1 FROM stock_count_scans s
                      WHERE s.count_id = $1 AND s.asset_id = a.id) AS scanned
        FROM assets a
-      WHERE a.status <> 'Scrap'${locationSql}
+      WHERE a.status NOT IN ('Scrap','Sold')${locationSql}
         AND (a.asset_tag ILIKE $2 ESCAPE '\\'
              OR COALESCE(a.serial_number, '') ILIKE $2 ESCAPE '\\'
              OR COALESCE(a.imei, '') ILIKE $2 ESCAPE '\\'
@@ -170,7 +177,7 @@ async function scanTag(countId, raw, itUser) {
     // Match by asset tag, serial, or IMEI (trimmed, case-insensitive), so typing
     // either during a manual count — or scanning a serial/IMEI barcode — finds the device.
     const a = await t.query(
-      `SELECT id, asset_tag, brand, model, category, status, current_employee_name
+      `SELECT id, asset_tag, brand, model, category, status, location, company_id, current_employee_name
        FROM assets
        WHERE UPPER(TRIM(asset_tag)) = $1
           OR UPPER(TRIM(serial_number)) = $1
@@ -178,13 +185,22 @@ async function scanTag(countId, raw, itUser) {
           OR UPPER(TRIM(imei2)) = $1`,
       [tag]
     );
-    const asset = a.rows[0] || null;
+    const exact=a.rows.find(x=>x.asset_tag.trim().toUpperCase()===tag);
+    if(!exact&&a.rows.length>1)throw HttpError.conflict('Multiple devices match. Scan the asset tag.');
+    const asset=exact||a.rows[0]||null;
+    const session=c.rows[0];
+    const matched=asset&&!['Sold','Scrap'].includes(asset.status)&&
+      (!session.location||asset.location===session.location)&&(!session.company_scoped||(session.company_id&&asset.company_id===session.company_id));
+    if(asset){
+      const prior=await t.query('SELECT * FROM stock_count_scans WHERE count_id=$1 AND asset_id=$2 LIMIT 1',[countId,asset.id]);
+      if(prior.rowCount)return {...mapRow(prior.rows[0]),duplicate:true};
+    }
     const ins = await t.query(
       `INSERT INTO stock_count_scans (count_id, raw, asset_id, asset_tag, matched, scanned_by_name)
        VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (count_id, raw) DO UPDATE SET scanned_at = stock_count_scans.scanned_at
        RETURNING *, (xmax <> 0) AS duplicate`,
-      [countId, tag, asset ? asset.id : null, asset ? asset.asset_tag : null, !!asset,
+      [countId, tag, asset ? asset.id : null, asset ? asset.asset_tag : null, !!matched,
        itUser.username || itUser.email]
     );
     const row = mapRow(ins.rows[0]);
@@ -196,38 +212,42 @@ async function scanTag(countId, raw, itUser) {
 /** Close the count and persist the comparison summary. */
 async function closeCount(id, itUser) {
   if (!isUuid(id)) throw HttpError.notFound('Count not found');
-  const { rows } = await query('SELECT * FROM stock_counts WHERE id = $1', [id]);
-  if (!rows[0]) throw HttpError.notFound('Count not found');
-  if (rows[0].status !== 'open') throw HttpError.conflict('This count is already closed');
+  return withTransaction(async client=>{
+    const query=client.query.bind(client);
+    const { rows } = await query('SELECT * FROM stock_counts WHERE id = $1 FOR UPDATE', [id]);
+    if (!rows[0]) throw HttpError.notFound('Count not found');
+    if (rows[0].status !== 'open') throw HttpError.conflict('This count is already closed');
 
-  const count = mapRow(rows[0]);
-  const [expected, scansRes] = await Promise.all([
-    expectedAssets(count.location),
-    query('SELECT * FROM stock_count_scans WHERE count_id = $1', [id]),
-  ]);
-  const scans = mapRows(scansRes.rows);
-  const scannedIds = new Set(scans.filter((s) => s.assetId).map((s) => s.assetId));
+    const count = mapRow(rows[0]);
+    const [expected, scansRes] = await Promise.all([
+      expectedAssets(count.location,count.companyScoped?count.companyId:undefined,query),
+      query('SELECT * FROM stock_count_scans WHERE count_id = $1', [id]),
+    ]);
+    const scans = mapRows(scansRes.rows);
+    const scannedIds = new Set(scans.filter((s) => s.assetId).map((s) => s.assetId));
 
-  const foundDevices = expected.filter((a) => scannedIds.has(a.id)).map(toSummaryAsset);
-  const missing = expected.filter((a) => !scannedIds.has(a.id)).map(toSummaryAsset);
-  const unexpected = scans.filter((s) => !s.matched).map((s) => s.raw);
+    const foundDevices = expected.filter((a) => scannedIds.has(a.id)).map(toSummaryAsset);
+    const missing = expected.filter((a) => !scannedIds.has(a.id)).map(toSummaryAsset);
+    const ids=new Set(expected.map(a=>a.id));
+    const unexpected = scans.filter((s) => !ids.has(s.assetId)).map((s) => s.raw);
 
-  const summary = {
-    expected: expected.length,
-    found: foundDevices.length,
-    foundDevices,
-    missing,
-    missingCount: missing.length,
-    unexpected,
-    unexpectedCount: unexpected.length,
-    closedBy: itUser.username || itUser.email,
-  };
-  const upd = await query(
-    `UPDATE stock_counts SET status = 'closed', closed_at = now(), summary = $2::jsonb
-     WHERE id = $1 RETURNING *`,
-    [id, JSON.stringify(summary)]
-  );
-  return mapRow(upd.rows[0]);
+    const summary = {
+      expected: expected.length,
+      found: foundDevices.length,
+      foundDevices,
+      missing,
+      missingCount: missing.length,
+      unexpected,
+      unexpectedCount: unexpected.length,
+      closedBy: itUser.username || itUser.email,
+    };
+    const upd = await query(
+      `UPDATE stock_counts SET status = 'closed', closed_at = now(), summary = $2::jsonb
+       WHERE id = $1 RETURNING *`,
+      [id, JSON.stringify(summary)]
+    );
+    return mapRow(upd.rows[0]);
+  });
 }
 
 module.exports = { createCount, listCounts, getCount, suggestAssets, scanTag, closeCount };

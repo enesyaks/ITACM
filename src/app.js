@@ -149,7 +149,7 @@ function createApp() {
   app.use(express.static(PUBLIC_DIR, {
     maxAge: '30d',
     setHeaders(res, filePath) {
-      if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache');
+      if (filePath.endsWith('.html')||filePath.endsWith('/sw.js')||filePath.endsWith('.webmanifest')) res.setHeader('Cache-Control', 'no-cache');
     },
   }));
 

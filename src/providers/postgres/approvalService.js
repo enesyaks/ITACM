@@ -193,9 +193,9 @@ async function previewChain(requesterEmployeeId, levels) {
  * Open an approval request for an action, if policy requires one.
  * @returns {Promise<{required:false} | {required:true, request:object}>}
  */
-async function createRequest({ type, requesterEmployeeId, requesterName, payload = {}, resourceRef = null, summary = null, levels: explicitLevels = null, hold = false, prepare = false }) {
+async function createRequest({ type, requesterEmployeeId, requesterName, payload = {}, resourceRef = null, summary = null, levels: explicitLevels = null, hold = false, prepare = false, optionalSale = false }) {
   const config = await getConfig();
-  if (!config.enabled) return { required: false };
+  if (!config.enabled && !(optionalSale && type==='asset_sale')) return { required: false };
   const levels = (Array.isArray(explicitLevels) && explicitLevels.length) ? explicitLevels : levelsFor(config, type);
   if (!levels) return { required: false };
   if (!isUuid(requesterEmployeeId)) return { required: false }; // no requester → cannot route
@@ -326,6 +326,11 @@ async function appendHistory(id, entry) {
 async function decide(id, { decision, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
   const req = await getRequest(id);
   if (req.status !== 'pending') throw HttpError.badRequest('This request has already been decided');
+  if(req.type==='asset_sale'){
+    if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
+    if(deciderUserId&&req.payload?.itUser?.uid===deciderUserId)throw HttpError.forbidden('Cannot approve your own sale');
+    isAdmin=false;
+  }
   if (req.hrRequestId) return require('./hrApproval').decide(req,deciderUserId,decision,note);
   if (req.type === 'ticket_request' && !req.approverEmployeeId && !req.stepState?.length) {
     throw HttpError.badRequest('Assign an approver before deciding this ticket');

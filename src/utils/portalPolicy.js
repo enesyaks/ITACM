@@ -16,6 +16,8 @@ const { confinedPath } = require('./confinedPath');
 // Self-service auth actions a Portal account needs to manage its own session.
 const PORTAL_AUTH_PATHS = new Set([
   '/api/auth/logout',
+  '/api/auth/my-logins',
+  '/api/auth/devices',
   '/api/auth/password',
   '/api/auth/verify-token',
   '/api/auth/my-permissions',

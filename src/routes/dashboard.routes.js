@@ -29,6 +29,20 @@ router.get(
 // These views combine personnel, finance and inventory across all companies.
 const operations = require('../providers/postgres/operationsService');
 const ownerOnly = [authenticate, requireRole('Owner'), requirePermission('dashboard', 'read')];
+const reportAccess=[...ownerOnly,requirePermission('report','export')];
+const db=require('../providers/postgres/pool');
+router.get('/schedules',...reportAccess,asyncHandler(async(req,res)=>{
+  const {rows}=await db.query('SELECT * FROM report_schedules WHERE user_id=$1 ORDER BY next_at',[req.user.uid]);
+  res.json({success:true,data:rows});
+}));
+router.post('/schedules',...reportAccess,asyncHandler(async(req,res)=>{
+  await require('../providers/postgres/reportDelivery').schedule(req.user.uid,req.body);
+  res.json({success:true,data:true});
+}));
+router.delete('/schedules/:id',...reportAccess,asyncHandler(async(req,res)=>{
+  await db.query('DELETE FROM report_schedules WHERE id::text=$1 AND user_id=$2',[req.params.id,req.user.uid]);
+  res.json({success:true,data:true});
+}));
 router.get(
   '/operations',
   ...ownerOnly,

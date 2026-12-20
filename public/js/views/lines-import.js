@@ -1,7 +1,48 @@
 
 Views.stockcount = async function (el, params = {}) {
   const canDo = Auth.canIamOp('stock_count', 'create') || Auth.canIamOp('stock_count', 'update');
+  await Companies.load().catch(()=>{});
   const counts = await api('/counts');
+  const uid=Auth.profile.uid;
+  const alive=()=>el.isConnected&&el.contains(active)&&Auth.profile?.uid===uid;
+  let revision=0,syncing=false;
+  const key=id=>'itacm:count:'+uid+':'+id;
+  const pending=id=>{
+    try{
+      const values=JSON.parse(sessionStorage.getItem(key(id))||'[]');
+      return Array.isArray(values)?values.filter(v=>typeof v==='string'&&v.trim()):[];
+    }catch{return [];}
+  };
+  const store=(id,items)=>items.length?sessionStorage.setItem(key(id),JSON.stringify(items)):sessionStorage.removeItem(key(id));
+  function badge(id){
+    if(!alive()||currentOpen!==id)return;
+    const n=pending(id).length;
+    const box=active.querySelector('[data-sync]');
+    if(!box)return;
+    box.hidden=!n;
+    box.querySelector('span').textContent=t('live.queued')+' · '+n;
+    box.querySelector('button').disabled=syncing;
+    active.querySelector('#sc-close').disabled=!!n;
+  }
+  const blocked=new Set();
+  async function flush(id){
+    if(!canDo||syncing||!navigator.onLine||!pending(id).length)return;
+    syncing=true;badge(id);
+    try{
+      while(alive()&&currentOpen===id&&pending(id).length){
+        const raw=pending(id)[0];
+        await api('/counts/'+id+'/scan',{method:'POST',body:{raw}});
+        store(id,pending(id).filter(x=>x!==raw));
+      }
+    }catch(err){
+      if(!(err instanceof TypeError)){
+        blocked.add(id);
+        toast(err.message,'error');
+        if(err.status===409)renderActive(id);
+      }
+    }
+    finally{syncing=false;badge(currentOpen);}
+  }
   const openId = params.open || (counts.find((c) => c.status === 'open') || {}).id;
 
   el.innerHTML = `
@@ -35,18 +76,27 @@ Views.stockcount = async function (el, params = {}) {
   async function renderActive(id) {
     if (!id) { active.innerHTML = ''; return; }
     currentOpen = id;
+    const seq=++revision;
     let c;
-    try { c = await api('/counts/' + id); } catch { active.innerHTML = ''; return; }
-    if (c.status !== 'open') { active.innerHTML = ''; return; }
+    try { c = await api('/counts/' + id); } catch { return; }
+    if(!alive()||seq!==revision)return;
+    if(active.dataset.session===id&&active.querySelector('#sc-input')?.value)return;
+    active.dataset.session=id;
+    if(c.status!=='open'){
+      currentOpen=null;
+      active.innerHTML=pending(id).length?`<div class="card card-pad">${esc(t('stock.countClosed'))} · ${esc(t('live.queued'))}<p>${esc(pending(id).join(' · '))}</p></div>`:'';
+      return;
+    }
+    const company=Companies.active().find(x=>x.id===c.companyId);
     const pct = c.expectedTotal ? Math.round((c.matchedTotal / c.expectedTotal) * 100) : 0;
     active.innerHTML = `
       <div class="card card-pad sc-panel" style="border-color:var(--primary-container);box-shadow:0 0 0 1px var(--primary-container)">
         <div class="sc-panel-head">
           <div class="sc-panel-meta">
-            <div class="cell-title" style="font-size:16px">${esc(c.name)} <span class="pill pill-emerald">Open</span></div>
+            <div class="cell-title" style="font-size:16px">${esc(c.name)} · ${esc(c.companyScoped?(company?.name||'—'):t('co.allCompanies'))} <span class="pill pill-emerald">Open</span></div>
             <div class="cell-sub">${esc(c.location || t('stock.allLocations'))} • counted <strong>${c.matchedTotal}</strong> of
               <strong>${c.expectedTotal}</strong> expected devices (${pct}%)
-              ${c.scans.length - c.matchedTotal > 0 ? ` • <span style="color:var(--rose-700)">${c.scans.length - c.matchedTotal} unknown scan(s)</span>` : ''}</div>
+              ${c.unexpectedTotal > 0 ? ` • <span style="color:var(--rose-700)">${c.unexpectedTotal} ${esc(t('v18.outside'))}</span>` : ''}</div>
             <div class="seat-bar" style="margin-top:8px;max-width:340px"><i style="width:${pct}%"></i></div>
           </div>
           ${canDo ? `
@@ -56,6 +106,7 @@ Views.stockcount = async function (el, params = {}) {
           </div>` : ''}
         </div>
         ${canDo ? `
+        <div data-sync hidden role="status"><span class="pill pill-amber"></span> <button class="btn btn-outline">${esc(t('ops.retry'))}</button></div>
         <div class="sc-scan-wrap">
           <div class="search-box sc-scan-box"><span class="ms">qr_code_scanner</span>
             <input id="sc-input" placeholder="${esc(t('stock.scanPlaceholder'))}" autocomplete="off"
@@ -69,7 +120,7 @@ Views.stockcount = async function (el, params = {}) {
           ${c.scans.slice(0, 8).map((s) => `
           <div class="history-item">
             <span class="when">${fmtDateTime(s.scannedAt)}</span>
-            <span class="pill ${s.matched ? 'pill-emerald' : 'pill-rose'}">${s.matched ? 'OK' : 'Unknown'}</span>
+            <span class="pill ${s.matched ? 'pill-emerald' : 'pill-rose'}">${s.matched ? 'OK' : esc(t('v18.outside'))}</span>
             <span class="mono">${esc(s.assetTag || s.raw)}</span>
             <span class="cell-sub">by ${esc(s.scannedByName || '—')}</span>
           </div>`).join('')}
@@ -77,18 +128,27 @@ Views.stockcount = async function (el, params = {}) {
       </div>`;
 
     if (!canDo) return;
+    badge(id);
+    active.querySelector('[data-sync] button').onclick=async()=>{blocked.delete(id);await flush(id);if(id===currentOpen)renderActive(id);};
     const submitScan = async (raw) => {
       if (!raw || !raw.trim()) return;
       try {
         const r = await api(`/counts/${id}/scan`, { method: 'POST', body: { raw: raw.trim() } });
         if (r.duplicate) toast(`${r.assetTag || r.raw} ${t('stock.alreadyScanned')}`, 'error');
         else if (r.matched) toast(`✓ ${r.asset.brand} ${r.asset.model} (${r.assetTag}) ${t('stock.counted')}`, 'success');
-        else toast(`"${r.raw}" ${t('stock.notInInventory')}`, 'error');
+        else toast(`"${r.raw}" ${t(r.assetTag?'v18.outside':'stock.notInInventory')}`, 'error');
         // While the camera/photo modal is open, only toast — don't rebuild the page
         // (keeps the live scanner running for rapid consecutive scans).
         const scanning = document.getElementById('scan-video') || document.getElementById('sc-photo');
         if (!scanning) renderActive(id);
       } catch (err) {
+        if(err instanceof TypeError&&alive()&&raw.trim().length<=120){
+          try{
+            const queue=pending(id);
+            if(!queue.includes(raw.trim()))store(id,[...queue,raw.trim()]);
+            badge(id);toast(t('v18.queued'),'info');return;
+          }catch{ /* storage unavailable */ }
+        }
         toast(err.message, 'error');
         throw err;
       }
@@ -175,7 +235,7 @@ Views.stockcount = async function (el, params = {}) {
       if (!a) return;
       hideSug();
       inp.value = '';
-      submitScan(a.assetTag);
+      submitScan(a.assetTag).catch(()=>{if(!inp.value)inp.value=a.assetTag;});
     });
     inp.addEventListener('blur', () => setTimeout(hideSug, 120));
     inp.addEventListener('keydown', (e) => {
@@ -188,7 +248,7 @@ Views.stockcount = async function (el, params = {}) {
         const value = picked ? picked.assetTag : inp.value;
         hideSug();
         inp.value = '';
-        submitScan(value);
+        submitScan(value).catch(()=>{if(!inp.value)inp.value=value;});
       }
     });
     $('#sc-camera', active).addEventListener('click', () => {
@@ -200,6 +260,7 @@ Views.stockcount = async function (el, params = {}) {
     $('#sc-close', active).addEventListener('click', () => confirmModal(
       'Close this count and compare against the inventory? No more scans can be added afterwards.',
       async () => {
+        if(pending(id).length)return toast(t('v18.queued'),'error');
         const closed = await api(`/counts/${id}/close`, { method: 'POST' });
         toast(t('stock.countClosed'), 'success');
         Views.stockcount(el, {});
@@ -233,7 +294,7 @@ Views.stockcount = async function (el, params = {}) {
           <div class="card card-pad metric"><h3 class="card-title">Expected</h3><div class="metric-value">${s.expected ?? 0}</div></div>
           <div class="card card-pad metric"><h3 class="card-title">${esc(t('stock.filterFound'))}</h3><div class="metric-value" style="color:var(--emerald-600)">${s.found ?? foundList.length}</div></div>
           <div class="card card-pad metric"><h3 class="card-title">${esc(t('stock.filterMissing'))}</h3><div class="metric-value" style="color:var(--rose-700)">${s.missingCount ?? missingList.length}</div></div>
-          <div class="card card-pad metric"><h3 class="card-title">${esc(t('stock.filterUnknown'))}</h3><div class="metric-value">${s.unexpectedCount ?? unexpectedList.length}</div></div>
+          <div class="card card-pad metric"><h3 class="card-title">${esc(t('v18.outside'))}</h3><div class="metric-value">${s.unexpectedCount ?? unexpectedList.length}</div></div>
         </div>
         <div class="toolbar" style="margin-bottom:10px">
           <label class="cell-sub" style="display:flex;align-items:center;gap:6px">
@@ -242,7 +303,7 @@ Views.stockcount = async function (el, params = {}) {
               <option value="all">${esc(t('stock.filterAll'))}</option>
               <option value="found">${esc(t('stock.filterFound'))}</option>
               <option value="missing">${esc(t('stock.filterMissing'))}</option>
-              <option value="unknown">${esc(t('stock.filterUnknown'))}</option>
+              <option value="unknown">${esc(t('v18.outside'))}</option>
             </select>
           </label>
           <label class="cell-sub" style="display:flex;align-items:center;gap:6px">
@@ -271,8 +332,17 @@ Views.stockcount = async function (el, params = {}) {
         </div>
         <div id="sc-f-empty" class="cell-sub" style="display:none;margin-top:10px">${esc(t('stock.noFilterMatch'))}</div>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close') || 'Close')}</button>
-        <button class="btn btn-primary" id="sc-export"><span class="ms">download</span> ${esc(t('stock.exportFiltered'))}</button>`,
+        ${missingList.length&&canDo&&Auth.canIam('ticket','create')&&moduleOn('ticketing')?`<button class="btn btn-outline" id="sc-incident"><span class="ms">confirmation_number</span>${esc(t(c.issueTicket?'nav.tickets':'v18.incident'))}</button>`:''}
+        <button class="btn btn-primary" id="sc-export" ><span class="ms">download</span> ${esc(t('stock.exportFiltered'))}</button>`,
       onMount(overlay) {
+        const issue=overlay.querySelector('#sc-incident');
+        if(issue)issue.onclick=async()=>{
+          issue.disabled=true;
+          try{
+            const r=await api('/counts/'+c.id+'/incident',{method:'POST',body:{}});
+            closeModal();location.hash='#/tickets?open='+r.id;
+          }catch(e){toast(e.message,'error');issue.disabled=false;}
+        };
         const tbody = $('#sc-f-tbody', overlay);
         const empty = $('#sc-f-empty', overlay);
         const countEl = $('#sc-f-count', overlay);
@@ -284,7 +354,7 @@ Views.stockcount = async function (el, params = {}) {
         const outcomeLabel = (o) => {
           if (o === 'found') return `<span class="pill pill-emerald">${esc(t('stock.filterFound'))}</span>`;
           if (o === 'missing') return `<span class="pill pill-rose">${esc(t('stock.filterMissing'))}</span>`;
-          return `<span class="pill pill-amber">${esc(t('stock.filterUnknown'))}</span>`;
+          return `<span class="pill pill-amber">${esc(t('v18.outside'))}</span>`;
         };
 
         const apply = () => {
@@ -345,12 +415,14 @@ Views.stockcount = async function (el, params = {}) {
       title: 'Start a new stock count',
       fields: [
         { name: 'name', label: 'Count name', placeholder: `e.g. ${new Date().getFullYear()} Q${Math.ceil((new Date().getMonth() + 1) / 3)} sayım`, full: true },
+        ...(Companies.isMulti()?[{name:'companyId',type:'select',label:t('co.field'),value:'',
+          options:[{value:'',label:t('co.allCompanies')},...Companies.active().map(c=>({value:c.id,label:c.name}))]}]:[]),
         { name: 'location', label: 'Limit to location (optional)', type: 'select', value: '',
           options: [{ value: '', label: 'All locations' }, ...(AppConfig.locations || [])] },
       ],
       submitLabel: 'Start count',
       async onSubmit(d) {
-        const c = await api('/counts', { method: 'POST', body: { name: d.name, location: d.location || null } });
+        const c = await api('/counts', { method: 'POST', body: { name: d.name, companyId:d.companyId||null, location: d.location || null } });
         toast(`Count "${c.name}" started — begin scanning`, 'success');
         Views.stockcount(el, { open: c.id });
       },
@@ -368,7 +440,9 @@ Views.stockcount = async function (el, params = {}) {
 
   // Live-sync scans from other devices while a session is open on screen.
   const poll = setInterval(() => {
-    if (!el.isConnected) return clearInterval(poll);
+    if (!alive()) return clearInterval(poll);
+    if(!navigator.onLine)return;
+    if(currentOpen&&canDo&&!blocked.has(currentOpen)&&pending(currentOpen).length) return flush(currentOpen);
     const cur = active.querySelector('#sc-input');
     // Only refresh when the operator isn't mid-typing.
     if (currentOpen && (!cur || !cur.value)) renderActive(currentOpen);

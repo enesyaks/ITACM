@@ -331,6 +331,23 @@ router.delete('/users/:uid/sso', authenticate, requirePermission('user_managemen
   res.json({ success: true, data: await authProvider.unlinkOidc(req.params.uid) });
 }));
 
+const devices=require('../providers/postgres/accountDevices');
+router.get('/devices',authenticate,asyncHandler(async(req,res)=>{
+  const sessions=await devices.sessions(req.user);
+  res.set('Cache-Control','no-store').json({success:true,data:{sessions,publicKey:(await devices.keys()).publicKey}});
+}));
+router.post('/devices',authenticate,asyncHandler(async(req,res)=>{
+  if(req.body.action==='revoke')await devices.revoke(req.user,req.body.id);
+  else if(req.body.action==='unsubscribe')await require('../providers/postgres/pool').query(
+    'DELETE FROM push_devices WHERE user_id=$1 AND session_jti=$2',[req.user.uid,req.user.jti]);
+  else await devices.subscribe(req.user,req.body.subscription);
+  res.json({success:true,data:true});
+}));
+router.get('/my-logins', authenticate, asyncHandler(async (req,res)=>{
+  const logs=await authProvider.getLoginLogs(req.user.uid,10);
+  res.set('Cache-Control','no-store').json({success:true,data:logs.map(({timestamp,ip,userAgent})=>({timestamp,ip,userAgent}))});
+}));
+
 /** GET /api/auth/users/:uid/logins — login logs. İzin: user_management:read */
 router.get('/users/:uid/logins', authenticate, requirePermission('user_management', 'read'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await authProvider.getLoginLogs(req.params.uid, req.query.limit) });

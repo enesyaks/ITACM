@@ -643,7 +643,10 @@ async function replayApproved(type, payload = {}, actor = {}) {
       : { id: null, full_name: null };
 
     const status = action === 'sell' ? 'Sold' : 'Scrap';
-    const sale = action === 'sell' ? normalizeSale(payload.sale, { required: true }) : null;
+    if(payload.saleSnapshot && (asset.status!==payload.saleSnapshot.status ||
+      asset.current_employee_id!==payload.saleSnapshot.holder || ['Network','Server'].includes(asset.category)))
+      throw HttpError.conflict('Asset changed since approval was requested');
+    const sale = action === 'sell' ? normalizeSale({...payload.sale,approvedBy:actor.name||payload.sale?.approvedBy}, { required: true }) : null;
     const saleSummary = sale ? formatSaleSummary(sale) : '';
     const newNotes = sale ? appendSaleToNotes(asset.notes, sale) : null;
 

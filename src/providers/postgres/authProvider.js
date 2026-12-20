@@ -64,8 +64,8 @@ async function issueSession(user, meta = {}, { rememberMe = false, sso = false, 
 
   await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
   await query(
-    'INSERT INTO login_logs (user_id, email, ip, user_agent) VALUES ($1, $2, $3, $4)',
-    [user.id, user.email, meta.ip || null, meta.userAgent || null]
+    'INSERT INTO login_logs (user_id, email, ip, user_agent,session_jti,expires_at) VALUES ($1, $2, $3, $4,$5,to_timestamp($6))',
+    [user.id, user.email, meta.ip || null, meta.userAgent || null,jti,jwt.decode(token).exp]
   );
 
   return {

@@ -1,0 +1,22 @@
+.flow18{min-width:0;margin-block:12px;overflow-wrap:anywhere;color:var(--on-surface)}
+.flow18 summary{cursor:pointer;font-size:15px;font-weight:700;padding-block:6px}
+.flow18 small{display:block;font-weight:400;font-size:13px;line-height:1.5;color:var(--on-surface-variant);margin-block:4px}
+.flow18 progress{max-width:100%;accent-color:var(--primary)}
+.head18,.line18,.quick18,.quick18 :is(a,button),.flow18 .choice18{display:flex;align-items:center;gap:12px}
+.line18{justify-content:space-between;flex-wrap:wrap;padding-block:12px;border-bottom:1px solid var(--outline-variant)}
+.line18>div{flex:1 1 210px;min-width:0}
+.head18{padding:18px;background:linear-gradient(120deg,#122549,#4537a9);color:white;border-radius:16px;margin-bottom:12px}
+.head18 .ms{background:#ffffff24;padding:10px;border-radius:12px;font-size:24px}
+.head18 small{color:#e3e8ff}
+.pair18,.quick18{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-block:16px}
+.quick18{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+.quick18 :is(a,button),.flow18 .choice18{border:1px solid var(--outline-variant);border-radius:14px;padding:14px;background:var(--surface);font-weight:650;text-decoration:none;color:inherit;cursor:pointer}
+.quick18 .ms{background:var(--surface-low);padding:9px;border-radius:10px;color:var(--primary)}
+.quick18 :is(a,button):hover,.flow18 .choice18:has(:checked){border-color:var(--primary);background:color-mix(in srgb,var(--primary) 9%,var(--surface))}
+.flow18 .choice18:has(:disabled){opacity:.65;cursor:not-allowed}
+.flow18 label{display:grid;min-width:0;gap:7px;font-size:14px;font-weight:600}
+.flow18 input[type=radio]{accent-color:var(--primary);width:18px;height:18px;flex:none}
+.flow18 :is(input:not([type=radio]),select,textarea){color:var(--on-surface);background:var(--surface);border:1px solid var(--outline-variant);padding:10px 12px;border-radius:11px;min-height:44px;width:100%;min-width:0;font-size:15px}
+@media(max-width:650px){.pair18{grid-template-columns:minmax(0,1fr)}.quick18{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.quick18 :is(a,button){flex-direction:column;align-items:start;font-size:13px;overflow-wrap:anywhere}.flow18 :is(input,select,textarea){font-size:16px!important}.flow18 .choice18{min-height:62px}.line18 progress{width:100%}}
+
+.quick18 button{font-family:inherit;font-size:inherit;text-align:start}

@@ -36,4 +36,25 @@ router.post('/:id/close', requirePermission('stock_count', 'update'), asyncHandl
   res.json({ success: true, data: await countService.closeCount(req.params.id, req.user) });
 }));
 
+router.post('/:id/incident',requirePermission('stock_count','update'),requirePermission('ticket','create'),asyncHandler(async(req,res)=>{
+  const {query}=require('../providers/postgres/pool');
+  const {ticketService,settingsService}=require('../services');
+  const {HttpError}=require('../utils/httpError');
+  if(!(await settingsService.getSettings()).ticketingEnabled)throw HttpError.notFound('Service Desk disabled');
+  const count=await countService.getCount(req.params.id);
+  const missing=count.summary?.missing||[];
+  if(count.status!=='closed'||!missing.length)throw HttpError.badRequest('No missing devices');
+  const id=count.issueTicket||count.id;
+  if(!count.issueTicket){
+    try{
+      await ticketService.createTicket({subject:'ITACM · '+count.name+' · '+missing.length,
+        description:missing.map(x=>x.assetTag+' · '+x.brand+' '+x.model).join('\n'),
+        assetId:missing.length===1?missing[0].id:null},req.user,{operationId:id});
+    }catch(err){
+      if(err.code!=='23505'||!(await query('SELECT id FROM tickets WHERE id=$1',[id])).rowCount)throw err;
+    }
+    await query('UPDATE stock_counts SET issue_ticket=$1 WHERE id=$1',[id]);
+  }
+  res.json({success:true,data:{id}});
+}));
 module.exports = router;

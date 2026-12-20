@@ -18,12 +18,18 @@ function currency(value) {
   return code;
 }
 async function list() {
-  const { rows } = await query(`SELECT p.*,a.status AS approval_status,e.full_name AS requester
+  const { rows } = await query(`SELECT p.*,coalesce((SELECT json_agg(json_build_object('invoice',r.invoice,'units',r.units,'at',r.created_at)
+      ORDER BY r.created_at DESC) FROM purchase_receipts r WHERE r.draft_id=p.id),'[]'::json) AS receipts,a.status AS approval_status,e.full_name AS requester
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id LEFT JOIN employees e ON e.id=p.requester_id
     WHERE p.cancelled_at IS NULL ORDER BY p.received_at NULLS FIRST,p.created_at DESC`);
-  const budgets = await query(`SELECT b.*,coalesce(sum((p.quotes->p.selected->>'total')::numeric),0) AS committed
+  const budgets = await query(`SELECT b.*,coalesce(sum((p.quotes->p.selected->>'total')::numeric)
+      FILTER (WHERE p.ordered_at IS NOT NULL),0) AS committed,
+    coalesce(sum((p.quotes->p.selected->>'total')::numeric)
+      FILTER (WHERE p.ordered_at IS NULL AND a.status='approved'),0) AS approved_unordered
     FROM purchase_budgets b LEFT JOIN purchase_drafts p ON p.department=b.department
-     AND extract(year FROM p.ordered_at)=b.fiscal_year AND p.quotes->p.selected->>'currency'=b.currency
+     AND p.cancelled_at IS NULL AND extract(year FROM coalesce(p.ordered_at,now()))=b.fiscal_year
+     AND p.quotes->p.selected->>'currency'=b.currency
+    LEFT JOIN approval_requests a ON a.id=p.approval_id
     GROUP BY b.department,b.fiscal_year,b.currency ORDER BY b.fiscal_year DESC,b.department,b.currency`);
   return { items: mapRows(rows), budgets: mapRows(budgets.rows) };
 }
@@ -125,11 +131,16 @@ async function change(input) {
     } else if (action === 'receive') {
       const invoice = String(input.invoice || '').trim();
       requireValue(p.status === 'approved' && p.ordered_at && invoice.length > 0 && invoice.length <= 160);
+      const left=p.quantity-p.received_quantity;
+      const units=Number(input.units??left);
+      requireValue(Number.isSafeInteger(units)&&units>0&&units<=left,'Invalid receipt quantity');
+      requireValue(!input.assetTag||units===1,'Receive tagged equipment one at a time');
+      if(input.requestId)requireValue(isUuid(input.requestId));
       let asset = null;
       if (p.consumable_id) {
         await c.query('UPDATE consumables SET total_stock=total_stock+$2 WHERE id=$1', [
           p.consumable_id,
-          p.quantity,
+          units,
         ]);
       } else if (input.assetTag) {
         asset = (await c.query('SELECT id FROM assets WHERE asset_tag=$1', [input.assetTag.trim()])).rows[0];
@@ -141,8 +152,13 @@ async function change(input) {
           ]);
       }
       await c.query(
-        `UPDATE purchase_drafts SET received_at=now(),invoice_ref=$2,asset_id=$3,warranty_end=$4 WHERE id=$1`,
-        [id, invoice, asset?.id || null, input.warranty || null]
+        `INSERT INTO purchase_receipts(draft_id,units,invoice,asset_id,request_id) VALUES($1,$2,$3,$4,$5)`,
+        [id,units,invoice,asset?.id||null,input.requestId||null]
+      );
+      await c.query(
+        `UPDATE purchase_drafts SET received_quantity=received_quantity+$5,
+          received_at=CASE WHEN quantity=received_quantity+$5 THEN now() END,invoice_ref=$2,asset_id=$3,warranty_end=$4 WHERE id=$1`,
+        [id,invoice,asset?.id||null,input.warranty||null,units]
       );
     } else throw HttpError.badRequest('Unknown purchase action');
   });

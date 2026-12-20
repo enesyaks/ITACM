@@ -31,6 +31,8 @@ let ticks = 0;
 function start() {
   if (timer) return timer;
   timer = setInterval(() => {
+    require('../providers/postgres/accountDevices').deliver().catch(()=>console.warn('[push] check failed'));
+    require('../providers/postgres/reportDelivery').drain().catch(()=>console.warn('[reports] check failed'));
     notificationService.runScheduledDigest().catch((err) => {
       console.warn('[scheduler] digest tick failed:', err.message);
     });

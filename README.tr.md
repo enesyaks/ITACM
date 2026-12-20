@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.17.0](https://img.shields.io/badge/release-v1.17.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.17.0)
+[![v1.18.0](https://img.shields.io/badge/release-v1.18.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.18.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -16,6 +16,19 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 [![Demo verileriyle ITACM tanıtımı](docs/media/tour-tr.webp)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
 </div>
+
+## v1.18 · Sayımdan satışa
+
+| İşlem | Nereden başlayabilirim? |
+|---|---|
+| Açık oturumları kontrol et | **Ana panel → Hesap güvenliği** veya sol menüde adınıza tıklayın. Son girişleri inceleyin ve diğer oturumları sonlandırın. |
+| Cihaz sat | Cihaz detayında **Sat** seçeneğini açın. Yöneticiye gönderin veya şirket politikası izin veriyorsa doğrudan satın. |
+| Sayım farklarını takip et | Şirketi seçin, bağlantı kesilirse sekmeyi açık tutun ve taramaları tekrar gönderin. Eksikler için tek talep açın. |
+| İş yükünü dengele | Servis masasında ekip yükünü ve önümüzdeki 60 dakika içinde süresi dolacak talepleri inceleyin. |
+| Kısmi teslim al | Satın alma kaydına yalnızca gelen miktarı girin. Kalan miktar sonraki teslimata açık kalır. |
+| Düzenli rapor al | Raporlarda günlük veya haftalık PDF ve Excel özetlerini kendi adresinize planlayın. |
+
+Tarayıcı bildirimleri için HTTPS üzerinden **Hesap güvenliği** ekranında izin verin. Kurulumda `VAPID_SUBJECT` değerini yönetici iletişim adresinizle güncelleyin.
 
 ## v1.17 yenilikleri · Uyarıdan işleme
 

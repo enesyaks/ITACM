@@ -16,9 +16,14 @@ router.use(authenticate);
  *
  * @returns {Promise<object|null>} pending-approval payload, or null to proceed
  */
+const sales=require('../providers/postgres/saleFlow');
+router.get('/:id/sale-options',requireAnyPermission([['asset','sell']],getAssetContext),asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await sales.options(req.params.id,req.user)});
+}));
 async function disposalApprovalGate(req) {
+  if(req.body?.status==='Sold')return sales.submit(req.params.id,req.user,req.body);
   const next = req.body && req.body.status;
-  if (next !== 'Sold' && next !== 'Scrap') return null;
+  if (next !== 'Scrap') return null;
 
   const { rows } = await dbQuery(
     'SELECT id, asset_tag, status, current_employee_id FROM assets WHERE id = $1',
@@ -37,7 +42,7 @@ async function disposalApprovalGate(req) {
   }
 
   const ap = await approvalService.createRequest({
-    type: next === 'Sold' ? 'asset_sale' : 'asset_scrap',
+    type: 'asset_scrap',
     requesterEmployeeId,
     requesterName: (req.user && (req.user.username || req.user.email)) || null,
     payload: {
@@ -47,7 +52,7 @@ async function disposalApprovalGate(req) {
       itUser: { uid: req.user.uid, username: req.user.username, email: req.user.email },
     },
     resourceRef: asset.id,
-    summary: `${next === 'Sold' ? 'Sell' : 'Scrap'} ${asset.asset_tag}`,
+    summary: `Scrap ${asset.asset_tag}`,
   });
   return ap.required ? { pendingApproval: true, request: ap.request } : null;
 }

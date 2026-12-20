@@ -565,6 +565,7 @@ Views.tickets = async function (el, params = {}) {
         + `<button class="btn btn-outline" id="tk-calendar"><span class="ms">calendar_month</span>${esc(t('tk.calendar'))}</button>`
         + `${canCreate ? `<button class="btn btn-primary" id="tk-new" ><span class="ms">add</span> ${esc(t('tk.new'))}</button>` : ''}`)}
       <div id="tk-stats">${statsHtml(stats0)}</div>
+      <details class="card card-pad flow18" id="team18"><summary>${ui18('team')}</summary><div></div></details>
       <div class="card desk-tools"><div class="desk-line">
         <div class="seg" role="tablist">
           <button class="seg-btn ${mode === 'list' ? 'active' : ''}" id="tk-mode-list"><span class="ms ms-sm">list</span> ${esc(t('tk.viewList'))}</button>
@@ -578,6 +579,8 @@ Views.tickets = async function (el, params = {}) {
         </div><div id="desk-filters" class="desk-filters">
         <select id="tk-f-queue"  class="ops-select" aria-label="${esc(t('tk.queues'))}">
           <option value="">${esc(t('tk.queues'))}</option>
+          <option value="slaSoon">${esc(t('v18.soon'))}</option>
+          <option value="slaLate">${esc(t('v18.late'))}</option>
           <option value="general">${esc(t('tk.general'))}</option>
           <option value="waiting">${esc(t('mtk.apMissing'))}</option>
         </select>
@@ -646,6 +649,7 @@ Views.tickets = async function (el, params = {}) {
       if ($('#tk-f-queue', el).value === 'general') $('#tk-f-queue', el).value = '';
       reload();
     });
+    workload18(el);
     $('#tk-f-queue', el).addEventListener('change', e => {
       if (e.target.value === 'general') $('#tk-f-mine', el).checked = false;
       if (e.target.value) $('#tk-f-status', el).value = 'open';
@@ -1377,6 +1381,8 @@ Views.tickets = async function (el, params = {}) {
           ${field(p,'resp','tk.sla.response',cfg[p].responseMins)}
           ${field(p,'res','tk.sla.resolution',cfg[p].resolveMins)}
         </section>`).join('')}
+        <label class="line18"><input type="checkbox" id="sla-escalate" ${cfg.escalateToAdmins?'checked':''}>
+        <span>${ui18('late')} → ${esc(t('ops.action.admins'))}</span></label>
         <div role="alert" class="form-error"></div></div>`,
       foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
         <button class="btn btn-primary" id="sla-save">${esc(t('common.save'))}</button>`,
@@ -1410,6 +1416,7 @@ Views.tickets = async function (el, params = {}) {
           if(!body)return;
           save.disabled=true;panel.inert=true;
           try{
+            body.escalateToAdmins=$('#sla-escalate',ov).checked;
             await api('/tickets/sla',{method:'PUT',body});
             if(ov.isConnected)closeModal();
             toast(t('common.saved'),'success');

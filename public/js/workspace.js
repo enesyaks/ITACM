@@ -204,6 +204,9 @@ const Workspace = (() => {
     const defaults = role === 'Helpdesk' ? [2, 1, 0, 3] : [0, 1, 2, 3];
     const pref = 'dashboard:' + role;
     let config = read(pref, { order: [...defaults], hidden: [] });
+    if(!Array.isArray(config?.order)||!Array.isArray(config.hidden)||config.order.length!==cards.length||
+      new Set(config.order).size!==cards.length||config.order.some(id=>!Number.isInteger(id)||!cards[id]))
+      config={order:cards.map((_,i)=>i),hidden:[]};
     function apply() {
       for (const id of config.order) {
         const card = cards[id];
@@ -225,11 +228,22 @@ const Workspace = (() => {
                 (
                   id,
                   i
-                ) => `<div><label><input type="checkbox" data-show="${id}" ${config.hidden.includes(id) ? '' : 'checked'}> ${esc(cards[id].querySelector('.metric2-label').textContent)}</label>
+                ) => `<div draggable="true" data-pos="${i}"><span class="ms">drag_indicator</span><label><input type="checkbox" data-show="${id}" ${config.hidden.includes(id) ? '' : 'checked'}> ${esc(cards[id].querySelector('.metric2-label').textContent)}</label>
             <button class="icon-btn" data-move="-1" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="${esc(t('ws.up'))}"><span class="ms">arrow_upward</span></button>
             <button class="icon-btn" data-move="1" data-i="${i}" ${i === cards.length - 1 ? 'disabled' : ''} aria-label="${esc(t('ws.down'))}"><span class="ms">arrow_downward</span></button></div>`
               )
               .join('');
+          };
+          let from=null;
+          list.ondragstart=e=>{from=Number(e.target.closest('[data-pos]').dataset.pos);e.dataTransfer.setData('text/plain',String(from));};
+          list.ondragend=()=>{from=null;};
+          list.ondragover=e=>e.preventDefault();
+          list.ondrop=e=>{
+            e.preventDefault();
+            const target=e.target.closest('[data-pos]');
+            if(from===null||!target)return;
+            config.order.splice(Number(target.dataset.pos),0,config.order.splice(from,1)[0]);
+            from=null;save(pref,config);apply();draw();
           };
           list.onchange = (e) => {
             const id = +e.target.dataset.show;
@@ -395,6 +409,9 @@ const Workspace = (() => {
         .sort((a, b) => a.currency.localeCompare(b.currency) || a.total - b.total);
       return `<details class="ad-sec" data-po="${esc(p.id)}"><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}</summary>
         <p class="cell-sub">PO-${esc(p.id.slice(0, 8))} · ${esc(p.requester || '')} ${esc(p.department || '')} ${esc(p.invoiceRef || '')} ${p.warrantyEnd ? esc(fmtDate(p.warrantyEnd)) : ''}</p>
+        ${p.orderedAt?`<div class="flow18"><strong>${esc(t('po.received'))} · ${p.receivedQuantity} / ${p.quantity}</strong>
+        <progress max="${p.quantity}" value="${p.receivedQuantity}"></progress>
+        ${(p.receipts||[]).map(r=>`<small>${esc(fmtDateTime(r.at))} · ${esc(r.invoice)} × ${r.units}</small>`).join('')}</div>`:''}
         ${sorted
           .map(
             (
@@ -414,7 +431,17 @@ const Workspace = (() => {
       wide: true,
       body: `<p class="cell-sub">${esc(t('po.info'))}</p>
         <div class="ws-task">${button('create', 'draft')}${button('budget', 'budget')}</div>
-        ${data.budgets.map((b) => `<div class="ops-line"><span>${esc(b.department)} · ${b.fiscalYear}</span><strong>${esc(fmtMoney(b.committed, b.currency))} / ${esc(fmtMoney(b.amount, b.currency))}</strong></div>`).join('')}
+        ${data.budgets.map(b=>{
+          const balance=Number(b.amount)-Number(b.committed);
+          const forecast=balance-Number(b.approvedUnordered);
+          const pct=Number(b.amount)>0?Math.round(100*b.committed/b.amount):null;
+          return `<div class="v18-budget"><div class="sh-line"><b>${esc(b.department)} · ${b.fiscalYear}</b>
+            <span class="pill ${balance<0?'pill-rose':pct>=80?'pill-amber':'pill-emerald'}">${esc(t(balance<0?'v18.over':'v18.left'))} · ${esc(fmtMoney(Math.abs(balance),b.currency))}</span></div>
+            <progress aria-label="${esc(b.department)}" max="100" value="${Math.min(100,pct??(balance<0?100:0))}"></progress>
+            <small>${esc(fmtMoney(b.committed,b.currency))} / ${esc(fmtMoney(b.amount,b.currency))} ${pct===null?'':' · '+pct+'%'}</small>
+            ${Number(b.approvedUnordered)>0?`<div class="sh-line"><small>${esc(t('mtk.apApproved'))} · ${esc(fmtMoney(b.approvedUnordered,b.currency))}</small>
+            <b class="pill ${forecast<0?'pill-rose':'pill-slate'}">${esc(t('v18.forecast'))} · ${esc(fmtMoney(forecast,b.currency))}</b></div>`:''}</div>`;
+        }).join('')}
         ${data.items.map(item).join('') || `<div class="table-empty">${esc(t('common.noResults'))}</div>`}`,
       onMount(o) {
         o.addEventListener('click', async (e) => {
@@ -444,6 +471,7 @@ const Workspace = (() => {
             ],
             receive: [
               field('invoice'),
+              {name:'units',type:'number',required:true,label:t('po.quantity'),value:current?current.quantity-current.receivedQuantity:1},
               ...(current?.consumableId
                 ? [{ type: 'html', html: esc(t('po.stock')) }]
                 : [field('asset', 'text', false), field('warranty', 'date', false)]),
@@ -451,6 +479,8 @@ const Workspace = (() => {
             order: [],
             cancel: [],
           };
+          const requestId=action==='receive'?Array.from(crypto.getRandomValues(new Uint8Array(16)),(b,i)=>
+            (i===6?(b&15)|64:i===8?(b&63)|128:b).toString(16).padStart(2,'0')).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.*)/,'$1-$2-$3-$4-$5'):undefined;
           const fields = forms[action];
           if (!fields) return;
           if (current)
@@ -464,10 +494,11 @@ const Workspace = (() => {
             stack: true,
             fields,
             onMount(overlay, f) {
+              if(f.elements.units){f.elements.units.min=1;f.elements.units.max=current.quantity-current.receivedQuantity;}
               for (const k of ['amount', 'total']) if (f.elements[k]) f.elements[k].step = '0.01';
             },
             onSubmit: async (d) => {
-              await api(url, { method: 'POST', body: { ...d, id, index, action, assetTag: d.asset } });
+              await api(url, { method: 'POST', body: { ...d, id, index, action, requestId,assetTag: d.asset } });
               setTimeout(() => {
                 if (o.isConnected) purchases();
               }, 0);

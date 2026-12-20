@@ -313,6 +313,11 @@ Views.dashboard = async function (el, params = {}) {
     link.innerHTML = '<span class="ms" aria-hidden="true">arrow_outward</span>';
     card.append(link);
   });
+  const allowed=new Map(permittedNavEntries());
+  const shortcuts={Owner:['automation','storage','reports','approvals'],Admin:['tickets','stockcount','storage','approvals'],Helpdesk:['tickets','handover','stockcount','approvals'],HR:['hr','approvals']};
+  const links=(shortcuts[Auth.profile.role]||['reports','approvals']).map(k=>'#/'+k).filter(h=>allowed.has(h));
+  el.querySelector('.grid-metrics').insertAdjacentHTML('beforebegin',`<nav class="quick18">${links.map(h=>`<a href="${h}"><span class="ms">${esc(allowed.get(h).icon)}</span>${esc(navLabel(allowed.get(h)))}</a>`).join('')}<button type="button" data-account-security><span class="ms" aria-hidden="true">shield</span>${esc(t('account.security'))}</button></nav>`);
+  el.querySelector('[data-account-security]').addEventListener('click', showAccountSecurity);
   Workspace.dashboard(el);
   const ops = el.querySelector('#ws-ops');
   if (ops) {
