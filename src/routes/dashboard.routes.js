@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const { authenticate, requirePermission } = require('../middleware/auth');
+const { authenticate, requirePermission, requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { dashboardService } = require('../services');
 
@@ -112,4 +112,20 @@ router.get('/security', authenticate, requirePermission('security','read'), asyn
   res.json({success:true,data});
 }));
 
+const calendar=require('../providers/postgres/itCalendar');
+const calendarRead=[authenticate,requirePermission('calendar','read')];
+router.get('/calendar',...calendarRead,asyncHandler(async(req,res)=>{
+  res.set('Cache-Control','no-store').json({success:true,data:await calendar.events(req.user,req.query)});
+}));
+router.post('/calendar',...calendarRead,requirePermission('maintenance','create'),requirePermission('maintenance','read'),requirePermission('asset','read'),asyncHandler(async(req,res)=>{
+  await calendar.plan(req.user,req.body);
+  res.json({success:true,data:true});
+}));
+const actions=require('../providers/postgres/centerActions');
+const wrap=fn=>asyncHandler(async(req,res)=>res.set('Cache-Control','no-store').json({success:true,data:await fn(req)}));
+router.get('/timeline',authenticate,requirePermission('security','read'),wrap(()=>actions.timeline()));
+router.post('/security',authenticate,requirePermission('security','read'),requirePermission('security','manage'),wrap(req=>actions.securityAction(req.user,req.body)));
+router.get('/policy',authenticate,requireRole('Owner'),wrap(()=>actions.policy()));
+router.post('/policy',authenticate,requireRole('Owner'),wrap(req=>actions.change(req.user,req.body)));
+router.get('/executive',authenticate,requirePermission('executive','read'),wrap(()=>require('../providers/postgres/executive').summary()));
 module.exports = router;

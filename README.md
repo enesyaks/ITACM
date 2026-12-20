@@ -6,7 +6,7 @@
 
 Self-hosted inventory and service desk for IT teams. Scan equipment with your phone, collect per-device approvals and keep the repair history with the asset.
 
-[![v1.19.0](https://img.shields.io/badge/release-v1.19.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.19.0)
+[![v1.20.0](https://img.shields.io/badge/release-v1.20.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,9 +17,22 @@ Self-hosted inventory and service desk for IT teams. Scan equipment with your ph
 
 </div>
 
+## v1.20 · Plan work, review approvals and track costs
+
+| Start here | What you can do |
+|---|---|
+| **IT calendar** | Switch between day, week and month. Filter by company, department or event type. Schedule maintenance and export the filtered dates with reminders to an ICS file. |
+| **Approvals** | Find requests waiting longer than seven days. Add purchase approval steps by department, currency and amount. Revising an approved purchase before ordering requires fresh approval. Rejections require a reason. |
+| **Security Center** | Review new browser alerts and security events. End sessions or temporarily lock an account for 30 minutes. Owners can require MFA by group and configure trusted networks for failed sign-in emails. |
+| **Executive dashboard** | Compare hardware and repair spending, license estimates and service desk performance. Owners can opt into a monthly PDF by email. |
+
+**Access after upgrading** — Back up the database and files, then apply migration `122_operations_center.sql`. Built-in Admins receive `calendar:read`. Calendar events also require access to the source modules. Grant `executive:read` only to groups that may see organization-wide figures. Session controls require both `security:read` and `security:manage`.
+
+The calendar export is a snapshot. Import it into your calendar application to use reminders. Configure SMTP for email alerts and monthly reports.
+
 ## v1.19 · Security Center and group permissions
 
-Open **Dashboard → Security Center** to review access across the organization. Choose **Account security** to manage your own sessions and second factor.
+Open **Dashboard → Security Center** to review access across the organization. Click your name in the sidebar to manage personal sessions and MFA.
 
 | View | What to check |
 |---|---|
@@ -38,7 +51,7 @@ In **IT Users → Permission groups**, search for a permission such as `security
 
 | Task | Start here |
 |---|---|
-| Review sessions | Choose **Dashboard → Account security** or click your name in the sidebar. Review recent logins and end other sessions. |
+| Review sessions | Click your name in the sidebar to open **Account security**. Review recent logins and end other sessions. |
 | Sell a device | Open **Sell** in device details. Request manager approval or complete a direct sale when policy permits. |
 | Investigate missing equipment | Scope the count by company. Keep the tab open to retry offline scans, then open one ticket for missing items. |
 | Balance the queue | Review team workload and filter tickets due within the next 60 minutes. |

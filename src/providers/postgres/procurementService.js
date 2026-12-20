@@ -50,13 +50,17 @@ async function prepareSubmission(input) {
   ]);
   requireValue(emp, 'Select an active requester');
   const q = p.quotes[index];
+  const {rows:[policy]}=await query('SELECT rules FROM center_policy WHERE id=1');
+  const levels=['manager',...new Set(policy.rules.filter(r=>r.currency===q.currency&&q.total>=r.amount&&(!r.department||emp.department===r.department)).map(r=>'emp:'+r.employee))];
+  const preview=await approvals.previewChain(emp.id,levels);
+  requireValue(preview.length===levels.length&&preview.every(s=>s.approvers.length),'The manager or a required approver is unavailable');
   const plan = await approvals.createRequest({
     type: 'purchase_request',
     requesterEmployeeId: emp.id,
     requesterName: emp.full_name,
-    levels: ['manager'],
+    levels,
     resourceRef: 'PO-' + id.slice(0, 8),
-    payload: { purchaseId: id },
+    payload: { purchaseId: id,amount:q.total,snapshot:{item:p.item,quantity:p.quantity,...q} },
     summary: `${p.quantity} × ${p.item} · ${q.vendor} · ${q.total} ${q.currency}`,
     prepare: true,
   });
@@ -100,13 +104,18 @@ async function change(input) {
     const {
       rows: [p],
     } = await c.query(
-      `SELECT p.*,a.status FROM purchase_drafts p LEFT JOIN approval_requests a
+      `SELECT p.*,a.status,a.payload FROM purchase_drafts p LEFT JOIN approval_requests a
       ON a.id=p.approval_id WHERE p.id=$1 FOR UPDATE OF p`,
       [id]
     );
     requireValue(p && !p.received_at && !p.cancelled_at, 'This purchase is no longer open');
     const draft = !p.approval_id || ['rejected', 'cancelled'].includes(p.status);
-    if (action === 'cancel') {
+    if(action==='revise'){
+      requireValue(!p.ordered_at && p.status==='approved' && p.approval_id===input.approvalId);
+      await c.query(`UPDATE approval_requests SET status='cancelled',history=history||$2::jsonb
+        WHERE id=$1 AND status='approved'`,[p.approval_id,JSON.stringify([{decision:'cancelled',at:new Date(),note:'Purchase returned for revision'}])]);
+      await c.query('UPDATE purchase_drafts SET selected=NULL,approval_id=NULL WHERE id=$1',[id]);
+    } else if (action === 'cancel') {
       requireValue(draft);
       await c.query('UPDATE purchase_drafts SET cancelled_at=now() WHERE id=$1', [id]);
     } else if (action === 'quote') {
@@ -127,7 +136,10 @@ async function change(input) {
       );
     } else if (action === 'order') {
       requireValue(p.status === 'approved' && !p.ordered_at, 'Manager approval is required');
-      await c.query('UPDATE purchase_drafts SET ordered_at=now() WHERE id=$1', [id]);
+      const s=p.payload?.snapshot, q=p.quotes[p.selected];
+      if(s)requireValue(s.item===p.item&&s.quantity===p.quantity&&s.vendor===q?.vendor&&s.total===q.total&&s.currency===q.currency,'Purchase changed. Revise and request approval again.');
+      if(input.expected)requireValue(require('./itCalendar').validDate(input.expected));
+      await c.query('UPDATE purchase_drafts SET ordered_at=now(),expected_delivery=$2 WHERE id=$1', [id,input.expected||null]);
     } else if (action === 'receive') {
       const invoice = String(input.invoice || '').trim();
       requireValue(p.status === 'approved' && p.ordered_at && invoice.length > 0 && invoice.length <= 160);

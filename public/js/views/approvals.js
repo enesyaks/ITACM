@@ -80,7 +80,7 @@ Views.approvals = async function (el, params = {}) {
     if (decision === 'rejected') {
       formModal({
         title: T('Reject request', 'Talebi reddet'),
-        fields: [{ name: 'note', label: T('Reason (optional)', 'Neden (opsiyonel)'), type: 'textarea', full: true, maxlength: 1000 }],
+        fields: [{ name: 'note', label: t('v120.rejection.reason'), required:true, type: 'textarea', full: true, maxlength: 1000 }],
         submitLabel: T('Reject', 'Reddet'),
         async onSubmit(d) {
           await api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision: 'rejected', note: d.note } });
@@ -134,7 +134,7 @@ Views.approvals = async function (el, params = {}) {
 
       <div class="card" style="margin-bottom:18px">
         <div class="card-head" style="padding:14px 16px"><h3 class="card-title" style="text-transform:none;font-size:14px">
-          <span class="ms" style="vertical-align:-3px">inbox</span> ${esc(T('Waiting for my approval', 'Onayımı bekleyenler'))}
+          <span class="ms" style="vertical-align:-3px">inbox</span> ${esc(t('v120.pending.approvals'))}
           <span class="badge-count ${pending.length ? '' : 'zero'}">${pending.length}</span></h3></div>
         <div class="table-wrap"><table class="data">
           <thead><tr><th>${esc(T('Type', 'Tür'))}</th><th>${esc(T('Requester', 'Talep eden'))}</th><th>${esc(T('Date', 'Tarih'))}</th><th style="text-align:right">${esc(T('Action', 'İşlem'))}</th></tr></thead>
@@ -152,7 +152,8 @@ Views.approvals = async function (el, params = {}) {
         </table></div>
       </div>`;
 
-    recordFilter(el);
+    enhanceApprovals20(el,pending,mine);
+
     el.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decide(b.dataset.approve, 'approved'); }));
     el.querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decide(b.dataset.reject, 'rejected'); }));
     const byId = new Map([...pending, ...mine].map((r) => [r.id, r]));
@@ -211,6 +212,7 @@ Views.approvals = async function (el, params = {}) {
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}
         </div>
         ${r.decisionNote ? `<div class="form-field full"><label>${esc(T('Decision note', 'Karar notu'))}</label><div class="tk-desc">${esc(r.decisionNote)}</div></div>` : ''}
+        <ol class="path20">${(r.levels||[]).map((_,i)=>`<li class="${i===r.currentLevel?'now':''}">${i+1} · ${esc(i<r.currentLevel||r.status==='approved'?T('Approved','Onaylandı'):i===r.currentLevel?(pendingNow?waiting.join(', ')||'…':r.status):'—')}</li>`).join('')}</ol>
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(r.history) : ''}`,
       foot: canApprove
         ? `<button class="btn btn-outline" data-close>${esc(T('Close', 'Kapat'))}</button>

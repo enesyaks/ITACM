@@ -49,6 +49,10 @@ function sessionExpiresIn(rememberMe) {
 async function issueSession(user, meta = {}, { rememberMe = false, sso = false, directory = false } = {}) {
   const jti = crypto.randomUUID();
   const expiresIn = sessionExpiresIn(rememberMe);
+  const {rows:[policy]}=await query(`UPDATE users SET last_login_at=clock_timestamp() WHERE id=$1 AND
+    (admin_lock_until IS NULL OR admin_lock_until<=now()) RETURNING (extract(epoch FROM last_login_at)*1000000)::bigint AS issued_us,
+    EXISTS(SELECT 1 FROM permission_groups g WHERE g.id=users.permission_group_id AND g.require_mfa) AS mandatory`,[user.id]);
+  if(!policy)throw HttpError.forbidden('Account temporarily locked');
   const token = jwt.sign(
     // `sso: true` marks an IdP-authenticated session (signed → not forgeable), so
     // the post-auth gates can skip the app's own password/MFA-setup nags.
@@ -56,13 +60,13 @@ async function issueSession(user, meta = {}, { rememberMe = false, sso = false, 
     // password, so asking the person to "set a new password" is asking them to
     // change something that has no effect on how they sign in. MFA enrolment is
     // NOT skipped for these — a directory password is still one factor.
-    { sub: user.id, email: user.email, role: user.role, jti,
+    { sub: user.id, email: user.email, role: user.role, jti, issuedUs:policy.issued_us,
       ...(sso ? { sso: true } : {}), ...(directory ? { dir: true } : {}) },
     config.jwtSecret,
     { expiresIn, issuer: 'itacm', algorithm: 'HS256' }
   );
 
-  await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+  await require('./centerActions').newDevice(user,meta).catch(()=>console.warn('[security] device check failed'));
   await query(
     'INSERT INTO login_logs (user_id, email, ip, user_agent,session_jti,expires_at) VALUES ($1, $2, $3, $4,$5,to_timestamp($6))',
     [user.id, user.email, meta.ip || null, meta.userAgent || null,jti,jwt.decode(token).exp]
@@ -83,7 +87,7 @@ async function issueSession(user, meta = {}, { rememberMe = false, sso = false, 
       // hides the form. The server refuses regardless (assertPasswordIsOurs).
       directoryManaged: !!user.ldap_guid,
     },
-    ...(roleRequiresMfa(user.role) && !user.mfa_enabled
+    ...(!sso && (policy.mandatory||roleRequiresMfa(user.role)) && !user.mfa_enabled
       ? { mfaEnrollmentRequired: true }
       : {}),
     ...(user.must_change_password ? { mustChangePassword: true } : {}),
@@ -539,11 +543,14 @@ async function verifyToken(token) {
   // straight after this one, doubling the per-request user lookup.
   const { rows } = await query(
     `SELECT id, email, role, username, status, mfa_enabled, must_change_password, sessions_revoked_at,
+            admin_lock_until>now() AS suspended,(extract(epoch FROM sessions_revoked_at)*1000000)::bigint AS revoked_us,
+            EXISTS(SELECT 1 FROM permission_groups g WHERE g.id=users.permission_group_id AND g.require_mfa) AS mandatory,
             permission_group_id AS "permissionGroupId", custom_constraints AS "customConstraints"
        FROM users WHERE id = $1`,
     [payload.sub]
   );
   if (!rows[0]) throw HttpError.unauthorized('Account no longer exists');
+  if(rows[0].suspended)throw HttpError.unauthorized('Account temporarily locked');
   if (rows[0].status === 'Disabled') throw HttpError.unauthorized('This account has been disabled');
   await assertPortalEmployeeActive(rows[0]);
 
@@ -551,7 +558,7 @@ async function verifyToken(token) {
   const revokedAt = rows[0].sessions_revoked_at;
   if (revokedAt && payload.iat != null) {
     const revokedSec = Math.floor(new Date(revokedAt).getTime() / 1000);
-    if (payload.iat <= revokedSec) {
+    if (payload.issuedUs ? BigInt(payload.issuedUs)<=BigInt(rows[0].revoked_us) : payload.iat <= revokedSec) {
       throw HttpError.unauthorized('Session revoked — sign in again');
     }
   }
@@ -561,6 +568,7 @@ async function verifyToken(token) {
     email: rows[0].email,
     role: rows[0].role,
     username: rows[0].username,
+    groupMfa: !!rows[0].mandatory,
     mfaEnabled: !!rows[0].mfa_enabled,
     mustChangePassword: !!rows[0].must_change_password,
     permissionGroupId: rows[0].permissionGroupId || null,
@@ -684,8 +692,8 @@ async function mfaSetupConfirm(user, { code }) {
 }
 
 async function mfaDisable(user, { password, code }) {
-  if (roleRequiresMfa(user.role)) {
-    throw HttpError.forbidden('MFA is mandatory for Owner accounts and cannot be disabled');
+  if (user.groupMfa||roleRequiresMfa(user.role)) {
+    throw HttpError.forbidden('MFA is mandatory for this account and cannot be disabled');
   }
   const { rows } = await query(
     'SELECT password_hash, mfa_secret, mfa_enabled FROM users WHERE id = $1',
@@ -719,8 +727,8 @@ async function mfaStatus(user) {
   return {
     enabled,
     backupCodesRemaining: Number(rows[0]?.backup_left || 0),
-    mandatory: roleRequiresMfa(user.role),
-    enrollmentRequired: roleRequiresMfa(user.role) && !enabled,
+    mandatory: !!user.groupMfa||roleRequiresMfa(user.role),
+    enrollmentRequired: (user.groupMfa||roleRequiresMfa(user.role)) && !enabled,
   };
 }
 
@@ -946,10 +954,10 @@ async function getVerifiedProfile(user) {
     username: row?.username || enriched.email,
     role: enriched.role,
     mfaEnabled: !!row?.mfa_enabled,
-    mfaMandatory: roleRequiresMfa(enriched.role),
+    mfaMandatory: (enriched.groupMfa||roleRequiresMfa(enriched.role)),
     // An SSO session is authenticated by the IdP, so the app's own temp-password
     // and MFA-enrolment prompts don't apply (the DB flags stay for password login).
-    mfaEnrollmentRequired: !enriched.sso && roleRequiresMfa(enriched.role) && !row?.mfa_enabled,
+    mfaEnrollmentRequired: !enriched.sso && (enriched.groupMfa||roleRequiresMfa(enriched.role)) && !row?.mfa_enabled,
     mustChangePassword: !enriched.sso && !!row?.must_change_password,
     // The profile screen hides the password form for directory accounts. This
     // is where the UI reads it from: /auth/verify-token rebuilds Auth.profile on

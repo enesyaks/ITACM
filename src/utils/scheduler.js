@@ -32,6 +32,8 @@ function start() {
   if (timer) return timer;
   timer = setInterval(() => {
     require('../providers/postgres/accountDevices').deliver().catch(()=>console.warn('[push] check failed'));
+    require('../providers/postgres/centerActions').alertFailures().catch(()=>console.warn('[security] alert check failed'));
+    if(ticks%60===0)require('../providers/postgres/executive').monthly().catch(()=>console.warn('[executive] report failed'));
     require('../providers/postgres/reportDelivery').drain().catch(()=>console.warn('[reports] check failed'));
     notificationService.runScheduledDigest().catch((err) => {
       console.warn('[scheduler] digest tick failed:', err.message);

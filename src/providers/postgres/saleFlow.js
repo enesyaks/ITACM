@@ -46,7 +46,7 @@ async function submit(id,user,body){
   const plan=await approvals.createRequest({type:'asset_sale',prepare:true,optionalSale:true,levels,
     requesterEmployeeId:requester,requesterName:user.username||user.email,resourceRef:id,
     summary:`${asset.asset_tag} · ${sale.buyer} · ${sale.price}`,
-    payload:{assetId:id,sale:body.sale,saleSnapshot:{status:asset.status,holder:asset.current_employee_id},
+    payload:{assetId:id,sale:body.sale,saleSnapshot:{status:asset.status,holder:asset.current_employee_id,tag:asset.asset_tag,serial:asset.serial_number},
       itUser:{uid:user.uid,username:user.username,email:user.email}}});
   if(!plan.required)throw HttpError.conflict('No eligible manager found');
   const request=await pool.withTransaction(async client=>{

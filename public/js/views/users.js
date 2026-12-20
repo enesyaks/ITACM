@@ -614,15 +614,16 @@ Views.users = async function (el) {
   const openGroupDetail = async (groupId) => {
     const [detail,schema] = await Promise.all([api(`/auth/permission-groups/${groupId}`),api('/auth/iam-schema')]);
     const {resources:IAM_RESOURCES,actionsByResource:ACTIONS_BY_RESOURCE,actions:IAM_ACTIONS_FLAT}=schema;
-    const tr=i18nLang().startsWith('tr');
-    const labels={security:t('nav.security'),storage:t('nav.storage'),automation:t('recovery.automation'),procurement:t('po.title'),report_schedule:t('v18.schedules'),hr_request:tr?'İK talepleri':'HR requests'};
+    const labels={calendar:t('nav.calendar'),executive:t('nav.executive'),security:t('nav.security'),storage:t('nav.storage'),automation:t('recovery.automation'),procurement:t('po.title'),report_schedule:t('v18.schedules'),hr_request:t('v120.hr.requests')};
     const notes={
-      security:tr?'Tüm hesapların IP, oturum, giriş ve MFA bilgilerini görür.':'View sign-ins, IPs, sessions and MFA for all accounts.',
-      storage:tr?'Sağlık ve tanılama bilgilerini görür. Yedekleri yönetemez.':'Read health and diagnostics. Backup controls stay restricted.',
-      automation:tr?'Sistem genelinde e-posta ve talep kurallarını çalıştırır ve değiştirir.':'Edit and run system-wide email and ticket rules.',
-      procurement:tr?'Tüm bütçeleri, siparişleri ve teslimatları yönetir. dashboard:read gerekir.':'Manage all budgets, orders and receipts. Requires dashboard:read.',
-      report_schedule:tr?'Genel özetleri kendi adresine planlar. report:read ve report:export gerekir.':'Schedule organization-wide summaries to own email. Requires report:read and report:export.',
-      hr_request:tr?'İK taleplerini oluşturur, görüntüler veya günceller.':'Create, view or update HR requests.'
+      calendar:t('v120.view.dates.for.accessible.modules'),
+      executive:t('v120.view.organization.wide.costs.and.performance'),
+      security:t('v120.read.all.sessions.manage.allows.revocation'),
+      storage:t('v120.read.health.and.diagnostics.backup.controls'),
+      automation:t('v120.edit.and.run.system.wide.email'),
+      procurement:t('v120.manage.all.budgets.orders.and.receipts'),
+      report_schedule:t('v120.schedule.organization.wide.summaries.to.own'),
+      hr_request:t('v120.create.view.or.update.hr.requests')
     };
     const editable = !detail.is_system || canEditSystem;
 
@@ -697,7 +698,7 @@ Views.users = async function (el) {
             </button>
           </div>
           <p class="cell-sub" style="margin:-2px 0 12px">${esc(t('iam.matrixHint'))}</p>
-          <input id="iam-filter" type="search" class="input" style="width:100%;margin-bottom:10px" placeholder="${tr?'Modül veya izin ara':'Find module or permission'}" aria-label="${esc(t('iam.matrixTitle'))}">
+          <input id="iam-filter" type="search" class="input" style="width:100%;margin-bottom:10px" placeholder="${t('v120.find.module.or.permission')}" aria-label="${esc(t('iam.matrixTitle'))}">
           <div class="table-wrap iam-matrix-wrap"  style="margin-bottom:18px">
             <table class="data iam-matrix">
               <thead><tr><th style="width:140px">${esc(t('iam.colResource'))}</th><th>${esc(t('iam.colActions'))}</th></tr></thead>

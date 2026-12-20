@@ -243,10 +243,12 @@ Views.hr = async function (el) {
         <button class="btn btn-primary btn-sm" data-review="approved" data-id="${esc(a.id)}">${esc(t('hr.approve'))}</button>
       </div>`).join('')}</section>`);
     el.querySelectorAll('[data-review]').forEach(btn => btn.onclick = async () => {
+      const note=btn.dataset.review==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
+      if(btn.dataset.review==='rejected'&&!note)return;
       const line = btn.closest('.hr-verdict');
       line.querySelectorAll('button').forEach(b => b.disabled = true);
       try {
-        await api('/me/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide', {method:'POST', body:{decision:btn.dataset.review}});
+        await api('/me/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide', {method:'POST', body:{decision:btn.dataset.review,note}});
         line.textContent = t('ch.status.' + btn.dataset.review);
       } catch (err) {
         line.querySelectorAll('button').forEach(b => b.disabled = false);

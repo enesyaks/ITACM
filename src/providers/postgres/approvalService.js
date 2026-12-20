@@ -324,8 +324,23 @@ async function appendHistory(id, entry) {
  * Every individual approve/reject is appended to history for the audit trail.
  */
 async function decide(id, { decision, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
+  if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
+  if(decision==='rejected'&&(typeof note!=='string'||!note.trim()))throw HttpError.badRequest('A rejection reason is required');
   const req = await getRequest(id);
   if (req.status !== 'pending') throw HttpError.badRequest('This request has already been decided');
+  if(req.type==='purchase_request' && req.payload?.snapshot){
+    isAdmin=false;
+    if(decision==='approved'){
+      const {rows:[p]}=await query('SELECT item,quantity,quotes->selected AS quote FROM purchase_drafts WHERE approval_id=$1 AND cancelled_at IS NULL',[id]);
+      const s=req.payload.snapshot;
+      if(!p||p.item!==s.item||p.quantity!==s.quantity||p.quote?.vendor!==s.vendor||p.quote?.total!==s.total||p.quote?.currency!==s.currency)
+        throw HttpError.conflict('Purchase changed. Withdraw and resubmit for approval.');
+      if(req.currentLevel+1<req.levels.length){
+        const next=await resolveStepApprovers(req.requesterEmployeeId,req.levels[req.currentLevel+1],true);
+        if(!next.approvers.length)throw HttpError.conflict('Required approver unavailable');
+      }
+    }
+  }
   if(req.type==='asset_sale'){
     if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
     if(deciderUserId&&req.payload?.itUser?.uid===deciderUserId)throw HttpError.forbidden('Cannot approve your own sale');
@@ -383,6 +398,7 @@ async function advance(req, { note = '', deciderName = '' } = {}) {
   // action auto-approved. Only when no remaining step resolves do we finalize.
   for (let nextIndex = req.currentLevel + 1; nextIndex < levels.length; nextIndex += 1) {
     const ok = await setupStep(req.id, req.requesterEmployeeId, levels, nextIndex, req.type === 'ticket_request');
+    if (!ok && req.type==='purchase_request' && req.payload?.snapshot) throw HttpError.conflict('Required approver unavailable');
     if (!ok && req.type === 'ticket_request') {
       await query(`UPDATE approval_requests SET current_level=$2, approver_employee_id=NULL,
         approver_name=NULL, step_state=NULL, step_mode=NULL WHERE id=$1 AND status='pending'`, [req.id, nextIndex]);

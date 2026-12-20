@@ -6,7 +6,7 @@
 
 BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telefonla barkod okutun, her cihaz için ayrı onay alın ve onarım geçmişini cihaz kaydında tutun.
 
-[![v1.19.0](https://img.shields.io/badge/release-v1.19.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.19.0)
+[![v1.20.0](https://img.shields.io/badge/release-v1.20.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.20.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -17,9 +17,22 @@ BT ekipleri için kendi sunucunuzda çalışan envanter ve servis masası. Telef
 
 </div>
 
+## v1.20 · İşleri planlayın, onayları ve maliyetleri takip edin
+
+| Ekran | Neler yapabilirsiniz? |
+|---|---|
+| **BT takvimi** | Gün, hafta ve ay görünümleri arasında geçiş yapın. Şirket, departman veya etkinlik türüne göre filtreleyin. Bakım planlayın ve seçili tarihleri hatırlatmalarla birlikte ICS dosyasına aktarın. |
+| **Onaylar** | Yedi günü aşan talepleri bulun. Departman, para birimi ve tutara göre satın alma onay adımları ekleyin. Sipariş öncesi revize edilen alımları yeniden onaya gönderin. Ret işlemlerinde gerekçe zorunludur. |
+| **Güvenlik Merkezi** | Yeni tarayıcı uyarılarını ve olay geçmişini inceleyin. Oturumları sonlandırın veya hesabı 30 dakika kilitleyin. Owner, gruplar için MFA zorunluluğu getirebilir ve başarısız giriş e-postaları için güvenilir ağları belirleyebilir. |
+| **Yönetici paneli** | Donanım ve bakım maliyetlerini, lisans tahminlerini ve servis masası performansını karşılaştırın. Owner hesapları aylık PDF raporunu e-postayla alabilir. |
+
+**Yükseltme ve izinler** — Veritabanını ve dosyaları yedekleyip `122_operations_center.sql` geçişini uygulayın. Yerleşik Admin grubuna `calendar:read` eklenir. Takvimdeki kayıtlar için kaynak modüllere de erişim gerekir. `executive:read` iznini yalnızca kurum genelindeki verileri görebilecek gruplara verin. Oturum yönetimi için `security:read` ve `security:manage` birlikte gerekir.
+
+ICS dosyası dışa aktarma anındaki kayıtları içerir. Hatırlatmaları kullanmak için dosyayı takviminize aktarın. E-posta uyarıları ve aylık raporlar için SMTP ayarlarını tamamlayın.
+
 ## v1.19 · Güvenlik Merkezi ve grup izinleri
 
-Kurum genelindeki erişimleri incelemek için **Ana panel → Güvenlik Merkezi** ekranını açın. Kendi oturumlarınızı ve iki aşamalı doğrulamanızı **Hesap güvenliği** ekranından yönetin.
+Kurum genelindeki erişimleri incelemek için **Ana panel → Güvenlik Merkezi** ekranını açın. Kendi oturumlarınızı ve iki aşamalı doğrulamanızı yönetmek için sol menüde adınıza tıklayın.
 
 | Görünüm | Neyi kontrol edebilirsiniz? |
 |---|---|
@@ -38,7 +51,7 @@ Kurum genelindeki erişimleri incelemek için **Ana panel → Güvenlik Merkezi*
 
 | İşlem | Nereden başlayabilirim? |
 |---|---|
-| Açık oturumları kontrol et | **Ana panel → Hesap güvenliği** veya sol menüde adınıza tıklayın. Son girişleri inceleyin ve diğer oturumları sonlandırın. |
+| Açık oturumları kontrol et | Sol menüde adınıza tıklayarak **Hesap güvenliği** ekranını açın. Son girişleri inceleyin ve diğer oturumları sonlandırın. |
 | Cihaz sat | Cihaz detayında **Sat** seçeneğini açın. Yöneticiye gönderin veya şirket politikası izin veriyorsa doğrudan satın. |
 | Sayım farklarını takip et | Şirketi seçin, bağlantı kesilirse sekmeyi açık tutun ve taramaları tekrar gönderin. Eksikler için tek talep açın. |
 | İş yükünü dengele | Servis masasında ekip yükünü ve önümüzdeki 60 dakika içinde süresi dolacak talepleri inceleyin. |

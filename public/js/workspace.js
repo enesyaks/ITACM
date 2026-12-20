@@ -408,7 +408,7 @@ const Workspace = (() => {
         .map((q, i) => ({ ...q, i }))
         .sort((a, b) => a.currency.localeCompare(b.currency) || a.total - b.total);
       return `<details class="ad-sec" data-po="${esc(p.id)}"><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}</summary>
-        <p class="cell-sub">PO-${esc(p.id.slice(0, 8))} · ${esc(p.requester || '')} ${esc(p.department || '')} ${esc(p.invoiceRef || '')} ${p.warrantyEnd ? esc(fmtDate(p.warrantyEnd)) : ''}</p>
+        <p class="cell-sub">PO-${esc(p.id.slice(0, 8))} · ${esc(p.requester || '')} ${esc(p.department || '')} ${esc(p.invoiceRef || '')} ${p.warrantyEnd ? esc(fmtDate(p.warrantyEnd)) : ''} ${p.expectedDelivery?esc(t('v120.delivery')+' · '+fmtDate(p.expectedDelivery)):''}</p>
         ${p.orderedAt?`<div class="flow18"><strong>${esc(t('po.received'))} · ${p.receivedQuantity} / ${p.quantity}</strong>
         <progress max="${p.quantity}" value="${p.receivedQuantity}"></progress>
         ${(p.receipts||[]).map(r=>`<small>${esc(fmtDateTime(r.at))} · ${esc(r.invoice)} × ${r.units}</small>`).join('')}</div>`:''}
@@ -422,7 +422,7 @@ const Workspace = (() => {
           .join('')}
         <div class="ws-task">
          ${editable ? button('quote', 'add') + button('cancel', 'cancel') : ''}
-         ${p.approvalStatus === 'approved' && !p.orderedAt ? button('order', 'order') : ''}
+         ${p.approvalStatus === 'approved' && !p.orderedAt ? button('order', 'order')+`<button class="btn btn-outline btn-sm" data-action="revise">${t('v120.revise.and.request.approval.again')}</button>` : ''}
          ${p.orderedAt && !p.receivedAt ? button('receive', 'receive') : ''}
         </div></details>`;
     }
@@ -450,6 +450,10 @@ const Workspace = (() => {
           const action = b.dataset.action,
             id = b.closest('[data-po]')?.dataset.po;
           const current = data.items.find((x) => x.id === id);
+          if(action==='revise'){
+            if(confirm(t('v120.cancel.approval.and.reopen.the.purchase'))&&await post20({action,id,approvalId:current.approvalId},url))purchases();
+            return;
+          }
           const index = b.closest('[data-idx]')?.dataset.idx;
           const forms = {
             create: [field('item'), { ...field('quantity', 'number'), value: 1 }],
@@ -476,7 +480,7 @@ const Workspace = (() => {
                 ? [{ type: 'html', html: esc(t('po.stock')) }]
                 : [field('asset', 'text', false), field('warranty', 'date', false)]),
             ],
-            order: [],
+            order: [{name:'expected',type:'date',label:t('v120.expected.delivery')}],
             cancel: [],
           };
           const requestId=action==='receive'?Array.from(crypto.getRandomValues(new Uint8Array(16)),(b,i)=>

@@ -315,10 +315,10 @@ Views.dashboard = async function (el, params = {}) {
   });
   const allowed=new Map(permittedNavEntries());
   const shortcuts={Owner:['security','automation','storage','reports','approvals'],Admin:['security','tickets','stockcount','storage','approvals'],Helpdesk:['tickets','handover','stockcount','approvals'],HR:['hr','approvals']};
-  const links=[...new Set(['security',...(shortcuts[Auth.profile.role]||['reports','approvals'])])].map(k=>'#/'+k).filter(h=>allowed.has(h));
-  el.querySelector('.grid-metrics').insertAdjacentHTML('beforebegin',`<nav class="quick18">${links.map(h=>`<a href="${h}"><span class="ms">${esc(allowed.get(h).icon)}</span>${esc(navLabel(allowed.get(h)))}</a>`).join('')}<button type="button" data-account-security><span class="ms" aria-hidden="true">shield</span>${esc(t('account.security'))}</button></nav>`);
-  el.querySelector('[data-account-security]').addEventListener('click', showAccountSecurity);
+  const links=[...new Set(['calendar','executive','security',...(shortcuts[Auth.profile.role]||['reports','approvals'])])].map(k=>'#/'+k).filter(h=>allowed.has(h));
+  if(links.length)el.querySelector('.grid-metrics').insertAdjacentHTML('beforebegin',`<nav class="quick18">${links.map(h=>`<a href="${h}"><span class="ms">${esc(allowed.get(h).icon)}</span>${esc(navLabel(allowed.get(h)))}</a>`).join('')}</nav>`);
   Workspace.dashboard(el);
+  if(params.purchases==='1'&&Auth.canIam('procurement','manage')) Workspace.purchases();
   const ops = el.querySelector('#ws-ops');
   el.querySelector('#ws-purchases')?.addEventListener('click',()=>Workspace.purchases());
   if (ops) {

@@ -1,0 +1,61 @@
+.center20{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-bottom:18px;color:var(--on-surface)}
+.center20 :is(h2,h3){margin:0;line-height:1.35}
+.banner20,.banner20>div,.tools20,.line20,.commands20,.path20{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.banner20,.line20{justify-content:space-between}
+.banner20{border-radius:22px;padding:26px;color:#fff;background:radial-gradient(ellipse at 100% 0,#5146cb,transparent 70%),#102343}
+.banner20 h2{color:inherit;font-size:clamp(21px,3vw,30px)}
+.banner20 small{color:#dbe5ff;display:block;margin-top:5px}
+.banner20 .ms{background:#ffffff14;padding:12px;border-radius:15px;font-size:32px;color:#85f4d8}
+.banner20 .btn{background:white;color:#24256d}
+.tools20 .input{width:auto;max-width:100%;min-width:0;min-height:44px}
+.tools20 h3{margin-inline-end:auto}
+.panel20,.metrics20>*{border:1px solid var(--outline-variant);border-radius:18px;background:var(--surface);color:inherit;padding:18px;min-width:0;overflow-wrap:anywhere}
+.metrics20,.columns20{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.columns20{grid-template-columns:repeat(2,minmax(0,1fr))}
+.metrics20>*{text-align:start;font:inherit}
+.metrics20 button{cursor:pointer}
+.metrics20 button[aria-pressed=true],.metrics20 button:hover{border-color:var(--primary);background:color-mix(in srgb,var(--primary) 7%,var(--surface))}
+.metrics20 strong{display:block;color:var(--primary);font-size:clamp(20px,2vw,28px);margin-top:8px}
+.line20,.item20{padding-block:13px;border-bottom:1px solid var(--outline-variant);overflow-wrap:anywhere}
+.line20 small,.item20 small{display:block;color:var(--on-surface-variant)}
+.item20{display:grid;grid-template-columns:80px 145px 1fr auto;align-items:center;gap:10px;color:inherit;text-decoration:none}
+.item20:hover{background:var(--surface-low)}
+.grid20{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-block:18px}
+.grid20>small{text-align:center;padding-bottom:8px}
+.grid20 button{font:inherit;color:inherit;background:var(--surface-low);border:1px solid transparent;border-radius:10px;cursor:pointer;text-align:start;display:flex;flex-direction:column;gap:4px;padding:9px;min-height:88px}
+.grid20 button>div{width:100%}
+.grid20 button:is(.today,:hover){border-color:var(--primary);color:var(--primary)}
+.event20{--stripe:#6366f1;display:block;padding:4px 7px;border-inline-start:3px solid var(--stripe);border-radius:5px;font-size:12px;background:color-mix(in srgb,var(--stripe) 13%,var(--surface));color:var(--on-surface)}
+.grid20 .event20{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-bottom:2px}
+.event20.offboard{--stripe:#e95065}.event20.onboard{--stripe:#3288ed}.event20.maintenance{--stripe:#12ad86}.event20.delivery{--stripe:#8596a3}.event20.warranty{--stripe:#f08c35}.event20.campaign{--stripe:#d3aa00}.event20.license{--stripe:#ae65ee}
+.bar20{display:flex;height:7px;overflow:hidden;border-radius:6px;background:var(--surface-container)}
+.bar20 i{background:var(--primary)}.bar20 i+i{background:#14bd99}
+.commands20{grid-column:1/-1}
+.path20{padding:0;list-style:none}
+.path20 li{background:var(--surface-low);padding:9px;border-radius:10px}
+.path20 .now{border:1px solid var(--primary)}
+.approval20[hidden],.approval20 tr[hidden]{display:none!important}
+@media(max-width:740px){
+ .columns20{grid-template-columns:minmax(0,1fr)}
+ .panel20,.banner20,.metrics20>*{padding:12px}
+ .tools20 .input{width:100%}
+ .tools20 h3{width:100%;font-size:17px}
+ .grid20{gap:2px}
+ .grid20 button{min-height:48px;padding:4px;align-items:center;font-size:14px}
+ .grid20 button>div{display:flex;justify-content:center;gap:2px}
+ .grid20 .event20{width:6px;height:6px;background:var(--stripe);font-size:0;padding:0;border:0}
+ .grid20 small{font-size:10px}
+ .item20{grid-template-columns:60px minmax(0,1fr) 24px}
+ .item20 div{grid-column:1/3}.item20 .ms{grid-column:3;grid-row:1}
+ .approval20 table.data,.approval20 :is(tbody,tr,td){display:block;width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+ .approval20 thead{display:none}.approval20 td.actions{display:flex;flex-wrap:wrap}
+ .approval20 .btn{min-height:44px}
+}
+.tools20:has([data-mode])>div{display:flex;gap:5px;flex-wrap:wrap}
+@media(max-width:740px){
+ .approval-tools20 .metrics20{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .approval-tools20 .metrics20 button{padding:10px;font-size:12px}
+ .center20 .btn,.sec19 .commands20 button{min-height:42px}
+ .center20{padding-bottom:70px}
+ .approval-tools20{padding-bottom:0}
+}

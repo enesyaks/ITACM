@@ -33,7 +33,8 @@ test('HR approval gates, handover and timed closure', db.skipReason ? {skip:db.s
   const protectedExit=await file(admin.emp);
   assert.equal(protectedExit.reviewers[0].reviewerId,owner.uid);
   await assert.rejects(sign(protectedExit.reviewers[0],admin),/designated/);
-  await sign(protectedExit.reviewers[0],owner,'rejected');
+  await assert.rejects(sign(protectedExit.reviewers[0],owner,'rejected'),/reason/);
+  await approvals.decide(protectedExit.reviewers[0].id,{decision:'rejected',deciderUserId:owner.uid,note:'Incorrect date'});
   assert.equal((await hr.getRequest(protectedExit.id)).status,'cancelled');
   const manager=(emp,superior)=>query('UPDATE employees SET manager_employee_id=$2 WHERE id=$1',[emp.emp,superior.emp]);
   await manager(creator,lead);

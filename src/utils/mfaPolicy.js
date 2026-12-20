@@ -26,7 +26,7 @@ function isServiceActor(user) {
 /** True when this interactive user must enroll MFA before normal API use. */
 function needsMfaEnrollment(user) {
   if (!user || isServiceActor(user)) return false;
-  return roleRequiresMfa(user.role) && !user.mfaEnabled;
+  return (roleRequiresMfa(user.role)||!!user.groupMfa) && !user.mfaEnabled;
 }
 
 /**

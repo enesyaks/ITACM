@@ -2654,8 +2654,10 @@ Views.tickets = async function (el, params = {}) {
           });
         });
         const decideAppr = async (decision) => {
+      const note=decision==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
+      if(decision==='rejected'&&!note)return;
           try {
-            await api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision } });
+            await api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision,note } });
             toast(decision === 'approved' ? t('ch.approved') : t('ch.rejected'), 'success');
             if (typeof refreshNotifBadge === 'function') refreshNotifBadge();
             closeModal();

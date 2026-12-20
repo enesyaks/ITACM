@@ -50,14 +50,14 @@ const ROUTES = {
     title: 'Knowledge Base', view: 'kb', icon: 'menu_book',
     iam: [['ticket', 'read']], module: 'ticketing',
   },
-  // Approver inbox. Part of the service-desk (ticketing) module, so it hides when
-  // that module is off. Not gated on a specific permission — anyone may be routed
-  // a request to approve. Portal users approve from My Tickets instead.
-  '#/approvals': { title: 'Approvals', view: 'approvals', icon: 'approval', module: 'ticketing' },
+  // Staff also use approvals for purchases and asset disposal.
+  '#/approvals': { title: 'Approvals', view: 'approvals', icon: 'approval' },
   '#/stockcount': { title: 'Stock Count', view: 'stockcount', icon: 'fact_check' },
   '#/reports': { title: 'Reports', view: 'reports', icon: 'summarize' },
   '#/audit': { title: 'Audit Log', view: 'audit', icon: 'history', perm: 'canViewAudit' },
   '#/automation': { iam: [['automation','manage']], title: 'Automation center', view: 'automation', icon: 'bolt' },
+  '#/calendar': {iam:[['calendar','read']],title:'IT calendar',view:'calendar',icon:'calendar_month'},
+  '#/executive': {iam:[['executive','read']],title:'Executive dashboard',view:'executive',icon:'monitoring'},
   '#/security': { iam: [['security','read']], title: 'Security Center', view: 'security', icon: 'shield' },
   '#/storage': { iam: [['storage','read']], title: 'System health', view: 'storage', icon: 'monitor_heart' },
   '#/integrations': { title: 'Integrations', view: 'integrations', icon: 'hub', perm: 'canAccessIntegrations' },
@@ -518,6 +518,7 @@ function applyBranding() {
 
 /* ---- screens ---- */
 function ownerNeedsMfaSetup(profile) {
+  if(profile?.mfaEnrollmentRequired)return true;
   // When /api/config says ownerMfaRequired=false, skip the blocking enroll modal.
   if (typeof AppConfig !== 'undefined' && AppConfig.ownerMfaRequired === false) return false;
   return !!(profile && profile.role === 'Owner' && !profile.mfaEnabled);
@@ -651,11 +652,11 @@ async function showMandatoryOwnerMfa() {
   $('#app').classList.add('hidden');
 
   openModal({
-    title: t('account.mfaOwnerTitle') || 'MFA required for Owners',
+    title: Auth.profile?.role!=='Owner'?t('account.security'):t('account.mfaOwnerTitle') || 'MFA required for Owners',
     dismissible: false,
     body: `
       <p class="cell-sub" style="margin:0 0 12px">
-        ${esc(t('account.mfaOwnerBody') || 'Owner accounts must enable authenticator-app MFA before using the app. Scan the QR code, then confirm with a 6-digit code.')}
+        ${esc(Auth.profile?.role!=='Owner'?t('v120.your.group.requires.mfa.scan.the'):t('account.mfaOwnerBody') || 'Owner accounts must enable authenticator-app MFA before using the app. Scan the QR code, then confirm with a 6-digit code.')}
       </p>
       <div id="owner-mfa-enroll">
         <button type="button" class="btn btn-primary" id="owner-mfa-start">
@@ -3010,7 +3011,7 @@ async function showAccountSecurity() {
             ${mandatory ? '<span class="pill pill-amber">Required</span>' : ''}
           </header>
           <p class="cell-sub" style="margin:0 0 10px">${mandatory
-            ? esc(t('account.mfaOwnerNote') || 'MFA is mandatory for Owner accounts and cannot be turned off.')
+            ? esc(Auth.profile?.role!=='Owner'?t('v120.mfa.required.by.group.policy'):t('account.mfaOwnerNote') || 'MFA is mandatory for Owner accounts and cannot be turned off.')
             : 'Use an authenticator app (Google Authenticator, 1Password, Authy…).'}
             Backup codes remaining: <strong>${status.backupCodesRemaining || 0}</strong></p>
           <div id="sec-mfa-body">

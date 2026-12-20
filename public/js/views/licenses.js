@@ -1,4 +1,4 @@
-Views.licenses = async function (el) {
+Views.licenses = async function (el,params={}) {
   // The licence form is composed synchronously, so the company list has to be
   // resolved before this view opens it.
   await Companies.load().catch(() => {});
@@ -11,7 +11,7 @@ Views.licenses = async function (el) {
   const canDownloadDocs = Auth.canIam('document', 'download') || Auth.can('canDownloadDocuments');
   const canUploadDocs = Auth.canIam('document', 'upload') || Auth.canIam('document', 'create') || Auth.can('canUploadDocuments');
   const [items, providers, contracts] = await Promise.all([
-    api('/licenses'),
+    api('/licenses').then(rows=>params.open?rows.filter(r=>r.id===params.open):rows),
     api('/providers').catch(() => []),
     api('/contracts').catch(() => []),
   ]);

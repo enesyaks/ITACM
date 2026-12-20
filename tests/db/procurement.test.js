@@ -27,6 +27,8 @@ test(
     const submit = { action: 'submit', index: 0, requester: emp.id, id };
     await assert.rejects(po.change(submit), /manager/);
     await org.addDepartment('QA', boss.id);
+    const finance=await db.makeEmployee();
+    await query("UPDATE center_policy SET rules=$1::jsonb WHERE id=1",[JSON.stringify([{employee:finance.id,department:'QA',amount:250,currency:'TRY'}])]);
     await po.change({
       action: 'budget',
       department: 'QA',
@@ -38,10 +40,22 @@ test(
     await assert.rejects(po.change({ action: 'order', id }));
     const req = (await po.list()).items[0];
     await approvals.decide(req.approvalId, { decision: 'approved', deciderEmployeeId: boss.id });
+    assert.equal((await approvals.getRequest(req.approvalId)).approverEmployeeId,finance.id);
+    await assert.rejects(po.change({action:'order',id}));
+    await approvals.decide(req.approvalId,{decision:'approved',deciderEmployeeId:finance.id});
+    await po.change({action:'revise',id,approvalId:req.approvalId});
+    assert.equal((await approvals.getRequest(req.approvalId)).status,'cancelled');
+    await assert.rejects(po.change({action:'order',id}));
+    await po.change(submit);
+    const revision=(await po.list()).items[0];
+    assert.notEqual(revision.approvalId,req.approvalId);
+    for(const approver of [boss,finance])await approvals.decide(revision.approvalId,{decision:'approved',deciderEmployeeId:approver.id});
     const forecast=(await po.list()).budgets[0];
     assert.equal(+forecast.committed,0);
     assert.equal(+forecast.approvedUnordered,250.25);
-    await po.change({ action: 'order', id });
+    await po.change({ action: 'order', id,expected:'2028-01-19' });
+    const deliveries=await require('../../src/providers/postgres/itCalendar').events({role:'Owner'},{start:'2028-01-19',end:'2028-01-19'});
+    assert.ok(deliveries.some(e=>e.id===id&&e.kind==='delivery'));
     assert.equal(+(await po.list()).budgets[0].approvedUnordered,0);
     await po.change({action:'receive',units:1,invoice:'PART',id});
     const partial=(await po.list()).items.find(x=>x.id===id);

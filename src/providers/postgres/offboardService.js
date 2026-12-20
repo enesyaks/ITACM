@@ -644,7 +644,9 @@ async function replayApproved(type, payload = {}, actor = {}) {
 
     const status = action === 'sell' ? 'Sold' : 'Scrap';
     if(payload.saleSnapshot && (asset.status!==payload.saleSnapshot.status ||
-      asset.current_employee_id!==payload.saleSnapshot.holder || ['Network','Server'].includes(asset.category)))
+      asset.current_employee_id!==payload.saleSnapshot.holder ||
+      ('tag' in payload.saleSnapshot&&(asset.asset_tag!==payload.saleSnapshot.tag||asset.serial_number!==payload.saleSnapshot.serial)) ||
+      (action==='sell'&&['Network','Server'].includes(asset.category))))
       throw HttpError.conflict('Asset changed since approval was requested');
     const sale = action === 'sell' ? normalizeSale({...payload.sale,approvedBy:actor.name||payload.sale?.approvedBy}, { required: true }) : null;
     const saleSummary = sale ? formatSaleSummary(sale) : '';

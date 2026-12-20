@@ -26,7 +26,7 @@ async function disposalApprovalGate(req) {
   if (next !== 'Scrap') return null;
 
   const { rows } = await dbQuery(
-    'SELECT id, asset_tag, status, current_employee_id FROM assets WHERE id = $1',
+    'SELECT id, asset_tag, serial_number, status, current_employee_id FROM assets WHERE id = $1',
     [req.params.id]
   );
   const asset = rows[0];
@@ -47,6 +47,7 @@ async function disposalApprovalGate(req) {
     requesterName: (req.user && (req.user.username || req.user.email)) || null,
     payload: {
       assetId: asset.id,
+      saleSnapshot:{status:asset.status,holder:asset.current_employee_id,tag:asset.asset_tag,serial:asset.serial_number},
       sale: req.body && req.body.sale,
       note: req.body && req.body.note,
       itUser: { uid: req.user.uid, username: req.user.username, email: req.user.email },

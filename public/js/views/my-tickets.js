@@ -104,7 +104,9 @@ Views.myTickets = async function (el, params) {
   if (params && params.open) openMine(params.open);
   $('#mtk-new', el).addEventListener('click', openCreate);
   const decideAppr = async (id, decision) => {
-    try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision } });
+      const note=decision==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
+      if(decision==='rejected'&&!note)return;
+    try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision,note } });
       toast(decision === 'approved' ? t('ch.approved') : t('ch.rejected'), 'success'); Views.myTickets(el);
     } catch (err) { toast(err.message, 'error'); }
   };

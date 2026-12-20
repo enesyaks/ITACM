@@ -4,6 +4,18 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.20.0] — 2026-12-20
+
+- Plan maintenance and review upcoming deadlines in the IT calendar. Export filtered events with reminders to ICS.
+- Route purchases by department and amount, review aging approvals and require rejection reasons.
+- Manage sessions, temporary locks, group MFA and trusted networks in Security Center.
+- Review costs and service levels in the executive dashboard. Owners can enable monthly PDF reports.
+- Localize the new screens in all 12 interface languages. Personal security settings remain available from the sidebar profile.
+
+### Upgrade from v1.19
+
+Back up PostgreSQL and uploaded files. Apply migration `122_operations_center.sql`. Review `calendar:read`, `executive:read` and `security:manage` in the permission matrix. Configure SMTP for email delivery.
+
 ## [1.19.0] — 2026-12-20
 
 - Review active sessions, failed sign-ins, account lockouts and local MFA coverage in the new Security Center.
