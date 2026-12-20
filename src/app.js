@@ -125,6 +125,7 @@ function createApp() {
     if (req.method === 'POST' && req.path === '/api/import/zimmet/analyze') return next(); // base64 PDFs, own 80mb parser
     if (req.method === 'POST' && /^\/api\/integrations\/sync\//.test(req.path)) return next(); // sync JSON up to 6mb on route
     if (req.method === 'POST' && req.path === '/api/setup/migrate') return next(); // raw migration archive body
+    if(req.method==='POST' && req.path==='/api/assets/lifecycle')return next();
     return jsonSmall(req, res, next);
   });
 

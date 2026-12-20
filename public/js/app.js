@@ -16,6 +16,7 @@ const ROUTES = {
   // from the Dashboard HR card, so the filing surface and the approving surface
   // stay separate.
   '#/hr': { title: 'HR Requests', view: 'hr', icon: 'group_add', hrOnly: true },
+  '#/renewals': {title:'Refresh budget',view:'renewals',icon:'savings',module:'renewals',perm:'isOwner'},
   '#/assets': { title: 'Hardware', view: 'assets', icon: 'devices' },
   '#/network': { title: 'Network & Server', view: 'network', icon: 'dns' },
   '#/catalog': { title: 'Product Catalog', view: 'catalog', icon: 'category' },
@@ -3144,6 +3145,7 @@ async function showSettings() {
       <div class="settings-shell">
         ${Auth.canIam('automation','manage')?`<a class="btn btn-outline" href="#/automation"><span class="ms">bolt</span>${esc(t('recovery.automation'))}</a>`:''}
         ${Auth.canIam('storage','read')?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
+        ${Auth.profile?.role==='Owner'?`<label class="life-loan"><input type="checkbox" id="set-renewals" ${AppConfig.renewalsEnabled?'checked':''}> <span class="ms">savings</span> ${esc(t('nav.renewals'))}</label>`:''}
         <div class="settings-intro">
           <p class="settings-lede">Workspace identity, zimmet look, and barcode labels used across the app.</p>
           <span class="draft-chip">Owner only</span>
@@ -3368,6 +3370,7 @@ async function showSettings() {
           const saved = await api('/settings', {
             method: 'PUT',
             body: {
+              renewalsEnabled: $('#set-renewals',overlay)?.checked,
               companyName: $('#set-company', overlay).value.trim(),
               companyLogo: newLogo || undefined,
               companyAddress: $('#set-address', overlay).value.trim(),
@@ -3383,6 +3386,9 @@ async function showSettings() {
           });
           Companies.invalidate();
           await Companies.load();
+          AppConfig.renewalsEnabled=!!saved.renewalsEnabled;
+          renderNav();
+          if(!saved.renewalsEnabled&&location.hash.startsWith('#/renewals'))location.hash='#/dashboard';
           AppConfig.companyName = saved.companyName;
           AppConfig.companyLogo = saved.companyLogo;
           AppConfig.companyAddress = saved.companyAddress;

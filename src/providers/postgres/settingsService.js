@@ -288,7 +288,7 @@ async function getSettings() {
             locations, default_location, spec_options, document_storage, handover_template,
             handover_templates, language, currency, label_config,
             provider_categories, contract_categories, asset_tag_prefix, approvals, update_check,
-            zimmet_ocr, ticketing_enabled
+            zimmet_ocr, ticketing_enabled, renewals_enabled
      FROM app_settings WHERE id = 1`
   );
   const s = rows[0] || {};
@@ -326,7 +326,7 @@ async function getSettings() {
     // explicit Owner toggle overrides it. Exposed as an effective boolean.
     zimmetOcr: s.zimmet_ocr == null ? !!config.ocr.enabled : !!s.zimmet_ocr,
     // Optional ITIL service-desk module — off unless the Owner turns it on.
-    ticketingEnabled: !!s.ticketing_enabled,
+    ticketingEnabled: !!s.ticketing_enabled, renewalsEnabled: !!s.renewals_enabled,
     providerCategories: (s.provider_categories && s.provider_categories.length)
       ? s.provider_categories : [...DEFAULT_PROVIDER_CATEGORIES],
     contractCategories: (s.contract_categories && s.contract_categories.length)
@@ -393,7 +393,7 @@ async function saveSettings({
   locations, defaultLocation, specOptions, documentStorage, handoverTemplate,
   handoverTemplates, defaultTemplateId, language, currency, labelConfig,
   providerCategories, contractCategories, assetTagPrefix, approvals, updateCheck, zimmetOcr,
-  ticketingEnabled, companyTemplates = [],
+  ticketingEnabled, renewalsEnabled, companyTemplates = [],
 }) {
   if (language !== undefined && language !== null && !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(String(language))) {
     throw HttpError.badRequest('language must be a short code like "en" or "tr"');
@@ -487,7 +487,7 @@ async function saveSettings({
          approvals = CASE WHEN $19::jsonb IS NOT NULL THEN $19 ELSE approvals END,
          update_check = CASE WHEN $20::boolean IS NOT NULL THEN $20 ELSE update_check END,
          zimmet_ocr = CASE WHEN $21::boolean IS NOT NULL THEN $21 ELSE zimmet_ocr END,
-         ticketing_enabled = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE ticketing_enabled END
+         renewals_enabled = COALESCE($23::boolean,renewals_enabled), ticketing_enabled = CASE WHEN $22::boolean IS NOT NULL THEN $22 ELSE ticketing_enabled END
        WHERE id = 1`,
       [companyName ?? null, companyLogo ?? null, onboarded ?? null, handoverTerms ?? null,
        lifecyclesClean ? JSON.stringify(lifecyclesClean) : null,
@@ -511,7 +511,7 @@ async function saveSettings({
        approvals !== undefined ? JSON.stringify(approvals) : null,
        updateCheck === undefined ? null : !!updateCheck,
        zimmetOcr === undefined ? null : !!zimmetOcr,
-       ticketingEnabled === undefined ? null : !!ticketingEnabled]
+       ticketingEnabled === undefined ? null : !!ticketingEnabled, typeof renewalsEnabled==='boolean'?renewalsEnabled:null]
     );
     for (const { companyId, templateId } of companyTemplates) {
       const result = await client.query(

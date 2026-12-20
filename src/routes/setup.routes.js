@@ -121,7 +121,9 @@ router.put('/settings', authenticate, requirePermission('settings', 'manage'), a
     handoverTemplate, handoverTemplates, defaultTemplateId, language, currency, labelConfig,
     assetTagPrefix, updateCheck, zimmetOcr, ticketingEnabled, companyTemplates,
   } = req.body || {};
+  if(req.body?.renewalsEnabled!==undefined && req.user.role!=='Owner')throw HttpError.forbidden('Owner required');
   const saved = await settingsService.saveSettings({
+    renewalsEnabled:req.body?.renewalsEnabled,
     companyName, companyLogo, companyAddress, handoverTerms, defaultLocation, documentStorage,
     handoverTemplate, handoverTemplates, defaultTemplateId, language, currency, labelConfig,
     assetTagPrefix, updateCheck, zimmetOcr, ticketingEnabled, companyTemplates,

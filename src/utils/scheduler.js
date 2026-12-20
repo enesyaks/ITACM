@@ -58,6 +58,7 @@ function start() {
       .then(()=>require('../providers/postgres/verificationMail').drain())
       .catch(err => console.warn('[verification mail]',err.message));
     ticks += 1;
+    if(ticks%60===1)require('../providers/postgres/lifecycle').remind().catch(()=>console.warn('[scheduler] loan reminder failed'));
     if (ticks === 1 || ticks % 5 === 0) {
       require('../providers/postgres/verificationService').remind(null)
         .catch(err => console.warn('[receipt reminder]',err.message));

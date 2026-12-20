@@ -358,6 +358,7 @@ Views.assets = async function (el, params = {}) {
       scopeTitle,
       scopeSubtitle,
       `
+      ${lifeButton()}
       ${(Auth.canIam('asset', 'import'))
         ? `<button class="btn btn-outline" id="asset-import"><span class="ms">upload_file</span> ${esc(t('common.importExcel'))}</button>` : ''}
       ${Auth.canIam('asset', 'export')
@@ -568,6 +569,7 @@ Views.assets = async function (el, params = {}) {
     location: (vals) => rerender({ location: vals.join(','), page: 1 }),
     companyId: (vals) => rerender({ companyId: vals.join(','), page: 1 }),
   });
+  el.querySelector('[data-life-open]')?.addEventListener('click',()=>openLife(()=>rerender({})));
   cols.mountGear($('#asset-filters', el));
   if (canCreate) {
     $('#asset-new', el)?.addEventListener('click', () => assetForm(null, () => rerender({})));

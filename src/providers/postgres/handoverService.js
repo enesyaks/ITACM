@@ -14,7 +14,7 @@ const { HttpError } = require('../../utils/httpError');
 
 const MAX_BASKET_SIZE = 100;
 
-async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3, documentType = 'single', items = [], lines = [], templateId = null }, itUser, opts = {}) {
+async function executeHandover({ employeeId, loanDue=null,repairId=null, deliveryMode='form', reminderDays=3, documentType = 'single', items = [], lines = [], templateId = null }, itUser, opts = {}) {
   const allowReservedForEmployeeId = opts.allowReservedForEmployeeId || null;
   if (!employeeId || !isUuid(employeeId)) throw HttpError.badRequest('A valid employeeId is required');
   if (!['single', 'separate', 'per_company'].includes(documentType)) {
@@ -35,6 +35,7 @@ async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3
     throw HttpError.badRequest(`Basket exceeds the maximum of ${MAX_BASKET_SIZE} items`);
   }
 
+  if(loanDue && (lineItems.length||!assetItems.length))throw HttpError.badRequest('Temporary loans require hardware only');
   const assetIds = assetItems.map((i) => i.assetId);
   if (new Set(assetIds).size !== assetIds.length) {
     throw HttpError.badRequest('Duplicate assets in the basket');
@@ -79,6 +80,8 @@ async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3
         'SELECT * FROM assets WHERE id = ANY($1::uuid[]) FOR UPDATE',
         [assetIds]
       );
+      const blocked=await t.query(`SELECT asset_id FROM loan_slots WHERE asset_id=ANY($1) AND cancelled_by IS NULL AND ends>=current_date UNION SELECT asset_id FROM asset_wipes WHERE asset_id=ANY($1) AND state NOT IN ('closed','cancelled')`,[assetIds]);
+      if(blocked.rowCount)throw HttpError.conflict('Rezervasyon veya imha süreci var / Equipment reserved or pending disposal');
       assetRes.rows.forEach((a) => byAsset.set(a.id, a));
       for (const item of assetItems) {
         const asset = byAsset.get(item.assetId);
@@ -191,7 +194,7 @@ async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3
         category: a.category,
         serialNumber: a.serial_number,
         macAddress: a.mac_ethernet || a.mac_wifi || null,
-        conditionNote: item.conditionNote || '',
+        conditionNote: (loanDue?'İade / Due '+loanDue+' · ':'')+(item.conditionNote || ''),
         ...ownerOf(a.company_id),
       };
     });
@@ -290,6 +293,7 @@ async function executeHandover({ employeeId, deliveryMode='form', reminderDays=3
        headerCompanyId, branding ? JSON.stringify(branding) : null, deliveryMode,digital ? reminderDays : null]
     );
 
+    if(loanDue)await require('./lifecycle').loan(t,handoverRes.rows[0].id,employee.id,assetIds,loanDue,repairId);
     if (digital) await t.query(`INSERT INTO notifications(user_id,type,title,link)
       SELECT id,'handover','Zimmet teslim onayı · Confirm receipt','#/zimmetlerim'
       FROM users WHERE status='Active' AND lower(email)=(SELECT lower(email) FROM employees WHERE id=$1)`,[employee.id]);

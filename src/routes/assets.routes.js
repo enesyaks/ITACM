@@ -7,6 +7,30 @@ const { redactCosts, gateCostWrite } = require('../utils/financialAccess');
 const { query: dbQuery } = require('../providers/postgres/pool');
 
 router.use(authenticate);
+const lifecycle=require('../providers/postgres/lifecycle');
+const lifecycleAccess=(req,res,next)=>{
+ if(req.user.role!=='Owner' && (req.user.role!=='Admin'||(req.user.permissionGroupId&&req.user.permissionGroupId!==permissionService.SYSTEM_GROUPS.ADMIN)||Object.keys(req.user.customConstraints||{}).length))return next(HttpError.forbidden('Lifecycle manager required'));
+ res.set('Cache-Control','no-store');next();
+};
+router.get('/renewals',lifecycleAccess,asyncHandler(async(req,res)=>res.json({success:true,data:await lifecycle.list(req.user,true)})));
+router.post('/renewals',lifecycleAccess,asyncHandler(async(req,res)=>{
+ await lifecycle.change({action:'price',id:req.body?.id,price:req.body?.price},req.user);
+ res.json({success:true,data:{ok:true}})
+}));
+router.get('/lifecycle',lifecycleAccess,asyncHandler(async(req,res)=>res.json({success:true,data:await lifecycle.list(req.user)})));
+router.post('/lifecycle',lifecycleAccess,require('express').json({limit:'12mb'}),asyncHandler(async(req,res)=>{
+ if(req.body?.action==='price')throw HttpError.notFound('Unknown action');
+ if(req.body?.action==='return' && !(await permissionService.checkPermission(req.user,'asset','unassign',{})))throw HttpError.forbidden('Return permission required');
+ await lifecycle.change(req.body||{},req.user);
+ res.json({success:true,data:{ok:true}})
+}));
+router.get('/lifecycle/:id/pdf',lifecycleAccess,asyncHandler(async(req,res)=>res.json({success:true,data:{body:await lifecycle.certificate(req.params.id)}})));
+router.get('/lifecycle/:id',lifecycleAccess,asyncHandler(async(req,res)=>{
+ const {rows:[file]}=await dbQuery("SELECT mime,evidence FROM asset_wipes WHERE id=$1 AND evidence IS NOT NULL",[req.params.id]);
+ if(!file)throw HttpError.notFound('Evidence missing');
+ res.json({success:true,data:{mime:file.mime,body:file.evidence.toString('base64')}})
+}));
+
 
 /**
  * Disposing of hardware (sell / scrap) is the one asset edit that can require

@@ -123,6 +123,11 @@ Views.handover = async function (el) {
           <button type="button" hidden class="btn btn-outline" id="ho-hire"><span class="ms">person_add</span> ${esc(t('vf.hire'))}</button>
         </div>
         <div class="basket-body" id="ho-basket-items"></div>
+        <div class="life-loan">
+        <label><input type="checkbox" id="loan-on"> <span class="ms">event_repeat</span> ${t('lc.temporary')}</label>
+        <div hidden id="loan-options"><label>${t('lc.due')}<input class="input" type="date" min="${todayISO()}" id="loan-date"></label>
+        <select class="input" id="loan-repair" hidden><option value="">${t('lc.repair')}</option></select></div>
+        </div>
         <div class="vf-mode">
           <label><input type="radio" name="deliveryMode" value="form" checked><span class="ms">print</span>${esc(t('vf.paper'))}</label>
           <label><input type="radio" name="deliveryMode" value="digital"><span class="ms">verified_user</span>${esc(t('vf.digital'))}</label>
@@ -551,6 +556,14 @@ Views.handover = async function (el) {
   el.querySelectorAll('[data-print]').forEach((b) => b.addEventListener('click', async () => {
     printHandover(await api('/handovers/' + b.dataset.print));
   }));
+  const loan=$('#loan-on',el),due=$('#loan-date',el),repair=$('#loan-repair',el);
+  loan.onchange=async()=>{
+    $('#loan-options',el).hidden=!loan.checked;
+    if(loan.checked && repair.hidden && Auth.canIamOp('maintenance','read')){
+      try{for(const m of await api('/maintenance'))if(!m.returnDate)repair.add(new Option(m.assetTag+' · '+m.serviceCompany,m.id));
+      repair.hidden=repair.length<2}catch(err){toast(err.message,'error')}
+    }
+  };
   const submit=$('#ho-submit',el);
   const printLabel=submit.innerHTML;
   let digital=false;
@@ -570,9 +583,10 @@ Views.handover = async function (el) {
     const tplSel = $('#ho-tpl-select', el);
     const templateId = tplSel?.value || null;
     try {
+      if(loan.checked&&(!due.value||!due.checkValidity()||lines.length)){submit.disabled=false;return toast(t('lc.invalid'),'error');}
       const receipt = await api('/handovers', {
         method: 'POST',
-        body: { employeeId: state.emp, documentType: digital?'single':state.docType, items, lines,
+        body: { loanDue:loan.checked?due.value:null,repairId:loan.checked?repair.value:null,employeeId: state.emp, documentType: digital?'single':state.docType, items, lines,
           deliveryMode:digital?'digital':'form',reminderDays:Number(days.value),templateId:digital?null:templateId },
       });
       const bits = [];
@@ -588,7 +602,7 @@ Views.handover = async function (el) {
     } catch (err) {
       renderBasket();
       const detail = Array.isArray(err.details) ? ' — ' + err.details.map((d) => `${d.assetTag || d.phoneNumber || d.assetId || d.lineId}: ${d.reason}`).join('; ') : '';
-      toast(err.message + detail, 'error');
+      toast(lifecycleMessage(err.message) + detail, 'error');
     }
   });
 

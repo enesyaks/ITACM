@@ -4,6 +4,14 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.23.0] — 2026-12-20
+
+- Set a return date in the handover basket and optionally link an open repair. Overdue equipment stays assigned until returned.
+- Reserve shared equipment for a date range. Release the booking before handover.
+- Request disposal approval, attach evidence, collect independent verification and download a PDF record. The evidence requirement for sales and scrapping is opt-in.
+- Localize lifecycle screens in 12 languages. Disposal certificates use a bilingual Turkish/English format.
+- Add an optional Owner-only refresh budget, disabled by default. Apply database migration 125.
+
 ## [1.22.0] — 2026-12-20
 
 - Limit employee imports to direct members of mapped Entra groups. Keep AD/LDAP and local sign-in available.
