@@ -62,6 +62,7 @@ function renderAssetsSkeletonShell(el) {
 }
 
 Views.assets = async function (el, params = {}) {
+  const viewGeneration = el.dataset.navGen;
   const canPurchase = Auth.canIam('dashboard','read') && Auth.canIam('procurement','manage');
   if (params.purchases==='1' && canPurchase) return Views.purchases(el, params);
   if (isStaleView(el)) return;
@@ -72,6 +73,7 @@ Views.assets = async function (el, params = {}) {
   // The company list decides whether the Company column and filter appear at
   // all, so it has to resolve before the columns are composed.
   await Companies.load().catch(() => {});
+  if (el.dataset.navGen !== viewGeneration) return;
   const canCreate = Auth.canIam('asset', 'create');
   const canUpdate = Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage');
   const canUnassign = Auth.canIam('asset', 'unassign') || Auth.canIam('asset', 'manage');
@@ -170,7 +172,7 @@ Views.assets = async function (el, params = {}) {
   const statusPill = forcedStatuses
     ? `<span class="pill pill-emerald">${esc(t('common.status'))}: ${esc(forcedStatuses.map(statusLabel).join(' / '))}</span>`
     : null;
-  if (isStaleView(el)) return;
+  if (el.dataset.navGen !== viewGeneration || isStaleView(el)) return;
   const a = stats.assets;
 
   if (useLifecycle) {
@@ -365,7 +367,7 @@ Views.assets = async function (el, params = {}) {
       ${(Auth.canIam('asset', 'import'))
         ? `<button class="btn btn-outline" id="asset-import"><span class="ms">upload_file</span> ${esc(t('common.importExcel'))}</button>` : ''}
       ${Auth.canIam('asset', 'export')
-        ? `<button class="btn btn-outline" id="asset-export"><span class="ms">download</span> ${esc(t('common.export'))}</button>` : ''}
+        ? `<button class="btn btn-outline" id="asset-export"><span class="ms">download</span> <span data-export-label></span></button>` : ''}
       ${canCreate
         ? `<button class="btn btn-primary" id="asset-new"><span class="ms">add</span> ${esc(t('common.addNewAsset'))}</button>` : ''}
     `)}
@@ -490,7 +492,7 @@ Views.assets = async function (el, params = {}) {
   bindResultsSelection();
 
   const rerender = (p) => {
-    if (isStaleView(el)) return;
+    if (el.dataset.navGen !== viewGeneration || isStaleView(el)) return;
     // Paint ghost rows over the current results before the (async) refetch so
     // the change reads as a deliberate load, not a full-page refresh flash.
     showAssetsSkeleton(el);
@@ -507,6 +509,17 @@ Views.assets = async function (el, params = {}) {
   // search box mounted. A full re-render would rebuild the input and — on mobile —
   // close the keyboard on every keystroke (programmatic focus can't reopen it).
   let searchGeneration = 0;
+  let exportQuery = q;
+  const expBtn = $('#asset-export', el);
+  const searchInput = $('#asset-search', el);
+  let exporting = false;
+  const matchesSearch = () => (searchInput?.value.trim() || '') === (exportQuery.get('search') || '').trim();
+  function updateExport() {
+    if (!expBtn) return;
+    expBtn.disabled = exporting || !total || !matchesSearch();
+    expBtn.querySelector('[data-export-label]').textContent = t('hw.exportAll').replace('{n}', total);
+  }
+  updateExport();
   async function refreshResults(searchVal) {
     const searchId = ++searchGeneration;
     const navId = el.dataset.navGen;
@@ -524,6 +537,7 @@ Views.assets = async function (el, params = {}) {
 
     showAssetsSkeleton(el);
     // Keep company, status, location, sort and category identical to the initial load.
+    if (expBtn) expBtn.disabled = true;
     const rq = new URLSearchParams(q);
     if (nextSearch) rq.set('search', nextSearch); else rq.delete('search');
     if (!useLifecycle) rq.set('offset', '0');
@@ -540,10 +554,14 @@ Views.assets = async function (el, params = {}) {
         if (slotEl) slotEl.innerHTML = resultsCardHTML();
         bindResultsSelection();
       }
+      // Keep the last successful filter available for a retry.
+      params.search = exportQuery.get('search') || '';
+      updateExport();
       toast((err && err.message) || 'Search failed', 'error');
       return;
     }
     if (searchId !== searchGeneration || navId !== el.dataset.navGen || isStaleView(el)) return;
+    exportQuery = rq;
     items = res.items || [];
     total = res.total;
     if (useLifecycle) {
@@ -555,6 +573,7 @@ Views.assets = async function (el, params = {}) {
       total = items.length;
       items = sortHwItems(items, sortKey, sortOrder);
     }
+    updateExport();
     selected.clear();
     const slot = $('#asset-results', el);
     if (slot) slot.innerHTML = resultsCardHTML();
@@ -562,7 +581,9 @@ Views.assets = async function (el, params = {}) {
     renderBulkBar();
   }
 
-  bindDebouncedSearch($('#asset-search', el), {
+  searchInput?.addEventListener('input', updateExport);
+  bindDebouncedSearch(searchInput, {
+    inPlace: true,
     getValue: () => params.search || '',
     apply: (search) => { refreshResults(search); },
   });
@@ -582,14 +603,32 @@ Views.assets = async function (el, params = {}) {
   if ($('#asset-import', el)) {
     $('#asset-import', el).addEventListener('click', () => showImportModal(() => rerender({})));
   }
-  const expBtn = $('#asset-export', el);
   if (expBtn) {
-    expBtn.addEventListener('click', () => {
+    expBtn.addEventListener('click', async () => {
       if (!Auth.canIam('asset', 'export')) {
         toast(t('common.forbidden') || 'You do not have permission to export', 'error');
         return;
       }
-      exportCsv(items, cols);
+      const generation = searchGeneration;
+      const query = new URLSearchParams(exportQuery);
+      query.delete('limit');
+      query.delete('offset');
+      exporting = true;
+      updateExport();
+      try {
+        // Lifecycle filters are applied locally to a complete inventory.
+        const rows = useLifecycle ? items : await fetchInventoryPages('/assets?' + query);
+        if (generation !== searchGeneration || !expBtn.isConnected || !matchesSearch()) return;
+        if (rows.length !== total || new Set(rows.map(row => row.id)).size !== rows.length) {
+          throw new Error(t('hw.exportChanged'));
+        }
+        exportCsv(rows, cols);
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        exporting = false;
+        updateExport();
+      }
     });
   }
   const clearAll = $('#clear-all', el);
@@ -686,8 +725,9 @@ function exportCsv(items, cols) {
   const csv = '﻿' + [table.head, ...table.rows].map((r) => r.map(csvEsc).join(',')).join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = 'hardware-inventory.csv';
+  a.download = `hardware-inventory-${items.length}.csv`;
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /**
@@ -1360,22 +1400,19 @@ async function assetForm(asset, done) {
         suggest();
       }());
 
+      const selectedLicenses = new Set(asset?.licenseIds || asset?.relatedLicenses?.map(l => l.id)
+        || (asset?.relatedLicense?.id ? [asset.relatedLicense.id] : asset?.licenseId ? [asset.licenseId] : []));
       api('/licenses').then((lics) => {
         const box = $('#af-licenses', overlay);
         const countEl = $('#af-lic-count', overlay);
         const qInp = $('#af-lic-q', overlay);
         if (!box) return;
-        const all = lics || [];
-        const cur = new Set(
-          (asset && asset.licenseIds) ||
-          (asset && asset.relatedLicenses && asset.relatedLicenses.map((l) => l.id)) ||
-          (asset && asset.relatedLicense && asset.relatedLicense.id ? [asset.relatedLicense.id] : []) ||
-          (asset && asset.licenseId ? [asset.licenseId] : [])
-        );
+        const cur = selectedLicenses;
+        const all = (lics || []).filter(l => cur.has(l.id) || !['expired', 'cancelled'].includes(l.lifecycle));
 
         function updateCount() {
           if (!countEl) return;
-          const n = box.querySelectorAll('input[name="licenseIds"]:checked').length;
+          const n = cur.size;
           countEl.textContent = n ? ` · ${n} selected` : '';
         }
 
@@ -1583,7 +1620,7 @@ async function assetForm(asset, done) {
           },
           notes: f.notes ? f.notes.value : '',
           licenseIds: allowed.includes('relatedLicense')
-            ? [...overlay.querySelectorAll('input[name="licenseIds"]:checked')].map((c) => c.value)
+            ? [...selectedLicenses]
             : [],
           responsibleEmployeeId: allowed.includes('responsible') && responsiblePicker
             ? responsiblePicker.getId()

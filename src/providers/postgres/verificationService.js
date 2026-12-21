@@ -265,7 +265,7 @@ async function remind(id,scope=null,channel='both') {
 // Only show the receipt for the current custody period, even after a return
 // and a new manual assignment to the same person.
 async function currentReceipts(employeeId){
-  const {rows}=await query(`WITH entries AS (
+  const {rows}=await query({ name: 'itacm-current-receipts', text: `WITH entries AS (
     SELECT h.*,x->>'assetId' AS device,x->>'lineId' AS line
     FROM receipt_units h CROSS JOIN LATERAL jsonb_array_elements(h.items) x
     WHERE h.employee_id=$1 AND h.delivery_mode='digital'
@@ -279,24 +279,24 @@ async function currentReceipts(employeeId){
     OR (EXISTS(SELECT FROM mobile_lines l WHERE l.id::text=line AND l.current_employee_id=$1)
       AND NOT EXISTS(SELECT FROM mobile_line_history lh WHERE lh.line_id::text=line
         AND lh.action_type='line_assigned' AND lh.timestamp>h.transaction_date))
-    ORDER BY coalesce(device,line),h.transaction_date DESC`,[employeeId]);
+    ORDER BY coalesce(device,line),h.transaction_date DESC`, values: [employeeId] });
   return rows;
 }
 
 async function mine(user) {
   return withTransaction(async c => {
     const e = await employee(c,user);
-    const receipts = await c.query(`SELECT id,receipt_id,transaction_date,items FROM receipt_units WHERE ${eligible} ORDER BY transaction_date DESC`,[e.id]);
-    const checks = await c.query(`SELECT i.id,i.label,i.kind,r.due,CASE WHEN i.kind='license_manager' THEN holder.full_name END AS holder
+    const receipts = await c.query({ name: 'itacm-receipt-inbox', text: `SELECT id,receipt_id,transaction_date,items FROM receipt_units WHERE ${eligible} ORDER BY transaction_date DESC`, values: [e.id] });
+    const checks = await c.query({ name: 'itacm-verification-checks', text: `SELECT i.id,i.label,i.kind,r.due,CASE WHEN i.kind='license_manager' THEN holder.full_name END AS holder
       FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN employees holder ON holder.id=i.employee_id
-      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND (i.reviewer_id IS NULL OR ${currentSeat}) AND i.result IS NULL AND r.due>now() ORDER BY r.due,i.label`,[e.id]);
-    const history = await c.query(`SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label,false AS team FROM receipt_units
+      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND (i.reviewer_id IS NULL OR ${currentSeat}) AND i.result IS NULL AND r.due>now() ORDER BY r.due,i.label`, values: [e.id] });
+    const history = await c.query({ name: 'itacm-verification-history', text: `SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label,false AS team FROM receipt_units
       WHERE employee_id=$1 AND (ack_at IS NOT NULL OR disputed_at IS NOT NULL)
       UNION ALL SELECT h.receipt_id,(d->>'at')::timestamptz,'dispute',coalesce(h.items->0->>'phoneNumber',h.items->0->>'assetTag'),false
         FROM receipt_units h CROSS JOIN LATERAL jsonb_array_elements(h.dispute_log) d WHERE h.employee_id=$1
       UNION ALL SELECT i.id,i.answered,i.result,CASE WHEN i.kind='license_manager' THEN concat_ws(' · ',h.full_name,i.label) ELSE i.label END,i.kind='license_manager'
       FROM verification_items i LEFT JOIN employees h ON h.id=i.employee_id
-      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND i.response_user=$2 ORDER BY at DESC LIMIT 20`,[e.id,user.uid]);
+      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND i.response_user=$2 ORDER BY at DESC LIMIT 20`, values: [e.id,user.uid] });
     return { receipts: receipts.rows.map(r=>({id:r.id,receiptId:r.receipt_id,date:r.transaction_date,labels:r.items.map(i=>[i.assetTag || i.phoneNumber,i.brand,i.model,i.serialNumber,i.conditionNote].filter(Boolean).join(' · '))})), checks:checks.rows, history:history.rows };
   });
 }

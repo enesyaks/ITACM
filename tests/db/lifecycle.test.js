@@ -5,6 +5,7 @@ test(
   'Loans, physical return and two-person disposal',
   db.skipReason ? { skip: db.skipReason } : {},
   async (t) => {
+    t.mock.method(require('../../src/utils/uploadScanner'), 'scanBuffer', async () => {});
     await db.setup();
     t.after(() => db.teardown());
     const root = '../../src/providers/postgres/',

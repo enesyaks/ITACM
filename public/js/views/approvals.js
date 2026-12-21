@@ -263,6 +263,11 @@ Views.approvals = async function (el, params = {}) {
     await load();
   } catch (err) {
     if (el.dataset.navGen!==generation) return;
-    el.innerHTML = `<div class="card card-pad"><div class="form-error">${esc(err.message)}</div></div>`;
+    el.innerHTML = `<div class="card card-pad"><div role="alert" class="form-error">${esc(err.message)}</div>
+      <button type="button" class="btn btn-outline" data-retry>${esc(t('error.retry'))}</button></div>`;
+    el.querySelector('[data-retry]').onclick = e => {
+      e.currentTarget.disabled = true;
+      Views.approvals(el, params);
+    };
   }
 };

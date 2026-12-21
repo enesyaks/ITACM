@@ -39,7 +39,7 @@ Views.consumables = async function (el) {
   const gauge = (c) => {
     const min = Number(c.minimumStockAlertLevel) || 0;
     const stock = Number(c.totalStock) || 0;
-    const short = stock <= min;
+    const short = isShort(c);
     return `<span class="con-gauge${short ? ' is-short' : ''}${min > 0 ? '' : ' no-min'}"
         style="--fill:${fillPct(stock, min).toFixed(1)}%;--min:${MIN_AT}%"
         role="img" aria-label="${esc(min > 0
@@ -54,8 +54,8 @@ Views.consumables = async function (el) {
   const row = (c) => {
     const min = Number(c.minimumStockAlertLevel) || 0;
     const stock = Number(c.totalStock) || 0;
-    const short = stock <= min;
-    return `<div class="con-row${short ? ' is-short' : ''}" data-group="${isShort(c)?'low':'ok'}" data-find="${esc([c.itemName,c.companyName].join(' ').toLowerCase())}"  data-id="${esc(c.id)}">
+    const short = isShort(c);
+    return `<div class="con-row${short ? ' is-short' : ''}" data-group="${short ? 'low' : stock === 0 ? 'empty' : 'ok'}" data-find="${esc([c.itemName,c.companyName].join(' ').toLowerCase())}"  data-id="${esc(c.id)}">
       <span class="con-name">${esc(c.itemName)}${showCo && c.companyName ? `<span class="con-co">${esc(c.companyName)}</span>` : ''}</span>
       ${gauge(c)}
       <span class="con-min">${min > 0 ? esc(t('con.minShort').replace('{n}', min)) : esc(t('con.noMin'))}</span>
@@ -75,17 +75,18 @@ Views.consumables = async function (el) {
   };
 
   const byName = (a, b) => a.itemName.localeCompare(b.itemName, 'tr');
-  const isShort = c=>Number(c.totalStock)<=Number(c.minimumStockAlertLevel||0);
+  const isShort = c => c.lowStock;
+  const emptyItems = items.filter(c => !isShort(c) && c.totalStock === 0).sort(byName);
   // Shortest against its own threshold first: that is the order somebody orders in.
   const shortItems = items.filter(isShort)
     .sort((a, b) => (a.totalStock / (Number(a.minimumStockAlertLevel)||1)) - (b.totalStock / (Number(b.minimumStockAlertLevel)||1)));
-  const restItems = items.filter((c) => !isShort(c)).sort(byName);
+  const restItems = items.filter((c) => !isShort(c) && c.totalStock > 0).sort(byName);
 
   el.innerHTML = `<div class="con-work">
     ${pageHead('con.pageTitle', 'con.pageSub', `
       <input type="search" id="con-find" class="con-find" placeholder="${esc(t('con.findPh'))}" aria-label="${esc(t('con.findPh'))}">
       ${canCreate ? `<button class="btn btn-primary" id="con-new"><span class="ms">add</span> ${esc(t('con.newItem'))}</button>` : ''}`)}
-    ${operationFilters([['all','inventory_2','ops.all',items.length],['low','production_quantity_limits','con.lowStock',shortItems.length],['ok','check_circle','con.stockedTitle',restItems.length]],filter)}
+    ${operationFilters([['all','inventory_2','ops.all',items.length],['low','production_quantity_limits','con.lowStock',shortItems.length],['empty','inventory','con.emptyStock',emptyItems.length],['ok','check_circle','con.stockedTitle',restItems.length]],filter)}
     ${items.length === 0 ? `
       <div class="card card-pad con-empty">
         <p>${esc(t('con.noItems'))}</p>
@@ -95,7 +96,11 @@ Views.consumables = async function (el) {
         <h2 class="con-h">${esc(t('con.orderTitle').replace('{n}', shortItems.length))}</h2>
         <p class="con-h-sub">${esc(t('con.orderSub'))}</p>
         <div class="con-list">${shortItems.map(row).join('')}</div>
-      </section>` : `<p class="con-allgood">${esc(t('con.allStocked'))}</p>`}
+      </section>` : emptyItems.length ? '' : `<p class="con-allgood">${esc(t('con.allStocked'))}</p>`}
+      ${emptyItems.length ? `<section class="con-block">
+        <h2 class="con-h">${esc(t('con.emptyStock'))}</h2>
+        <div class="con-list">${emptyItems.map(row).join('')}</div>
+      </section>` : ''}
       ${restItems.length ? `<section class="con-block">
         <h2 class="con-h">${esc(t('con.stockedTitle'))}</h2>
         <div class="con-list">${restItems.map(row).join('')}</div>
@@ -127,9 +132,9 @@ Views.consumables = async function (el) {
     const openNew = () => formModal({
       title: t('con.newConsumable'),
       fields: [
-        { name: 'itemName', label: `${t('con.itemName')} *`, required: true, full: true },
-        { name: 'totalStock', label: t('con.initialStock'), type: 'number', value: 0 },
-        { name: 'minimumStockAlertLevel', label: t('con.minAlert'), type: 'number', value: 0 },
+        { name: 'itemName', nonBlank: true, label: `${t('con.itemName')} *`, required: true, full: true },
+        { name: 'totalStock', min: 0, step: 1, label: t('con.initialStock'), type: 'number', value: 0 },
+        { name: 'minimumStockAlertLevel', min: 0, step: 1, label: t('con.minAlert'), type: 'number', value: 0 },
         // Stock is kept per entity so each company's consumption reports alone.
         ...(Companies.isMulti() ? [{
           name: 'companyId', label: t('co.field'), type: 'select', full: true,
@@ -156,17 +161,19 @@ Views.consumables = async function (el) {
         formModal({
           title: 'con.editTitle',
           fields: [
-            { name: 'itemName', label: `${t('con.itemName')} *`, required: true, full: true, value: c.itemName },
-            { name: 'totalStock', label: t('con.colStock'), type: 'number', value: c.totalStock },
-            { name: 'minimumStockAlertLevel', label: t('con.minAlert'), type: 'number', value: c.minimumStockAlertLevel },
+            { name: 'itemName', nonBlank: true, label: `${t('con.itemName')} *`, required: true, full: true, value: c.itemName },
+            { name: 'totalStock', min: 0, step: 1, label: t('con.colStock'), type: 'number', value: c.totalStock },
+            { name: 'minimumStockAlertLevel', min: 0, step: 1, label: t('con.minAlert'), type: 'number', value: c.minimumStockAlertLevel },
           ],
           async onSubmit(d) {
             await api(`/consumables/${c.id}`, {
               method: 'PATCH',
               body: {
                 itemName: d.itemName,
-                totalStock: Number(d.totalStock),
-                minimumStockAlertLevel: Number(d.minimumStockAlertLevel),
+                totalStock: d.totalStock,
+                expectedStock: c.totalStock,
+                editVersion: c.editVersion,
+                minimumStockAlertLevel: d.minimumStockAlertLevel,
               },
             });
             toast(t('con.updated'), 'success');

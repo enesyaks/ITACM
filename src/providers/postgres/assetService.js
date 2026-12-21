@@ -127,7 +127,8 @@ async function assertLicensesExist(client, ids) {
   if (!ids.length) return;
   const q = client && client.query ? client : { query };
   const { rows } = await q.query(
-    'SELECT id FROM licenses WHERE id = ANY($1::uuid[])',
+    // Lock all pools in one order, compatible with the asset's foreign-key lock.
+    'SELECT id FROM licenses WHERE id = ANY($1::uuid[])' + (client ? ' ORDER BY id FOR NO KEY UPDATE' : ''),
     [ids]
   );
   if (rows.length !== ids.length) {
@@ -139,10 +140,12 @@ async function assertLicensesExist(client, ids) {
 async function syncAssetLicenses(client, assetId, licenseIds) {
   const { assertCanLinkAsset } = require('./licenseService');
   await assertLicensesExist(client, licenseIds);
-  // Drop this asset's links first so re-linking the same licenses doesn't
-  // count against seat capacity, then enforce pool size for each new link.
-  await client.query('DELETE FROM asset_licenses WHERE asset_id = $1', [assetId]);
+  // Existing assignments can remain after expiry. Only new links consume seats.
+  await client.query('DELETE FROM asset_licenses WHERE asset_id = $1 AND NOT (license_id = ANY($2::uuid[]))', [assetId, licenseIds]);
+  const existing = await client.query('SELECT license_id FROM asset_licenses WHERE asset_id = $1', [assetId]);
+  const retained = new Set(existing.rows.map(row => row.license_id));
   for (const lid of licenseIds) {
+    if (retained.has(lid)) continue;
     await assertCanLinkAsset(client, lid, { excludeAssetId: assetId });
     await client.query(
       'INSERT INTO asset_licenses (asset_id, license_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',

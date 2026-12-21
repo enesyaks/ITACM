@@ -195,7 +195,7 @@ Views.network = async function (el, params = {}) {
         mandatory: true,
         render: (x) => {
           const placed = !!(x.location && x.responsibleEmployee);
-          return `${placed ? `<span class="pill pill-emerald">${esc(t('network.atSite'))}</span>` : `<span class="pill pill-amber">${esc(t('network.unplaced'))}</span>`}<div class="cell-sub">${esc(x.status)}</div>`;
+          return `${placed ? `<span class="pill pill-emerald">${esc(t('network.atSite'))}</span>` : `<span class="pill pill-amber">${esc(t('network.unplaced'))}</span>`}<div class="cell-sub">${esc(statusLabel(x.status))}</div>`;
         },
         csv: (x) => x.status || '' },
     ],

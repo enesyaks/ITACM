@@ -61,13 +61,16 @@ router.put('/notifications/preferences',asyncHandler(async(req,res)=>{
   res.json({success:true,data:true});
 }));
 router.get('/notifications', asyncHandler(async (req, res) => {
-  const [items, unread, prefs] = await Promise.all([
+  const [items, meta] = await Promise.all([
     inappService.listForUser(req.user.uid, { type:req.query.type?String(req.query.type):null,limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
-    inappService.unreadCount(req.user.uid),
-    query(`SELECT muted FROM inbox_preferences WHERE user_id=$1`,[req.user.uid]),
+    query(`SELECT
+      (SELECT count(*)::int FROM notifications WHERE user_id=$1 AND read_at IS NULL) AS unread,
+      (SELECT muted FROM inbox_preferences WHERE user_id=$1) AS muted,
+      CASE WHEN $2 THEN ARRAY[]::text[] ELSE ARRAY(SELECT DISTINCT type FROM notifications WHERE user_id=$1 ORDER BY type) END AS types`,
+      [req.user.uid, req.query.limit === '1']),
   ]);
-  res.json({ success: true, data: { items, unread, muted:prefs.rows[0]?.muted||[],
-    types:req.query.limit==='1'?[]:(await query('SELECT DISTINCT type FROM notifications WHERE user_id=$1 ORDER BY type',[req.user.uid])).rows.map(r=>r.type) } });
+  const { unread, muted, types } = meta.rows[0];
+  res.json({ success: true, data: { items, unread, muted: muted || [], types } });
 }));
 router.post('/notifications/read-all', asyncHandler(async (req, res) => {
   res.json({ success: true, data: await inappService.markAllRead(req.user.uid) });
@@ -89,8 +92,7 @@ router.post('/loans/:id/extend',asyncHandler(async(req,res)=>{
 
 /* --- Self-service tickets: a user's OWN service-desk tickets (module-gated). --- */
 const requireTicketing = asyncHandler(async (req, res, next) => {
-  const s = await settingsService.getSettings();
-  if (!s.ticketingEnabled) throw HttpError.notFound('The service desk module is not enabled');
+  if (!await settingsService.isTicketingEnabled()) throw HttpError.notFound('The service desk module is not enabled');
   next();
 });
 
@@ -126,7 +128,7 @@ router.get('/tickets/:id/documents', requireTicketing, asyncHandler(async (req, 
 }));
 router.post('/tickets/:id/documents', requireTicketing, express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
   const ticket = await ticketService.getMyTicket(req.params.id, req.user);
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const saved = await documentService.saveTicketDoc({
     ticketId: ticket.id, filename, mime, buffer,
     uploadedBy: req.user.uid, uploadedByName: req.user.username || req.user.email,

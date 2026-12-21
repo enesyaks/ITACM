@@ -65,6 +65,8 @@ const config = {
    */
   security: {
     apiRateLimit: Number(trimmedEnv('API_RATE_LIMIT')) || 1000,
+    officeCidrs: trimmedEnv('OFFICE_API_CIDRS').split(',').map(s => s.trim()).filter(Boolean),
+    officeRateLimit: Number(trimmedEnv('OFFICE_API_RATE_LIMIT')),
     apiRateWindowMs: (Number(trimmedEnv('API_RATE_WINDOW_SEC')) || 300) * 1000,
     userRateLimit: Number(trimmedEnv('USER_RATE_LIMIT')) || 600,
     userRateWindowMs: (Number(trimmedEnv('USER_RATE_WINDOW_SEC')) || 300) * 1000,

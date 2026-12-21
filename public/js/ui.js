@@ -560,7 +560,8 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
       control = `<textarea name="${esc(f.name)}" placeholder="${esc(f.placeholder || '')}">${val}</textarea>`;
     } else {
       control = `<input type="${f.type || 'text'}" name="${esc(f.name)}" value="${val}"
-        placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''}>`;
+        placeholder="${esc(f.placeholder || '')}" ${f.required ? 'required' : ''} ${f.step ? `step="${f.step}"` : ''}
+        ${f.min != null ? `min="${esc(f.min)}"` : ''} ${f.nonBlank ? 'pattern=".*\\S.*"' : ''}>`;
     }
     return `<div class="form-field ${f.full ? 'full' : ''}"><label>${esc(t(f.label))}</label>${control}</div>`;
   }).join('');
@@ -1060,11 +1061,11 @@ function multiSelectHtml({ id, allLabel, selected, options }) {
  * Debounced list search that survives full-view re-renders (hash navigation).
  * Remember caret before navigate; restore focus after the new input is mounted.
  */
-function bindDebouncedSearch(input, { getValue, apply, delay = 400 } = {}) {
+function bindDebouncedSearch(input, { getValue, apply, delay = 400, inPlace = false } = {}) {
   if (!input) return;
   const foc = window.__itacmSearchFocus;
   const live = window.__itacmSearchLive;
-  if (foc && foc.id === input.id) {
+  if (!inPlace && foc && foc.id === input.id) {
     window.__itacmSearchFocus = null;
     // The re-render rebuilt this input from the committed search value. If the
     // user kept typing while the results were being fetched, those keystrokes
@@ -1095,7 +1096,7 @@ function bindDebouncedSearch(input, { getValue, apply, delay = 400 } = {}) {
   input.addEventListener('input', () => {
     // Mirror the live value on every keystroke so a re-render triggered mid-typing
     // can restore exactly what is in the box, not the older committed value.
-    window.__itacmSearchLive = {
+    if (!inPlace) window.__itacmSearchLive = {
       id: input.id,
       value: input.value,
       pos: input.selectionStart ?? input.value.length,
@@ -1106,7 +1107,7 @@ function bindDebouncedSearch(input, { getValue, apply, delay = 400 } = {}) {
       const next = String(input.value || '').trim();
       const cur = String(typeof getValue === 'function' ? (getValue() || '') : '').trim();
       if (next === cur) return;
-      window.__itacmSearchFocus = {
+      if (!inPlace) window.__itacmSearchFocus = {
         id: input.id,
         pos: input.selectionStart ?? input.value.length,
       };

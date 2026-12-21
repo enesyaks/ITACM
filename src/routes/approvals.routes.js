@@ -1,5 +1,5 @@
 const router = require('express').Router();
-const { authenticate, requireRole, requirePermission, requireAnyPermission } = require('../middleware/auth');
+const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { approvalService, settingsService } = require('../services');
 const { query } = require('../providers/postgres/pool');
@@ -27,7 +27,7 @@ router.get('/config', requirePermission('ticket', 'read'), asyncHandler(async (r
 
 /** PUT /api/approvals/config — turn the workflow on/off + reminder/escalation.
  *  Requires ticket:configure (Owner/Admin bypass). */
-router.put('/config', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.put('/config', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   const cur = await approvalService.getConfig();
   const body = req.body || {};
   const next = {

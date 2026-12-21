@@ -646,13 +646,14 @@ async function appendEmailReply(ticket, parsed, { fromName, fromAddr, bodyText, 
       if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_BYTES) continue;
       const mime = sniffType(buf);
       if (!mime) continue; // not an allowed type — drop it, keep the reply
+      await require('../../utils/uploadScanner').scanBuffer(buf);
       await documentService.saveTicketDoc({
         ticketId: ticket.id, filename: safeFilename(a.filename, mime.split('/')[1] || 'bin'),
         mime, buffer: buf, uploadedByName: String(fromName || fromAddr || 'E-posta').slice(0, 200),
         internal: false, staffOnly: false, commentId,
       });
       attached++;
-    } catch { /* a bad attachment must not lose the reply */ }
+    } catch { console.warn('Inbound attachment skipped during validation or storage'); }
   }
 
   // A requester reply does not satisfy the response SLA, so first_response_at is

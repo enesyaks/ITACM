@@ -73,6 +73,17 @@ function isHrBaseline(resource, action) {
     || (resource === 'dashboard' && action === 'read');
 }
 
+// Ungrouped Helpdesk accounts inherit these switches from the built-in
+// matrix. Keep the legacy defaults for all other operations.
+const deskSwitches = ['report', 'configure', 'workload'];
+function permissionGroupFor(user, resource, action) {
+  if (user.permissionGroupId) return user.permissionGroupId;
+  if (user.role === 'Helpdesk' && resource === 'ticket' && deskSwitches.includes(action)) {
+    return SYSTEM_GROUPS.HELPDESK;
+  }
+  return null;
+}
+
 async function checkPermission(user, resource, action, context = {}) {
   if (!user) return false;
   if (isOwner(user)) return true;
@@ -80,7 +91,7 @@ async function checkPermission(user, resource, action, context = {}) {
   // HR baseline is additive — granted with or without a group.
   if (user.role === 'HR' && isHrBaseline(resource, action)) return true;
 
-  const groupId = user.permissionGroupId;
+  const groupId = permissionGroupFor(user, resource, action);
 
   // Eğer kullanıcı bir izin grubuna bağlı değilse, rol bazlı fallback
   if (!groupId) {
@@ -244,6 +255,7 @@ function checkRoleFallback(user, resource, action) {
       return true;
 
     case 'Helpdesk':
+      if (resource === 'ticket' && deskSwitches.includes(action)) return false;
       // Helpdesk: asset, license, employee, line, consumable, maintenance, handover, onboarding
       // üzerinde create/update/assign yapabilir. General document:* kapalı; zimmet
       // arşivi handover_document:* ile (delete hariç).
@@ -287,7 +299,7 @@ function checkRoleFallback(user, resource, action) {
 async function hasResourceAction(user, resource, action) {
   if (!user) return false;
   if (isOwner(user)) return true;
-  const groupId = user.permissionGroupId;
+  const groupId = permissionGroupFor(user, resource, action);
   if (!groupId) return checkRoleFallback(user, resource, action);
   const { rows } = await query(
     'SELECT 1 FROM permission_entries WHERE group_id = $1 AND resource = $2 AND action = $3 LIMIT 1',
@@ -825,7 +837,20 @@ async function getUserPermissions(user) {
   const groupId = user.permissionGroupId;
   if (!groupId) {
     // Rol bazlı fallback
-    return generateFallbackPermissions(user);
+    const perms = generateFallbackPermissions(user);
+    if (user.role === 'Helpdesk') {
+      const { rows } = await query(
+        `SELECT action, constraint_type, constraint_value FROM permission_entries
+         WHERE group_id=$1 AND resource='ticket' AND action = ANY($2::text[])`,
+        [SYSTEM_GROUPS.HELPDESK, deskSwitches]
+      );
+      for (const row of rows) {
+        if (await evaluateConstraint(row, user, {})) {
+          perms.find(p => p.resource === 'ticket' && p.action === row.action).allowed = true;
+        }
+      }
+    }
+    return perms;
   }
 
   const { rows } = await query(

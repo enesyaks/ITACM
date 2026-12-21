@@ -1,18 +1,5 @@
-/**
- * Upload validation for user-provided documents (handover scans, repair papers).
- *
- * Defends against malicious uploads by:
- *   - verifying the REAL file type from its magic bytes (never trusting the
- *     client-declared MIME, which is trivially spoofable),
- *   - allowing only PDF / PNG / JPEG / WebP,
- *   - enforcing a hard size cap,
- *   - sanitising the filename (strip path separators, control chars, quotes)
- *     so it can't break the Content-Disposition header or carry surprises.
- *
- * Downloads are always served with Content-Disposition: attachment and the
- * global X-Content-Type-Options: nosniff header, so even an allowed image can't
- * be rendered inline as script.
- */
+// File signatures are a preliminary filter. Scan the same bytes we store.
+const scanner = require('./uploadScanner');
 const { HttpError } = require('./httpError');
 
 const MAX_BYTES = 8 * 1024 * 1024; // 8MB
@@ -21,7 +8,7 @@ const EXT = { 'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg',
 /** Detect the true type from the leading bytes; null if not an allowed type. */
 function sniffType(buf) {
   if (!buf || buf.length < 12) return null;
-  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46) return 'application/pdf'; // %PDF
+  if (buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46 && buf[4] === 0x2d) return 'application/pdf'; // %PDF
   if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
       buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return 'image/png';
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
@@ -40,14 +27,17 @@ function safeFilename(name, fallbackExt) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!base) base = `document.${fallbackExt || 'bin'}`;
-  return base.slice(0, 120);
+  base = base.replace(/[\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 120);
+  const ext = String(fallbackExt || 'bin').toLowerCase();
+  if (base.toLowerCase().endsWith('.' + ext)) return base;
+  return base.slice(0, 119 - ext.length) + '.' + ext;
 }
 
 /**
  * Validate a base64 upload. Returns { buffer, mime, filename } with the mime
  * derived from the actual bytes and a sanitised filename, or throws 400.
  */
-function validateUpload({ base64, filename } = {}) {
+async function validateUpload({ base64, filename } = {}) {
   if (!base64) throw HttpError.badRequest('base64 file content is required');
   const buffer = Buffer.from(String(base64).split(',').pop(), 'base64');
   if (!buffer.length) throw HttpError.badRequest('Empty file');
@@ -56,7 +46,18 @@ function validateUpload({ base64, filename } = {}) {
   if (!mime) {
     throw HttpError.badRequest('Unsupported or potentially unsafe file — only PDF, PNG, JPEG or WebP are accepted');
   }
+  await scanner.scanBuffer(buffer);
   return { buffer, mime, filename: safeFilename(filename, EXT[mime]) };
 }
 
-module.exports = { validateUpload, sniffType, safeFilename, MAX_BYTES };
+async function validateLogo(logo) {
+  if (logo == null) return;
+  if (typeof logo !== 'string' || logo.length > 400000) throw HttpError.badRequest('Invalid logo (max ~300KB)');
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(logo);
+  if (!match) throw HttpError.badRequest('Logo must be a PNG, JPEG or WebP data:image URL');
+  const bytes = Buffer.from(match[2], 'base64');
+  if (sniffType(bytes) !== match[1]) throw HttpError.badRequest('Invalid logo content');
+  await scanner.scanBuffer(bytes);
+}
+
+module.exports = { validateLogo, validateUpload, sniffType, safeFilename, MAX_BYTES };

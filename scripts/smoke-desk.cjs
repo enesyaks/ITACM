@@ -27,13 +27,25 @@ async function visit(page, hash) {
   assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname));
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
+    const demoPassword = process.env.SEED_DEMO_PASSWORD || 'Demo123!';
+    const helpdesk = await browser.newPage({ viewport: { width: 1192, height: 739 } });
+    await helpdesk.goto(url.href);
+    await helpdesk.fill('#login-form [name=email]', 'demo.helpdesk@example.com');
+    await helpdesk.fill('#login-form [name=password]', demoPassword);
+    await helpdesk.click('#login-btn');
+    await helpdesk.waitForSelector('.location-ring');
+    await visit(helpdesk, '#/tickets');
+    await helpdesk.waitForSelector('#tk-new');
+    assert.equal(await helpdesk.locator('#tk-report, .desk-config, #team18').count(), 0);
+    assert.ok(await helpdesk.isVisible('#tk-calendar'));
+    await helpdesk.close();
     const p = await browser.newPage({ viewport: { width: 1440, height: 950 } });
     const errors = [];
     p.setDefaultTimeout(8000);
     p.on('pageerror', (err) => errors.push(err.message));
     await p.goto(url.href);
     await p.fill('#login-form [name=email]', 'demo.admin@example.com');
-    await p.fill('#login-form [name=password]', process.env.SEED_DEMO_PASSWORD || 'Demo123!');
+    await p.fill('#login-form [name=password]', demoPassword);
     await p.click('#login-btn');
     await p.waitForSelector('.location-ring');
     await p.addLocatorHandler(p.locator('#obn-due-later'), b=>b.click());
@@ -85,6 +97,7 @@ async function visit(page, hash) {
       return route.continue();
     });
     await visit(p, '#/tickets');
+    assert.equal(await p.locator('#tk-report, .desk-config, #team18').count(), 3);
     const dismiss = () => p.keyboard.press('Escape');
     const settings = async (selector) => {
       await p.click('.desk-config summary');

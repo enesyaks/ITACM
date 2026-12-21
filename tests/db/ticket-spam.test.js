@@ -124,8 +124,7 @@ test('closing a ticket as an advert', db.skipReason ? { skip: db.skipReason } : 
   await t.test('closing an advert is a desk right; blocking a sender is not', async () => {
     // The Helpdesk role is denied the mail integration outright — it cannot even
     // READ the blocklist. Gating this on a TICKET permission opened a side door
-    // into the same state, since ticket:configure is part of that role's
-    // fallback. Blocking is judged by integration:manage and nothing else.
+    // into the same state, since ticket:configure is independent. Blocking is judged by integration:manage and nothing else.
     const AGENT = { uid: owner.id, id: owner.id, username: 'agent', email: 'agent@test.local', role: 'Helpdesk' };
     const tk = await fromMail('seven@ads.example');
     const before = (await inbound.getBlocklist()).blocklist;

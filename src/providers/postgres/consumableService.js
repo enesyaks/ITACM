@@ -12,7 +12,7 @@ async function listConsumables({ companyId } = {}) {
     else { params.push(companyId); where.push(`cs.company_id = $${params.length}`); }
   }
   const { rows } = await query(
-    `SELECT cs.*, co.name AS company_name
+    `SELECT cs.*, cs.xmin::text AS edit_version, co.name AS company_name
        FROM consumables cs
        LEFT JOIN companies co ON co.id = cs.company_id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
@@ -21,6 +21,7 @@ async function listConsumables({ companyId } = {}) {
   );
   return rows.map((c) => ({
     id: c.id,
+    editVersion: c.edit_version,
     itemName: c.item_name,
     totalStock: c.total_stock,
     minimumStockAlertLevel: c.minimum_stock_alert_level,
@@ -31,8 +32,23 @@ async function listConsumables({ companyId } = {}) {
   }));
 }
 
+function stockQuantity(value, field) {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isInteger(n) || n < 0 || n > 2147483647) {
+    throw HttpError.badRequest(field + ' must be a non-negative 32-bit integer');
+  }
+  return n;
+}
+
+function itemLabel(value) {
+  if (typeof value !== 'string' || !value.trim()) throw HttpError.badRequest('itemName is required');
+  return value.trim();
+}
+
 async function createConsumable({ itemName, totalStock = 0, minimumStockAlertLevel = 0, companyId }) {
-  if (!itemName) throw HttpError.badRequest('itemName is required');
+  itemName = itemLabel(itemName);
+  totalStock = stockQuantity(totalStock, 'totalStock');
+  minimumStockAlertLevel = stockQuantity(minimumStockAlertLevel, 'minimumStockAlertLevel');
   if (companyId != null && companyId !== '' && !isUuid(companyId)) {
     throw HttpError.badRequest('companyId must be a company id');
   }
@@ -44,7 +60,7 @@ async function createConsumable({ itemName, totalStock = 0, minimumStockAlertLev
   const { rows } = await query(
     `INSERT INTO consumables (item_name, total_stock, minimum_stock_alert_level, company_id)
      VALUES ($1, $2, $3, $4) RETURNING id, item_name AS "itemName"`,
-    [itemName, Number(totalStock) || 0, Number(minimumStockAlertLevel) || 0, company]
+    [itemName, totalStock, minimumStockAlertLevel, company]
   );
   return rows[0];
 }
@@ -62,6 +78,7 @@ async function adjustStock(consumableId, delta) {
     if (!c) throw HttpError.notFound(`Consumable ${consumableId} not found`);
 
     const next = c.total_stock + change;
+    if (next > 2147483647) throw HttpError.badRequest('Stock exceeds the supported maximum');
     if (next < 0) throw HttpError.conflict(`${c.item_name}: only ${c.total_stock} in stock, cannot remove ${-change}`);
 
     await t.query('UPDATE consumables SET total_stock = $2 WHERE id = $1', [consumableId, next]);
@@ -80,28 +97,37 @@ async function updateConsumable(consumableId, body = {}) {
   const set = [];
   const params = [consumableId];
   if (body.itemName !== undefined) {
-    const name = String(body.itemName || '').trim();
-    if (!name) throw HttpError.badRequest('itemName cannot be empty');
+    const name = itemLabel(body.itemName);
     params.push(name); set.push(`item_name = $${params.length}`);
   }
   if (body.minimumStockAlertLevel !== undefined) {
-    const min = Number(body.minimumStockAlertLevel);
-    if (!Number.isInteger(min) || min < 0) throw HttpError.badRequest('minimumStockAlertLevel must be a non-negative integer');
+    const min = stockQuantity(body.minimumStockAlertLevel, 'minimumStockAlertLevel');
     params.push(min); set.push(`minimum_stock_alert_level = $${params.length}`);
   }
   if (body.totalStock !== undefined) {
-    const total = Number(body.totalStock);
-    if (!Number.isInteger(total) || total < 0) throw HttpError.badRequest('totalStock must be a non-negative integer');
+    const total = stockQuantity(body.totalStock, 'totalStock');
     params.push(total); set.push(`total_stock = $${params.length}`);
   }
   if (!set.length) throw HttpError.badRequest('No updatable fields provided');
 
+  let guard = '';
+  if (body.editVersion !== undefined) {
+    params.push(body.editVersion);
+    guard += ` AND xmin::text = $${params.length}`;
+  }
+  if (body.expectedStock !== undefined) {
+    params.push(stockQuantity(body.expectedStock, 'expectedStock'));
+    guard += ` AND total_stock = $${params.length}`;
+  }
   const { rows } = await query(
-    `UPDATE consumables SET ${set.join(', ')} WHERE id = $1
+    `UPDATE consumables SET ${set.join(', ')} WHERE id = $1${guard}
      RETURNING id, item_name AS "itemName", total_stock AS "totalStock",
                minimum_stock_alert_level AS "minimumStockAlertLevel"`,
     params
   );
+  if (!rows[0] && guard && (await query('SELECT 1 FROM consumables WHERE id=$1', [consumableId])).rowCount) {
+    throw HttpError.conflict('Stock changed. Refresh before saving.', { code: 'stale_edit' });
+  }
   if (!rows[0]) throw HttpError.notFound(`Consumable ${consumableId} not found`);
   rows[0].lowStock = rows[0].minimumStockAlertLevel > 0 && rows[0].totalStock <= rows[0].minimumStockAlertLevel;
   return rows[0];

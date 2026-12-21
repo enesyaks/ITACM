@@ -26,16 +26,7 @@ const trimOrNull = (v, max) => {
   return s ? s.slice(0, max) : null;
 };
 
-/** Same data-URL rule the settings logo uses — keeps the PDF encoder happy. */
-function validateLogo(logo) {
-  if (logo == null || logo === '') return null;
-  const s = String(logo);
-  if (!/^data:image\/[a-z0-9.+-]+;base64,/i.test(s)) {
-    throw HttpError.badRequest('logo must be a data:image/... base64 URL');
-  }
-  if (s.length > 400_000) throw HttpError.badRequest('logo is too large (max ~300KB)');
-  return s;
-}
+const { validateLogo } = require('../../utils/uploadGuard');
 
 function sanitize(input, { partial = false } = {}) {
   const b = input || {};
@@ -55,7 +46,7 @@ function sanitize(input, { partial = false } = {}) {
     }
     out.code = code ? code.toUpperCase() : null;
   }
-  if (has('logo')) out.logo = validateLogo(b.logo);
+  if (has('logo')) out.logo = b.logo || null;
   if (has('address')) out.address = trimOrNull(b.address, 300);
   if (has('taxOffice')) out.tax_office = trimOrNull(b.taxOffice, 120);
   if (has('taxNo')) out.tax_no = trimOrNull(b.taxNo, 40);
@@ -165,6 +156,7 @@ async function validateTemplate(data) {
 
 async function createCompany(input) {
   const data = sanitize(input);
+  await validateLogo(data.logo);
   await validateTemplate(data);
   return withTransaction(async (t) => {
     await assertNoCycle(t, null, data.parent_id || null);
@@ -194,6 +186,7 @@ async function createCompany(input) {
 async function updateCompany(id, input) {
   if (!isUuid(id)) throw HttpError.badRequest('Invalid company id');
   const data = sanitize(input, { partial: true });
+  await validateLogo(data.logo);
   await validateTemplate(data);
   if (!Object.keys(data).length) return getCompany(id);
 

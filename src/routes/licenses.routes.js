@@ -133,7 +133,7 @@ router.get('/:id/documents', requirePermission('document', 'read'), asyncHandler
 
 /** POST /api/licenses/:id/documents — İzin: document:create */
 router.post('/:id/documents', requireAnyPermission([['document', 'upload'], ['document', 'create']]), express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const lic = await licenseService.getLicense(req.params.id, { privileged: true });
   const saved = await documentService.saveLicenseDoc({
     licenseId: lic.id,

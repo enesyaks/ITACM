@@ -468,9 +468,9 @@ async function navigate() {
   view.innerHTML = `<div class="view-loading"><div class="spinner"></div><span>${esc(t('common.loading'))}</span></div>`;
   try {
     await Views[route.view](view, params);
-    if (isStaleView(view)) return;
+    if (view.dataset.navGen !== String(gen) || isStaleView(view)) return;
   } catch (err) {
-    if (isStaleView(view)) return;
+    if (view.dataset.navGen !== String(gen) || isStaleView(view)) return;
     renderErrorState(view, {
       icon: 'error_outline',
       title: t('error.crashTitle'),
@@ -481,7 +481,7 @@ async function navigate() {
       ],
     });
   }
-  if (isStaleView(view)) return;
+  if (view.dataset.navGen !== String(gen) || isStaleView(view)) return;
   renderPageTip();
 }
 
@@ -3204,8 +3204,8 @@ async function showSettings() {
                 </div>
                 <div class="settings-logo-actions">
                   <label class="btn btn-outline" for="set-logo"><span class="ms">upload</span> Upload logo</label>
-                  <input type="file" id="set-logo" accept="image/png,image/jpeg,image/svg+xml,image/webp" class="hidden">
-                  <span class="ob-hint">PNG, JPG, SVG or WebP · max 300KB</span>
+                  <input type="file" id="set-logo" accept="image/png,image/jpeg,image/webp" class="hidden">
+                  <span class="ob-hint">PNG, JPG or WebP · max 300KB</span>
                 </div>
               </div>
             </div>

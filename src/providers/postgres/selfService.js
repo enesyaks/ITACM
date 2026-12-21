@@ -64,47 +64,29 @@ async function getMyZimmet(user) {
   }
   if (!emp) return { ...EMPTY };
 
-  const [assetsRes, licRes, lineRes] = await Promise.all([
-    query(
-      `SELECT id, asset_tag, brand, model, category, serial_number, status, warranty_end_date
-       FROM assets WHERE current_employee_id = $1 ORDER BY asset_tag`,
-      [emp.id]
-    ),
-    query(
-      `SELECT license_id, software_name, assigned_at
-       FROM license_assignments WHERE employee_id = $1 AND revoked_at IS NULL
-       ORDER BY assigned_at DESC`,
-      [emp.id]
-    ),
-    query(
-      `SELECT id, phone_number, operator, plan, status
-       FROM mobile_lines WHERE current_employee_id = $1 ORDER BY phone_number`,
-      [emp.id]
-    ),
-  ]);
-
-  const assets = assetsRes.rows.map((a) => ({
-    id: a.id,
-    assetTag: a.asset_tag,
-    brand: a.brand,
-    model: a.model,
-    category: a.category,
-    serialNumber: a.serial_number,
-    status: a.status,
-    warrantyEndDate: a.warranty_end_date,
-  }));
-  const licenses = licRes.rows.map((l) => ({
-    licenseId: l.license_id,
-    softwareName: l.software_name,
-    assignedAt: l.assigned_at,
-  }));
-  const lines = lineRes.rows.map((m) => ({
-    id: m.id,
-    phoneNumber: m.phone_number,
-    operator: m.operator,
-    plan: m.plan,
-    status: m.status,
-  }));
+  // Read all three collections at one snapshot without queuing three
+  // pool connections per simultaneous portal visit.
+  const { rows: [inventory] } = await query({
+    name: 'itacm-employee-inventory',
+    text: `SELECT
+      (SELECT json_agg(x) FROM (
+        SELECT id, asset_tag AS "assetTag", brand, model, category, serial_number AS "serialNumber",
+               status, warranty_end_date AS "warrantyEndDate"
+        FROM assets WHERE current_employee_id=$1 ORDER BY asset_tag) x) AS assets,
+      (SELECT json_agg(x) FROM (
+        SELECT license_id AS "licenseId", software_name AS "softwareName", assigned_at AS "assignedAt"
+        FROM license_assignments WHERE employee_id=$1 AND revoked_at IS NULL ORDER BY assigned_at DESC) x) AS licenses,
+      (SELECT json_agg(x) FROM (
+        SELECT id, phone_number AS "phoneNumber", operator, plan, status
+        FROM mobile_lines WHERE current_employee_id=$1 ORDER BY phone_number) x) AS lines`,
+    values: [emp.id],
+  });
+  const assets = inventory.assets || [];
+  const licenses = inventory.licenses || [];
+  const lines = inventory.lines || [];
+  // Match pg's timestamptz mapping in the previous row-based result.
+  for (const a of assets) if (a.warrantyEndDate) a.warrantyEndDate = new Date(a.warrantyEndDate);
+  for (const l of licenses) if (l.assignedAt) l.assignedAt = new Date(l.assignedAt);
 
   return {
     linked: true,

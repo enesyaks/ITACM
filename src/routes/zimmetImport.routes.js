@@ -30,11 +30,12 @@ router.post('/analyze', gate, bigJson, asyncHandler(async (req, res) => {
   if (rawFiles.length > zimmetImportService.MAX_FILES) {
     throw HttpError.badRequest(`Too many files (max ${zimmetImportService.MAX_FILES})`);
   }
-  const files = rawFiles.map((f) => {
-    const { buffer, mime, filename } = validateUpload(f || {});
+  const files = [];
+  for (const f of rawFiles) {
+    const { buffer, mime, filename } = await validateUpload(f || {});
     if (mime !== 'application/pdf') throw HttpError.badRequest(`${filename}: only PDF files are supported`);
-    return { filename, buffer };
-  });
+    files.push({ filename, buffer });
+  }
   res.status(201).json({ success: true, data: await zimmetImportService.analyze(files, req.user) });
 }));
 

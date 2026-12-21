@@ -14,8 +14,7 @@ const { HttpError } = require('../utils/httpError');
 
 // Gate the whole module: when ticketing is off, behave as if the routes don't exist.
 const requireTicketing = asyncHandler(async (req, res, next) => {
-  const s = await settingsService.getSettings();
-  if (!s.ticketingEnabled) throw HttpError.notFound('The service desk module is not enabled');
+  if (!await settingsService.isTicketingEnabled()) throw HttpError.notFound('The service desk module is not enabled');
   next();
 });
 
@@ -29,7 +28,7 @@ router.get('/assignees', requireAnyPermission([['ticket','read'],['problem','rea
     res.json({success:true,data:rows});
   }));
 
-router.get('/workload',requirePermission('ticket','read'),asyncHandler(async(req,res)=>{
+router.get('/workload',requirePermission('ticket','workload'),asyncHandler(async(req,res)=>{
   const {rows}=await require('../providers/postgres/pool').query(`SELECT u.username AS name,count(*)::int AS total,
     count(*) FILTER(WHERE least(CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END,t.resolve_due_at)
       <=coalesce(t.sla_paused_at,now()))::int AS overdue
@@ -71,12 +70,12 @@ router.get('/stats', requirePermission('ticket', 'read'), asyncHandler(async (re
 }));
 
 // GET /api/tickets/report?from=&to= — ITIL service-desk report (before /:id)
-router.get('/report', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/report', requirePermission('ticket', 'report'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await require('../utils/background').run('report',{ from: req.query.from, to: req.query.to }) });
 }));
 // GET /api/tickets/report/sla?from=&to= — one row per ticket, both SLA clocks
 // beside their targets. Feeds the SLA export; same gate as the report itself.
-router.get('/report/sla', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/report/sla', requirePermission('ticket', 'report'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await require('../utils/background').run('slaDetail',{ from: req.query.from, to: req.query.to }) });
 }));
 
@@ -88,16 +87,15 @@ router.get('/report/sla', requireAnyPermission([['ticket', 'report'], ['ticket',
  */
 async function advancedSections(user) {
   const { permissionService } = require('../services');
-  const [rep, manage, assets] = await Promise.all([
+  const [rep, assets] = await Promise.all([
     permissionService.checkPermission(user, 'ticket', 'report'),
-    permissionService.checkPermission(user, 'ticket', 'manage'),
     permissionService.checkPermission(user, 'asset', 'read'),
   ]);
-  return { serviceDesk: !!(rep || manage), inventory: !!assets };
+  return { serviceDesk: !!rep, inventory: !!assets };
 }
 
 // GET /api/tickets/report/advanced?from=&to= — breakdowns behind the summary
-router.get('/report/advanced', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/report/advanced', requirePermission('ticket', 'report'), asyncHandler(async (req, res) => {
   const { analyticsService } = require('../services');
   const sections = await advancedSections(req.user);
   res.json({
@@ -107,7 +105,7 @@ router.get('/report/advanced', requireAnyPermission([['ticket', 'report'], ['tic
 }));
 
 // GET /api/tickets/report/advanced.xlsx?from=&to= — the same thing as a workbook
-router.get('/report/advanced.xlsx', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/report/advanced.xlsx', requirePermission('ticket', 'report'), asyncHandler(async (req, res) => {
   const { analyticsService, settingsService } = require('../services');
   const sections = await advancedSections(req.user);
   const data = await analyticsService.advancedReport({ from: req.query.from, to: req.query.to, sections });
@@ -123,26 +121,30 @@ router.get('/report/advanced.xlsx', requireAnyPermission([['ticket', 'report'], 
 }));
 
 // GET /api/tickets/report/agent?userId=&from=&to= — per-agent drill-down
-router.get('/report/agent', requireAnyPermission([['ticket', 'report'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/report/agent', requirePermission('ticket', 'report'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.agentReport({ userId: req.query.userId, from: req.query.from, to: req.query.to }) });
 }));
 
 // GET/PUT /api/tickets/sla — effective SLA targets / save overrides (before /:id)
-router.get('/sla', requirePermission('ticket', 'read'), asyncHandler(async (req, res) => {
+router.get('/sla', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.getSlaConfig() });
 }));
-router.put('/sla', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.put('/sla', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.saveSlaConfig(req.body || {}) });
 }));
 
 // GET/PUT /api/tickets/workflow — the editable status transition map (before /:id)
-router.get('/workflow', requirePermission('ticket', 'read'), asyncHandler(async (req, res) => {
+router.get('/transitions', requirePermission('ticket', 'read'), asyncHandler(async (req, res) => {
+  const { transitions } = await ticketService.getWorkflow();
+  res.json({ success: true, data: { transitions } });
+}));
+router.get('/workflow', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.getWorkflow() });
 }));
-router.put('/workflow', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.put('/workflow', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.saveWorkflow(req.body || {}) });
 }));
-router.post('/workflow/reset', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.post('/workflow/reset', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.resetWorkflow() });
 }));
 
@@ -164,17 +166,17 @@ router.put('/categories/manage', requirePermission('ticket', 'manage'), asyncHan
 // Reading the rules is a configuration view, not a ticket view: the set carries
 // internal triage notes and who work is routed to, so it follows `configure`
 // rather than `read` (which every Viewer holds).
-router.get('/rules', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.get('/rules', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketRuleService.listRules() });
 }));
 // PUT /api/tickets/rules — replace the whole set (order = array index)
-router.put('/rules', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.put('/rules', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   const actorName = (req.user && (req.user.username || req.user.email)) || null;
   res.json({ success: true, data: await ticketRuleService.saveRules(req.body?.items, actorName, req.user) });
 }));
 // POST /api/tickets/rules/test — dry-run a sample ticket against the saved
 // rules, or against the unsaved draft the editor sends in `items`.
-router.post('/rules/test', requireAnyPermission([['ticket', 'configure'], ['ticket', 'manage']]), asyncHandler(async (req, res) => {
+router.post('/rules/test', requirePermission('ticket', 'configure'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketRuleService.testRules((req.body && req.body.sample) || {}, req.body && req.body.items) });
 }));
 
@@ -211,7 +213,7 @@ router.get('/:id/documents', requirePermission('document', 'read'), asyncHandler
 // POST /api/tickets/:id/documents — attach a file (base64, sniffed + size-capped by uploadGuard)
 router.post('/:id/documents', requireAnyPermission([['document', 'upload'], ['document', 'create']]), express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
   const ticket = await ticketService.getTicket(req.params.id, req.user);
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const saved = await documentService.saveTicketDoc({
     ticketId: ticket.id, filename, mime, buffer,
     uploadedBy: req.user.uid, uploadedByName: req.user.username || req.user.email,

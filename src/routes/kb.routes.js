@@ -39,7 +39,7 @@ router.get('/:id/documents', requirePermission('ticket', 'read'), asyncHandler(a
 }));
 router.post('/:id/documents', requireAnyPermission([['ticket', 'manage']]), express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
   const article = await kbService.getArticle(req.params.id);
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const saved = await documentService.saveKbDoc({ articleId: article.id, filename, mime, buffer, uploadedBy: req.user.uid, uploadedByName: req.user.username || req.user.email });
   res.status(201).json({ success: true, data: saved });
 }));

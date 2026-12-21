@@ -51,7 +51,7 @@ router.get('/:id/documents', requirePermission('document', 'read'), asyncHandler
 
 /** POST /api/contracts/:id/documents — İzin: document:create */
 router.post('/:id/documents', requireAnyPermission([['document', 'upload'], ['document', 'create']]), express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const contract = await providerService.getContract(req.params.id, { user: req.user });
   const saved = await documentService.saveContractDoc({
     contractId: contract.id,

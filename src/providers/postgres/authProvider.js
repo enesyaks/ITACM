@@ -46,13 +46,14 @@ function sessionExpiresIn(rememberMe) {
   return config.jwtExpiresIn || '12h';
 }
 
-async function issueSession(user, meta = {}, { rememberMe = false, sso = false, directory = false } = {}) {
+async function issueSession(user, meta = {}, { rememberMe = false, sso = false, directory = false, passwordSnapshot = null } = {}) {
   const jti = crypto.randomUUID();
   const expiresIn = sessionExpiresIn(rememberMe);
-  const {rows:[policy]}=await query(`UPDATE users SET last_login_at=clock_timestamp() WHERE id=$1 AND
-    (admin_lock_until IS NULL OR admin_lock_until<=now()) RETURNING (extract(epoch FROM last_login_at)*1000000)::bigint AS issued_us,
-    EXISTS(SELECT 1 FROM permission_groups g WHERE g.id=users.permission_group_id AND g.require_mfa) AS mandatory`,[user.id]);
-  if(!policy)throw HttpError.forbidden('Account temporarily locked');
+  const {rows:[policy]}=await query(`UPDATE users SET last_login_at=clock_timestamp() WHERE id=$1 AND status='Active'
+    AND ($2::text IS NULL OR (password_hash=$2 AND mfa_enabled IS NOT DISTINCT FROM $3 AND email=$4))
+    AND (admin_lock_until IS NULL OR admin_lock_until<=now()) RETURNING (extract(epoch FROM last_login_at)*1000000)::bigint AS issued_us,
+    EXISTS(SELECT 1 FROM permission_groups g WHERE g.id=users.permission_group_id AND g.require_mfa) AS mandatory`,[user.id,passwordSnapshot,user.mfa_enabled,user.email]);
+  if (!policy) throw HttpError.forbidden('Account changed or locked. Sign in again.');
   const token = jwt.sign(
     // `sso: true` marks an IdP-authenticated session (signed → not forgeable), so
     // the post-auth gates can skip the app's own password/MFA-setup nags.
@@ -348,7 +349,7 @@ async function login({ email, password, rememberMe }, meta = {}) {
     });
     throw err;
   }
-  const match = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
+  const match = await require('../../utils/loginCompare')(password, user ? user.password_hash : DUMMY_HASH);
   let valid = user && match && !user.entra_managed;
   let viaDirectory = false;
   // Directory (AD/LDAP) fallback. Invite-only, like SSO: the directory can
@@ -387,7 +388,7 @@ async function login({ email, password, rememberMe }, meta = {}) {
   if (user.mfa_enabled && user.mfa_secret) {
     return issueMfaChallenge(user, { rememberMe: remember, directory: viaDirectory });
   }
-  return issueSession(user, meta, { rememberMe: remember, directory: viaDirectory });
+  return issueSession(user, meta, { rememberMe: remember, directory: viaDirectory, passwordSnapshot: user.password_hash });
 }
 
 /** Admin: remove an SSO link so the user must re-link or use a password. */
@@ -553,23 +554,29 @@ async function verifyToken(token) {
   if (payload.purpose === 'mfa') {
     throw HttpError.unauthorized('Complete MFA before accessing the app');
   }
-  await assertJtiNotDenied(payload.jti);
+  // Check revocation, account state and the unique active employee in one
+  // statement snapshot. No cached decisions across requests.
 
   // permission_group_id / custom_constraints come along for the ride: the auth
   // middleware needs them on every request and used to re-SELECT the same row
   // straight after this one, doubling the per-request user lookup.
-  const { rows } = await query(
-    `SELECT id, email, role, username, status, mfa_enabled, must_change_password, sessions_revoked_at,
+  const { rows } = await query({ name: 'itacm-session-state', text: `SELECT id, email, role, username, status, mfa_enabled, must_change_password, sessions_revoked_at,
             admin_lock_until>now() AS suspended,(extract(epoch FROM sessions_revoked_at)*1000000)::bigint AS revoked_us,
             EXISTS(SELECT 1 FROM permission_groups g WHERE g.id=users.permission_group_id AND g.require_mfa) AS mandatory,
+            EXISTS (SELECT FROM jwt_denylist WHERE jti=$2 AND expires_at>now()) AS denied,
+            CASE WHEN role='Portal' THEN (
+              SELECT count(*)=1 AND bool_and(e.status='Active') FROM employees e
+              WHERE lower(e.email)=lower(btrim(users.email))
+            ) END AS portal_active,
             permission_group_id AS "permissionGroupId", custom_constraints AS "customConstraints"
-       FROM users WHERE id = $1`,
-    [payload.sub]
-  );
+       FROM users WHERE id = $1`, values: [payload.sub, payload.jti || null] });
+  if (rows[0]?.denied) throw HttpError.unauthorized('Session revoked — sign in again');
   if (!rows[0]) throw HttpError.unauthorized('Account no longer exists');
   if(rows[0].suspended)throw HttpError.unauthorized('Account temporarily locked');
   if (rows[0].status === 'Disabled') throw HttpError.unauthorized('This account has been disabled');
-  await assertPortalEmployeeActive(rows[0]);
+  if (rows[0].role === 'Portal' && (!rows[0].email?.trim() || !rows[0].portal_active)) {
+    throw HttpError.forbidden('Portal access is no longer available — contact IT');
+  }
 
   // Password change (and similar) bumps sessions_revoked_at — invalidate older JWTs.
   const revokedAt = rows[0].sessions_revoked_at;

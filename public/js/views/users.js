@@ -471,7 +471,7 @@ Views.users = async function (el) {
           </div>
           <div class="iam-shot-row">
             <strong>+ report / configure</strong>
-            <span class="muted">or manage</span>
+            <span class="muted">independent permissions</span>
             <div class="iam-shot-btns"><em>Report</em><em>Templates</em>
               <span class="iam-shot-callout ok">shown</span></div>
           </div>`),
@@ -479,9 +479,10 @@ Views.users = async function (el) {
           keyRow('ticket:read', 'See and work tickets (list, detail, worklog).'),
           keyRow('ticket:create', 'New ticket button.'),
           keyRow('ticket:assign', 'Pick up / reassign tickets.'),
-          keyRow('ticket:report', 'Open the service-desk Report (SLA, CSAT, per-agent). Nothing else grants it except manage.'),
+          keyRow('ticket:report', 'Open the service-desk Report (SLA, CSAT, per-agent).'),
+          keyRow('ticket:workload', 'View the team workload panel.'),
           keyRow('ticket:configure', 'Request templates, SLA targets and the approval-workflow settings.'),
-          keyRow('ticket:manage', 'Queues, others’ tickets — and also read+update+assign+report+configure.'),
+          keyRow('ticket:manage', 'Queues, others’ tickets — and also read+update+assign.'),
         ],
       },
       {
@@ -957,10 +958,10 @@ Views.users = async function (el) {
       { name: 'name', label: 'Name *', required: true },
       { name: 'description', label: 'Description', type: 'textarea', full: true },
     ],
-    submitLabel: 'Create group',
+    submitLabel: 'usr.createGroup',
     async onSubmit(d) {
       await api('/auth/permission-groups', { method: 'POST', body: d });
-      toast('Permission group created', 'success');
+      toast(t('common.saved'), 'success');
       Views.users(el);
     },
   }));

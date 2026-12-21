@@ -226,7 +226,7 @@ async function completeSetup(setupToken, fields, adminFn) {
 
     const admin = await adminFn(client);
 
-    validateLogo(companyLogo);
+    await validateLogo(companyLogo);
     let templatesToSave = null;
     if (handoverTemplates !== undefined) {
       templatesToSave = sanitizeTemplatesArray(handoverTemplates);
@@ -280,6 +280,11 @@ async function completeSetup(setupToken, fields, adminFn) {
     const settings = await getSettings();
     return { settings, admin };
   });
+}
+
+async function isTicketingEnabled() {
+  const { rows } = await query('SELECT ticketing_enabled FROM app_settings WHERE id=1');
+  return !!rows[0]?.ticketing_enabled;
 }
 
 async function getSettings() {
@@ -343,13 +348,7 @@ async function getSettings() {
   };
 }
 
-function validateLogo(logo) {
-  if (logo == null) return;
-  if (typeof logo !== 'string' || !logo.startsWith('data:image/')) {
-    throw HttpError.badRequest('companyLogo must be a data:image/... URL');
-  }
-  if (logo.length > 400_000) throw HttpError.badRequest('Logo too large — keep it under ~300KB');
-}
+const { validateLogo } = require('../../utils/uploadGuard');
 
 function validateLifecycles(lc) {
   if (lc == null) return;
@@ -411,7 +410,7 @@ async function saveSettings({
   if (handoverTerms !== undefined && handoverTerms !== null && handoverTerms.length > 8000) {
     throw HttpError.badRequest('handoverTerms too long (max 8000 chars)');
   }
-  validateLogo(companyLogo);
+  await validateLogo(companyLogo);
   validateLifecycles(lifecycles);
   const lifecyclesClean = lifecycles !== undefined ? sanitizeLifecycles(lifecycles) : undefined;
   validateSpecOptions(specOptions);
@@ -533,6 +532,7 @@ async function saveSettings({
 
 module.exports = {
   getSettings,
+  isTicketingEnabled,
   saveSettings,
   resolveTemplate,
   normalizeTemplates,

@@ -1585,6 +1585,11 @@ textarea { resize: vertical; min-height: 60px; }
 .ad-copy .ms { font-size: 15px; }
 
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.contract-editor .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.contract-editor :is(.form-field, input, select, textarea) { min-width: 0; max-width: 100%; }
+@media (max-width: 480px) {
+  .contract-editor .form-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .form-grid .full { grid-column: 1 / -1; }
 .form-field label { display: block; font-size: 12px; font-weight: 600; color: var(--on-surface-variant); margin-bottom: 4px; }
 .form-error { color: var(--rose-800); background: var(--rose-100); border-radius: var(--radius); font-size: 12px; padding: 8px 12px; margin-top: 12px; }

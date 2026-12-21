@@ -880,7 +880,7 @@ function companyFormModal(el, existing, companies) {
                 ? `<img src="${esc(existing.logo)}" alt="" style="max-width:100%;max-height:100%">`
                 : `<span class="ms" style="color:var(--on-surface-variant)">domain</span>`}
             </div>
-            <input type="file" id="co-logo-file" accept="image/png,image/jpeg,image/svg+xml" class="hidden">
+            <input type="file" id="co-logo-file" accept="image/png,image/jpeg,image/webp" class="hidden">
             <button type="button" class="btn btn-outline btn-sm" id="co-logo-pick">${esc(t('co.pickLogo'))}</button>
             <button type="button" class="btn btn-outline btn-sm" id="co-logo-clear">${esc(t('co.clearLogo'))}</button>
           </div>
@@ -1747,7 +1747,7 @@ function showReportResult(slot, title, rep) {
     }
     csvDownload(`${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${new Date().toISOString().slice(0, 10)}.csv`, rep.cols, rep.rows);
   });
-  $('#rep-print', slot).addEventListener('click', () => {
+  $('#rep-print', slot)?.addEventListener('click', () => {
     // Scoped to one entity → print under that entity's name. Unscoped, or on a
     // single-company install, the workspace branding still heads the page.
     const scoped = getReportCompany() && typeof Companies !== 'undefined'

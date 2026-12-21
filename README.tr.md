@@ -6,7 +6,7 @@
 
 ITACM, kurumların kendi sunucularında çalıştırabileceği açık kaynaklı bir BT yönetim uygulamasıdır. Cihaz envanterini, çalışan zimmetlerini ve destek taleplerini birbirine bağlar. BT ekipleri bir cihazın kimde olduğunu, geçmiş arızalarını ve onarım maliyetlerini aynı kayıtta görebilir.
 
-[![v1.23.2](https://img.shields.io/badge/release-v1.23.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.2)
+[![v1.24.0](https://img.shields.io/badge/release-v1.24.0D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.24.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -71,3 +71,11 @@ ITACM, Docker Compose ile çalışan bir Node.js uygulaması ve PostgreSQL verit
 - [Microsoft Entra ID](docs/ENTRA.tr.md) · Oturum açma ve dizin eşitleme
 
 [Değişiklikler](CHANGELOG.md) · [Katkıda bulunma](CONTRIBUTING.md) · [Güvenlik politikası](SECURITY.md) · [MIT lisansı](LICENSE)
+
+## Dosya taraması ve Servis Masası izinleri
+
+Docker Compose, ClamAV hizmetini ve imza verileri için kalıcı diski otomatik kurar. Güncelleme sırasında ek bellek gerekir. Node doğrudan çalışıyorsa ClamD adresini `CLAMAV_HOST` ve `CLAMAV_PORT` ile ayarlayın (varsayılan `127.0.0.1:3310`). [ClamD bağlantısını](https://docs.clamav.net/manual/Usage/ClamdProtocol.html) yalnız güvenilir iç ağda tutun. Kurulum sonrası imza güncellemelerini ve hizmet durumunu `docker compose logs clamav` ile kontrol edin.
+
+PDF, PNG, JPEG ve WebP belge yüklemeleri (8 MiB sınırı) ve raster logolar kayıttan önce taranır. SVG logo kabul edilmez. Tarayıcı başlatılırken, meşgulken veya 15 saniye içinde sonuç vermediğinde yükleme 503 ile durur. Gelen e-posta yanıtında taranamayan ek atlanır, mesaj korunur. Eski dosyalar yeniden taranmaz. [Antivirüs tek başına tam koruma sağlamaz](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+
+Owner, Helpdesk sistem grubunun izin matrisinde `ticket:report`, `ticket:configure` ve `ticket:workload` izinlerini ayrı ayrı yönetir. Özel grubu olmayan Helpdesk hesapları bu üç izni sistem grubundan alır. Özel gruplar kendi matrisini kullanır. `ticket:manage` bu izinleri otomatik vermez. Güncelleme öncesi verilmiş açık izinler korunur. Ekip iş yükünü görmesi gereken özel gruplar için workload iznini açın.

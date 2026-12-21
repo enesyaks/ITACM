@@ -66,3 +66,11 @@ test('bcrypt verifies a hash produced by an older major version', () => {
   // A $2a$ hash from any bcrypt implementation must still parse and compare.
   assert.doesNotThrow(() => bcrypt.compareSync('anything', `${LEGACY_HASH}IjZAgcfl7p92ldGxad68LJZdL17lhWy`));
 });
+
+test('concurrent sign-ins keep each bcrypt result paired with its caller', async () => {
+  const compare = require('../src/utils/loginCompare');
+  const hash = bcrypt.hashSync('test account', 4);
+  const matches = Array.from({length:32}, (_,i) => i % 3 === 0);
+  assert.deepEqual(await Promise.all(matches.map(ok => compare(ok ? 'test account' : 'typo',hash))), matches);
+  assert.equal(await compare(null,hash),false);
+});

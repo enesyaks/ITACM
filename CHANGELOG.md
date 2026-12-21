@@ -4,6 +4,30 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.24.0] — 2026-12-21
+
+### File scanning
+
+- Scan PDF and image uploads with ClamAV before storage. Reject blocked files and return HTTP 503 if scanning cannot complete.
+- Accept PNG, JPEG and WebP logos. SVG logo uploads are no longer supported.
+- Keep incoming email replies even if an attachment cannot be accepted. Existing files are not rescanned.
+
+### Service Desk access
+
+- Control Report, Settings and Team workload independently with `ticket:report`, `ticket:configure` and `ticket:workload`. The UI and API enforce the same permissions.
+- Ungrouped Helpdesk accounts inherit these switches from the Helpdesk system group. All three are off by default. Custom groups use their own grants.
+
+### Performance and inventory
+
+- Move password checks off the HTTP event loop. Configure a separate, finite request quota for offices sharing one public IP.
+- Protect stock movements, license assignments and repair transitions against conflicting updates.
+
+### Upgrade
+
+Back up PostgreSQL and uploaded files. Update the Compose configuration and run `docker compose up -d --build` to start the new ClamAV service. Check signature updates with `docker compose logs clamav`. Standalone deployments require a private ClamD endpoint configured with `CLAMAV_HOST` and `CLAMAV_PORT`. Uploads remain unavailable until the scanner is ready.
+
+Review existing group grants. `ticket:manage` no longer grants reporting or configuration automatically. Explicit grants remain in place. Enable `ticket:workload` for groups that need the team panel.
+
 ## [1.23.2] — 2026-12-21
 
 ### Hardware purchasing and receiving

@@ -206,7 +206,7 @@ router.post('/:id/documents',
   express.json({ limit: '12mb' }),
   asyncHandler(async (req, res) => {
     await employeeService.getEmployee(req.params.id);
-    const { buffer, mime, filename } = validateUpload(req.body || {});
+    const { buffer, mime, filename } = await validateUpload(req.body || {});
     const saved = await documentService.saveDocument({
       handoverId: (req.body && req.body.handoverId) || null, employeeId: req.params.id,
       employeeName: (req.body && req.body.employeeName) || null,

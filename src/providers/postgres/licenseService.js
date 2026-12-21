@@ -34,7 +34,8 @@ function attachLifecycle(lic) {
     lic.daysLeft = null;
     return lic;
   }
-  const daysLeft = Math.ceil((exp.getTime() - Date.now()) / 86400000);
+  // The expiration date is inclusive, using the same UTC day as the API date fields.
+  const daysLeft = Math.floor(exp.getTime() / 86400000) - Math.floor(Date.now() / 86400000);
   lic.daysLeft = daysLeft;
   if (daysLeft < 0) lic.lifecycle = 'expired';
   else if (daysLeft <= 30) lic.lifecycle = 'expiring';
@@ -43,6 +44,9 @@ function attachLifecycle(lic) {
 }
 
 function assertActiveLicense(lic) {
+  if (attachLifecycle({ expirationDate: lic.expiration_date, status: lic.status }).lifecycle === 'expired') {
+    throw HttpError.conflict('Renew this expired license before assigning it', { code: 'license_expired' });
+  }
   if ((lic.status || 'active') === 'cancelled') {
     throw HttpError.conflict(`${lic.software_name || 'License'} is cancelled — renew it before use`);
   }
@@ -66,7 +70,7 @@ async function listLicenses({ limit = 200, offset = 0, privileged = false, inclu
   }
   const whereSql = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
   const { rows } = await query(
-    `SELECT l.*,
+    `SELECT l.*, l.xmin::text AS edit_version,
        p.name AS provider_name,
        c.title AS contract_title,
        c.contract_number AS contract_number,
@@ -134,7 +138,7 @@ function enrichListRow(r, privileged) {
 async function getLicense(licenseId, { privileged = false } = {}) {
   if (!isUuid(licenseId)) throw HttpError.notFound(`License ${licenseId} not found`);
   const { rows } = await query(
-    `SELECT l.*,
+    `SELECT l.*, l.xmin::text AS edit_version,
        p.name AS provider_name,
        c.title AS contract_title,
        c.contract_number AS contract_number,
@@ -171,7 +175,7 @@ async function getLicense(licenseId, { privileged = false } = {}) {
   return enrichListRow(rows[0], privileged);
 }
 
-async function resolvePurchaseFields(body = {}) {
+async function resolvePurchaseFields(body = {}, run = query) {
   let providerId = body.providerId === '' || body.providerId == null ? null : body.providerId;
   let contractId = body.contractId === '' || body.contractId == null ? null : body.contractId;
   let vendor = body.vendor != null ? String(body.vendor).trim() : undefined;
@@ -183,7 +187,7 @@ async function resolvePurchaseFields(body = {}) {
 
   if (providerId) {
     if (!isUuid(providerId)) throw HttpError.badRequest('Invalid providerId');
-    const { rows } = await query('SELECT id, name FROM providers WHERE id = $1', [providerId]);
+    const { rows } = await run('SELECT id, name FROM providers WHERE id = $1', [providerId]);
     if (!rows[0]) throw HttpError.badRequest('Provider not found');
     if (vendor === undefined || vendor === '') vendor = rows[0].name;
   } else if (body.providerId === null || body.providerId === '') {
@@ -192,7 +196,7 @@ async function resolvePurchaseFields(body = {}) {
 
   if (contractId) {
     if (!isUuid(contractId)) throw HttpError.badRequest('Invalid contractId');
-    const { rows } = await query(
+    const { rows } = await run(
       'SELECT id, provider_id, title FROM contracts WHERE id = $1',
       [contractId]
     );
@@ -202,7 +206,7 @@ async function resolvePurchaseFields(body = {}) {
     }
     if (!providerId) {
       providerId = rows[0].provider_id;
-      const p = await query('SELECT name FROM providers WHERE id = $1', [providerId]);
+      const p = await run('SELECT name FROM providers WHERE id = $1', [providerId]);
       if ((!vendor || vendor === '') && p.rows[0]) vendor = p.rows[0].name;
     }
     if (!purchaseType) purchaseType = 'contract';
@@ -270,9 +274,9 @@ async function resolveCompanyId(companyId) {
   return fallback ? fallback.id : null;
 }
 
-async function renewalContact(id) {
+async function renewalContact(id, run = query) {
   if (id == null || id === '') return null;
-  if (!isUuid(id) || !(await query("SELECT 1 FROM employees WHERE id=$1 AND status='Active'", [id])).rowCount) {
+  if (!isUuid(id) || !(await run("SELECT 1 FROM employees WHERE id=$1 AND status='Active'", [id])).rowCount) {
     throw HttpError.badRequest('Select an active employee as renewal contact');
   }
   return id;
@@ -327,79 +331,91 @@ async function createLicense(body) {
  *   the mask and destroy the real key, so it is ignored unless privileged.
  *   Non-privileged users set a new key through renewLicense instead.
  */
+async function linkedDeviceCount(run, id) {
+  const { rows } = await run('SELECT count(*)::int AS n FROM asset_licenses WHERE license_id=$1', [id]);
+  return rows[0].n;
+}
+
 async function updateLicense(licenseId, body = {}, { privileged = false } = {}) {
   if (!isUuid(licenseId)) throw HttpError.notFound(`License ${licenseId} not found`);
-  const { rows: cur } = await query('SELECT * FROM licenses WHERE id = $1', [licenseId]);
-  if (!cur[0]) throw HttpError.notFound(`License ${licenseId} not found`);
+  await withTransaction(async client => {
+    const run = client.query.bind(client);
+    const { rows: cur } = await run('SELECT *, xmin::text AS edit_version FROM licenses WHERE id = $1 FOR NO KEY UPDATE', [licenseId]);
+    if (!cur[0]) throw HttpError.notFound(`License ${licenseId} not found`);
 
-  const purchase = await resolvePurchaseFields({
-    providerId: body.providerId !== undefined ? body.providerId : cur[0].provider_id,
-    contractId: body.contractId !== undefined ? body.contractId : cur[0].contract_id,
-    purchaseType: body.purchaseType !== undefined ? body.purchaseType : cur[0].purchase_type,
-    invoiceNumber: body.invoiceNumber !== undefined ? body.invoiceNumber : cur[0].invoice_number,
-    purchaseDate: body.purchaseDate !== undefined ? body.purchaseDate : cur[0].purchase_date,
-    purchaseAmount: body.purchaseAmount !== undefined ? body.purchaseAmount : cur[0].purchase_amount,
-    purchaseCurrency: body.purchaseCurrency !== undefined ? body.purchaseCurrency : cur[0].purchase_currency,
-    vendor: body.vendor !== undefined ? body.vendor : cur[0].vendor,
+    if (body.editVersion !== undefined && body.editVersion !== cur[0].edit_version) {
+      throw HttpError.conflict('License changed. Refresh before saving.', { code: 'stale_edit' });
+    }
+    const purchase = await resolvePurchaseFields({
+      providerId: body.providerId !== undefined ? body.providerId : cur[0].provider_id,
+      contractId: body.contractId !== undefined ? body.contractId : cur[0].contract_id,
+      purchaseType: body.purchaseType !== undefined ? body.purchaseType : cur[0].purchase_type,
+      invoiceNumber: body.invoiceNumber !== undefined ? body.invoiceNumber : cur[0].invoice_number,
+      purchaseDate: body.purchaseDate !== undefined ? body.purchaseDate : cur[0].purchase_date,
+      purchaseAmount: body.purchaseAmount !== undefined ? body.purchaseAmount : cur[0].purchase_amount,
+      purchaseCurrency: body.purchaseCurrency !== undefined ? body.purchaseCurrency : cur[0].purchase_currency,
+      vendor: body.vendor !== undefined ? body.vendor : cur[0].vendor,
+    }, run);
+
+    const softwareName = body.softwareName != null ? String(body.softwareName).trim() : cur[0].software_name;
+    const licenseKey = (privileged && body.licenseKey != null)
+      ? String(body.licenseKey).trim()
+      : cur[0].license_key;
+    let totalSeats = cur[0].total_seats;
+    if (body.totalSeats !== undefined) {
+      totalSeats = Number(body.totalSeats);
+      if (!Number.isInteger(totalSeats) || totalSeats < 1) {
+        throw HttpError.badRequest('totalSeats must be a positive integer');
+      }
+      const devices = await linkedDeviceCount(run, licenseId);
+      if (totalSeats < cur[0].used_seats + devices) {
+        throw HttpError.conflict(`totalSeats cannot be below used seats (${cur[0].used_seats + devices})`);
+      }
+    }
+    let expirationDate = cur[0].expiration_date;
+    if (body.expirationDate) {
+      expirationDate = new Date(body.expirationDate);
+      if (Number.isNaN(expirationDate.getTime())) throw HttpError.badRequest('Invalid expirationDate');
+    }
+
+    await run(
+      `UPDATE licenses SET
+         software_name = $2,
+         vendor = $3,
+         license_key = $4,
+         total_seats = $5,
+         expiration_date = $6,
+         provider_id = $7,
+         contract_id = $8,
+         purchase_type = $9,
+         invoice_number = $10,
+         purchase_date = $11,
+         purchase_amount = $12,
+         purchase_currency = $13,
+         company_id = $14,
+         responsible_employee_id = CASE WHEN $15 THEN $16 ELSE responsible_employee_id END
+       WHERE id = $1`,
+      [
+        licenseId,
+        softwareName,
+        purchase.vendor != null ? purchase.vendor : cur[0].vendor,
+        licenseKey,
+        totalSeats,
+        expirationDate,
+        purchase.providerId,
+        purchase.contractId,
+        purchase.purchaseType,
+        purchase.invoiceNumber !== undefined ? purchase.invoiceNumber : cur[0].invoice_number,
+        purchase.purchaseDate !== undefined ? purchase.purchaseDate : cur[0].purchase_date,
+        purchase.purchaseAmount !== undefined ? purchase.purchaseAmount : cur[0].purchase_amount,
+        purchase.purchaseCurrency !== undefined ? purchase.purchaseCurrency : cur[0].purchase_currency,
+        body.companyId !== undefined ? await resolveCompanyId(body.companyId) : cur[0].company_id,
+        body.responsibleEmployeeId !== undefined,
+        body.responsibleEmployeeId === cur[0].responsible_employee_id
+          ? cur[0].responsible_employee_id : await renewalContact(body.responsibleEmployeeId, run),
+      ]
+    );
   });
-
-  const softwareName = body.softwareName != null ? String(body.softwareName).trim() : cur[0].software_name;
-  const licenseKey = (privileged && body.licenseKey != null)
-    ? String(body.licenseKey).trim()
-    : cur[0].license_key;
-  let totalSeats = cur[0].total_seats;
-  if (body.totalSeats !== undefined) {
-    totalSeats = Number(body.totalSeats);
-    if (!Number.isInteger(totalSeats) || totalSeats < 1) {
-      throw HttpError.badRequest('totalSeats must be a positive integer');
-    }
-    if (totalSeats < cur[0].used_seats) {
-      throw HttpError.conflict(`totalSeats cannot be below used seats (${cur[0].used_seats})`);
-    }
-  }
-  let expirationDate = cur[0].expiration_date;
-  if (body.expirationDate) {
-    expirationDate = new Date(body.expirationDate);
-    if (Number.isNaN(expirationDate.getTime())) throw HttpError.badRequest('Invalid expirationDate');
-  }
-
-  await query(
-    `UPDATE licenses SET
-       software_name = $2,
-       vendor = $3,
-       license_key = $4,
-       total_seats = $5,
-       expiration_date = $6,
-       provider_id = $7,
-       contract_id = $8,
-       purchase_type = $9,
-       invoice_number = $10,
-       purchase_date = $11,
-       purchase_amount = $12,
-       purchase_currency = $13,
-       company_id = $14,
-       responsible_employee_id = CASE WHEN $15 THEN $16 ELSE responsible_employee_id END
-     WHERE id = $1`,
-    [
-      licenseId,
-      softwareName,
-      purchase.vendor != null ? purchase.vendor : cur[0].vendor,
-      licenseKey,
-      totalSeats,
-      expirationDate,
-      purchase.providerId,
-      purchase.contractId,
-      purchase.purchaseType,
-      purchase.invoiceNumber !== undefined ? purchase.invoiceNumber : cur[0].invoice_number,
-      purchase.purchaseDate !== undefined ? purchase.purchaseDate : cur[0].purchase_date,
-      purchase.purchaseAmount !== undefined ? purchase.purchaseAmount : cur[0].purchase_amount,
-      purchase.purchaseCurrency !== undefined ? purchase.purchaseCurrency : cur[0].purchase_currency,
-      body.companyId !== undefined ? await resolveCompanyId(body.companyId) : cur[0].company_id,
-      body.responsibleEmployeeId !== undefined,
-      body.responsibleEmployeeId === cur[0].responsible_employee_id
-        ? cur[0].responsible_employee_id : await renewalContact(body.responsibleEmployeeId),
-    ]
-  );
   return getLicense(licenseId, { privileged: true });
 }
 
@@ -427,9 +443,9 @@ async function listLinkedAssets(licenseId) {
 async function assertCanLinkAsset(client, licenseId, { excludeAssetId = null } = {}) {
   const q = client && client.query ? client : { query };
   // Lock license row when inside a transaction to prevent seat oversubscribe races.
-  const forUpdate = client && client.query ? ' FOR UPDATE' : '';
+  const forUpdate = client && client.query ? ' FOR NO KEY UPDATE' : '';
   const licRes = await q.query(
-    `SELECT id, software_name, used_seats, total_seats FROM licenses WHERE id = $1${forUpdate}`,
+    `SELECT id, software_name, used_seats, total_seats, status, expiration_date FROM licenses WHERE id = $1${forUpdate}`,
     [licenseId]
   );
   const lic = licRes.rows[0];
@@ -461,18 +477,24 @@ async function adjustSeats(licenseId, delta) {
   if (!isUuid(licenseId)) throw HttpError.notFound(`License ${licenseId} not found`);
 
   return withTransaction(async (t) => {
-    const { rows } = await t.query('SELECT * FROM licenses WHERE id = $1 FOR UPDATE', [licenseId]);
+    const { rows } = await t.query('SELECT * FROM licenses WHERE id = $1 FOR NO KEY UPDATE', [licenseId]);
     const lic = rows[0];
     if (!lic) throw HttpError.notFound(`License ${licenseId} not found`);
 
+    if (change > 0) assertActiveLicense(lic);
     const next = lic.used_seats + change;
     if (next < 0) throw HttpError.conflict(`Cannot release ${-change} seats — only ${lic.used_seats} in use`);
-    if (next > lic.total_seats) {
-      throw HttpError.conflict(`${lic.software_name}: no seats left (${lic.used_seats}/${lic.total_seats} used)`);
+    if (change < 0) {
+      const assigned = await t.query('SELECT count(*)::int AS n FROM license_assignments WHERE license_id=$1 AND revoked_at IS NULL', [licenseId]);
+      if (next < assigned.rows[0].n) throw HttpError.conflict('Revoke the employee assignment before releasing its seat');
+    }
+    const devices = await linkedDeviceCount(t.query.bind(t), licenseId);
+    if (change > 0 && next + devices > lic.total_seats) {
+      throw HttpError.conflict(`${lic.software_name}: no seats left (${lic.used_seats + devices}/${lic.total_seats} used)`);
     }
 
     await t.query('UPDATE licenses SET used_seats = $2 WHERE id = $1', [licenseId, next]);
-    return { id: licenseId, softwareName: lic.software_name, usedSeats: next, totalSeats: lic.total_seats };
+    return { id: licenseId, softwareName: lic.software_name, usedSeats: next + devices, totalSeats: lic.total_seats };
   });
 }
 
@@ -485,7 +507,7 @@ async function assignLicense(licenseId, employeeId, itUser) {
   if (!employeeId || !isUuid(employeeId)) throw HttpError.badRequest('A valid employeeId is required');
 
   return withTransaction(async (t) => {
-    const licRes = await t.query('SELECT * FROM licenses WHERE id = $1 FOR UPDATE', [licenseId]);
+    const licRes = await t.query('SELECT * FROM licenses WHERE id = $1 FOR NO KEY UPDATE', [licenseId]);
     const lic = licRes.rows[0];
     if (!lic) throw HttpError.notFound(`License ${licenseId} not found`);
     assertActiveLicense(lic);
@@ -662,6 +684,6 @@ async function replayApproved(payload = {}, actor = {}) {
 module.exports = {
   listLicenses, getLicense, createLicense, updateLicense, adjustSeats,
   assignLicense, replayApproved, revokeAssignment, listAssignments,
-  listLinkedAssets, assertCanLinkAsset, renewLicense, cancelLicense,
+  listLinkedAssets, assertActiveLicense, assertCanLinkAsset, renewLicense, cancelLicense,
   maskLicenseKey, PRIVILEGED_ROLES,
 };

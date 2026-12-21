@@ -249,6 +249,7 @@ async function mailReviews(rows) {
 }
 async function change(b, u, portal = false) {
   if (portal) check(b.action === 'extend');
+  const evidence = b.action === 'upload' ? await validateUpload(b) : null;
   let recipients = [];
   const value = await withTransaction(async (db) => {
     const { action, id } = b,
@@ -425,7 +426,7 @@ async function change(b, u, portal = false) {
     if (action === 'reject' && w.state === 'evidence' && actor !== w.operator_id) next = 'cancelled';
     if (action === 'verify' && w.state === 'evidence' && actor !== w.operator_id) next = 'verified';
     if (action === 'upload' && w.state === 'approved') {
-      const { buffer, mime } = validateUpload(b);
+      const { buffer, mime } = evidence;
       check([b.disk, b.method, b.vendor].every((v) => typeof v === 'string' && v.trim() && v.length <= 180));
       await db.query('UPDATE asset_wipes SET evidence=$2,mime=$3,operator_id=$4,details=$5 WHERE id=$1', [
         id,

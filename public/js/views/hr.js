@@ -430,6 +430,12 @@ Views.hr = async function (el) {
         const qtyEl = cb.closest('.hr-tile').querySelector('input[data-qty]');
         items.push({ category: cb.dataset.cat, qty: Number(qtyEl && qtyEl.value) || 1 });
       });
+      if (!items.length) {
+        err.textContent = t('hr.chooseEquipment');
+        err.classList.remove('hidden');
+        err.scrollIntoView({ block: 'nearest' });
+        return;
+      }
       onSubmit.disabled = true;
       const onLabel = onSubmit.innerHTML;
       onSubmit.innerHTML = '<span class="btn-spin"></span>' + esc(t('common.sending'));

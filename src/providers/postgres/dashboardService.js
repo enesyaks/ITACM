@@ -106,7 +106,7 @@ function mapOnboardingRow(r) {
   };
 }
 
-async function getDashboardStats(user) {
+async function loadDashboardRows() {
   const hrCountsP = (async () => {
     try {
       return await require('./hrRequestService').pendingCounts();
@@ -114,7 +114,7 @@ async function getDashboardStats(user) {
       return { hrOnboardPending: 0, hrOffboardPending: 0 };
     }
   })();
-  const [statusCounts, lowStock, expiring, expired, recent, eol, locDist, onboardDue, onboardSched, hrCounts] = await Promise.all([
+  return Promise.all([
     query(`SELECT status, COUNT(*)::int AS n FROM assets GROUP BY status`),
     query(
       `SELECT * FROM consumables
@@ -166,6 +166,13 @@ async function getDashboardStats(user) {
     hrCountsP,
   ]);
 
+}
+
+// Share only the in-flight raw queries. No cached responses or shared permissions.
+let loading;
+async function getDashboardStats(user) {
+  loading ??= loadDashboardRows().finally(() => { loading = undefined; });
+  const [statusCounts, lowStock, expiring, expired, recent, eol, locDist, onboardDue, onboardSched, hrCounts] = await loading;
   const byStatus = Object.fromEntries(statusCounts.rows.map((r) => [r.status, r.n]));
   const total = statusCounts.rows.reduce((sum, r) => sum + r.n, 0);
 

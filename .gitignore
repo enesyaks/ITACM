@@ -37,3 +37,8 @@ ITACM-Guvenlik-Raporu.html
 docs/SECURITY-TESTING-PLAN.md
 docs/TESTING.md
 scripts/qa-report-*.json
+
+# Local QA evidence and generated reports
+/output/
+/qa-report.md
+/qa-*-report.md

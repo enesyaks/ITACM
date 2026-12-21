@@ -921,6 +921,7 @@ async function openContractForm(contract, providers, done) {
   formModal({
     title: isEdit ? (t('providers.editContract') || 'Edit contract') : (t('providers.addContract') || 'Add contract'),
     wide: true,
+    onMount: (_, form) => form.classList.add('contract-editor'),
     fields: [
       { name: 'title', label: `${t('ctr.f.title')} *`, required: true, value: contract?.title || '', full: true },
       {

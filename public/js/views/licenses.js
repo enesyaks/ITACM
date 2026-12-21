@@ -1,7 +1,9 @@
 Views.licenses = async function (el,params={}) {
+  const viewGeneration = el.dataset.navGen;
   // The licence form is composed synchronously, so the company list has to be
   // resolved before this view opens it.
   await Companies.load().catch(() => {});
+  if (el.dataset.navGen !== viewGeneration) return;
   const canEdit = Auth.canIamOp('license', 'update');
   const canCreateLic = Auth.canIamOp('license', 'create');
   const canAssign = Auth.canIam('license', 'assign') || Auth.canIam('license', 'manage');
@@ -21,6 +23,7 @@ Views.licenses = async function (el,params={}) {
     api('/providers').catch(() => []),
     api('/contracts').catch(() => []),
   ]);
+  if (el.dataset.navGen !== viewGeneration) return;
   const providerList = Array.isArray(providers) ? providers : (providers.items || []);
   const contractList = Array.isArray(contracts) ? contracts : (contracts.items || []);
 
@@ -60,7 +63,7 @@ Views.licenses = async function (el,params={}) {
         ${!cancelled ? `<button class="btn btn-outline btn-sm" data-renew="${esc(l.id)}" title="${esc(t('lic.tRenew'))}"><span class="ms">autorenew</span></button>
           <button class="btn btn-outline btn-sm" data-cancel-lic="${esc(l.id)}" title="${esc(t('common.cancel'))}"><span class="ms">cancel</span></button>`
           : `<button class="btn btn-primary btn-sm" data-renew="${esc(l.id)}"><span class="ms">autorenew</span> ${esc(t('lic.tRenew'))}</button>`}` : ''}
-      ${canAssign && !cancelled ? `<button class="btn btn-primary btn-sm" data-assign="${esc(l.id)}" title="${esc(t('lic.tAssign'))}"><span class="ms">person_add</span></button>` : ''}
+      ${canAssign && !cancelled && l.lifecycle !== 'expired' ? `<button class="btn btn-primary btn-sm" data-assign="${esc(l.id)}" title="${esc(t('lic.tAssign'))}"><span class="ms">person_add</span></button>` : ''}
     </div>`;
   };
 
@@ -588,6 +591,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
         };
         // Only present on a multi-company install; otherwise the server files
         // the pool under the default company itself.
+        if (license) body.editVersion = license.editVersion;
         if (fd.has('companyId')) body.companyId = fd.get('companyId') || null;
         // Masked + untouched → leave the stored key alone. Otherwise send what
         // was typed (including '' to deliberately clear it).

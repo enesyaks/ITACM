@@ -48,6 +48,14 @@ services:
     # ports:
     #   - "5432:5432"
 
+  clamav:
+    image: clamav/clamav:stable
+    platform: linux/amd64
+    restart: unless-stopped
+    logging: *bounded-logs
+    volumes:
+      - clamav-data:/var/lib/clamav
+
   api:
     logging: *bounded-logs
     build:
@@ -58,6 +66,8 @@ services:
         FRONTEND_DIGEST: ${FRONTEND_DIGEST:-${GIT_COMMIT:-unknown}}
     restart: unless-stopped
     depends_on:
+      clamav:
+        condition: service_started
       db:
         condition: service_healthy
     # Named volume REQUIRED — without this, uploads die when the container is recreated.
@@ -72,6 +82,8 @@ services:
         target: /app/public
         read_only: true
     environment:
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
       DATA_BACKEND: postgres
       DATA_DIR: /app/data
       DATABASE_URL: postgres://${POSTGRES_USER:-itacm}:${POSTGRES_PASSWORD:-itacm_change_me}@db:5432/${POSTGRES_DB:-itacm}
@@ -88,10 +100,11 @@ services:
       PORT: 8000
       # Set TRUST_PROXY=1 only behind a reverse proxy that sanitizes X-Forwarded-For.
       TRUST_PROXY: ${TRUST_PROXY:-0}
-      # Rate limiting / brute-force (all optional; see .env.example). Set
-      # RATE_LIMIT_TRUSTED_CIDRS to your office egress IP (e.g. 203.0.113.7/32)
-      # so many colleagues behind one NAT IP aren't throttled as one visitor;
-      # authentication and the per-account login lockout still apply.
+      # Prefer a finite shared-IP quota for known office egress addresses.
+      # Do not exempt these same addresses with RATE_LIMIT_TRUSTED_CIDRS.
+      OFFICE_API_CIDRS: ${OFFICE_API_CIDRS:-}
+      OFFICE_API_RATE_LIMIT: ${OFFICE_API_RATE_LIMIT:-}
+      LOGIN_WORKERS: ${LOGIN_WORKERS:-}
       API_RATE_LIMIT: ${API_RATE_LIMIT:-1000}
       API_RATE_WINDOW_SEC: ${API_RATE_WINDOW_SEC:-300}
       USER_RATE_LIMIT: ${USER_RATE_LIMIT:-600}
@@ -204,6 +217,7 @@ services:
       - caddy-config:/config
 
 volumes:
+  clamav-data:
   db-data:
     name: itacm_db-data
   app-data:

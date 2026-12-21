@@ -186,15 +186,32 @@ class ApiError extends Error {
   }
 }
 
-async function api(path, { method = 'GET', body } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (Auth.token) headers.Authorization = 'Bearer ' + Auth.token;
+// A burst of fresh connections can fail before an HTTP response exists.
+// Retry only portal lists and the read-only session check, once, with jitter. Never replay a write,
+// an HTTP error (including 429), or a request from a previous session.
+async function fetchPortalRead(path, options, current = () => true) {
+  try {
+    return await fetch('/api' + path, options);
+  } catch (err) {
+    const list = options.method === 'GET' && /^\/me\/(tickets|notifications|zimmet|verification)(?:\?|$)/.test(path);
+    const verify = options.method === 'POST' && path === '/auth/verify-token';
+    if (err.name !== 'TypeError' || !(list || verify)) throw err;
+    await new Promise(resolve => setTimeout(resolve, 250 + Math.random() * 750));
+    if (!current()) throw err;
+    return fetch('/api' + path, options);
+  }
+}
 
-  const res = await fetch('/api' + path, {
+async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (sessionToken) headers.Authorization = 'Bearer ' + sessionToken;
+
+  const token = Auth.token;
+  const res = await fetchPortalRead(path, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  }, () => token === Auth.token);
 
   let json = {};
   try { json = await res.json(); } catch { /* non-JSON */ }
@@ -214,6 +231,20 @@ async function api(path, { method = 'GET', body } = {}) {
     window.dispatchEvent(new Event('itacm:logout'));
     throw new ApiError(401, json.error || 'Session expired');
   }
+  if (json.details?.code === 'scan_unavailable' || json.details?.code === 'upload_blocked') {
+    const key = json.details.code === 'upload_blocked' ? 'error.uploadBlocked' : 'error.scanUnavailable';
+    throw new ApiError(res.status, t(key), json.details);
+  }
+  if (res.status === 409 && json.details?.code === 'stale_edit') {
+    throw new ApiError(409, t('error.staleEdit'), json.details);
+  }
+  if (res.status === 429) {
+    const seconds = Number(res.headers.get('Retry-After'));
+    const message = seconds > 0
+      ? t('error.retryAfter').replace('{n}', Math.ceil(seconds))
+      : t('error.busy');
+    throw new ApiError(429, message, json.details);
+  }
   if (!res.ok || json.success === false) {
     throw new ApiError(res.status, json.error || ('HTTP ' + res.status), json.details);
   }
@@ -225,8 +256,7 @@ async function api(path, { method = 'GET', body } = {}) {
 async function loginWithPassword(email, password, { rememberMe = false } = {}) {
   const data = await api('/auth/login', { method: 'POST', body: { email, password, rememberMe: !!rememberMe } });
   if (data.mfaRequired) return data;
-  Auth.token = data.token;
-  const profile = await api('/auth/verify-token', { method: 'POST' });
+  const profile = await api('/auth/verify-token', { method: 'POST', sessionToken: data.token });
   Auth.save(data.token, profile, { remember: !!rememberMe || !!data.rememberMe });
   return profile;
 }
@@ -236,16 +266,14 @@ async function loginWithMfa({ mfaToken, code, backupCode, rememberMe = false }) 
   if (backupCode) body.backupCode = backupCode;
   else body.code = code;
   const data = await api('/auth/mfa/verify', { method: 'POST', body });
-  Auth.token = data.token;
-  const profile = await api('/auth/verify-token', { method: 'POST' });
+  const profile = await api('/auth/verify-token', { method: 'POST', sessionToken: data.token });
   Auth.save(data.token, profile, { remember: !!rememberMe || !!data.rememberMe });
   return profile;
 }
 
 async function loginWithSsoTicket(ticket) {
   const data = await api('/auth/sso/exchange', { method: 'POST', body: { ticket } });
-  Auth.token = data.token;
-  const profile = await api('/auth/verify-token', { method: 'POST' });
+  const profile = await api('/auth/verify-token', { method: 'POST', sessionToken: data.token });
   Auth.save(data.token, profile, { remember: true });
   return profile;
 }

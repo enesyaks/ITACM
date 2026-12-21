@@ -23,7 +23,7 @@ const { needsPasswordChange, isPasswordChangeAllowedPath } = require('../utils/p
 // instead of sharing one bucket. API keys are exempt — they are machine
 // integrations that may legitimately burst, and are covered by the per-IP guard.
 const userHits = new Map();
-function enforceUserRate(uid) {
+function enforceUserRate(uid, res) {
   if (!uid) return;
   const now = Date.now();
   let e = userHits.get(uid);
@@ -31,7 +31,10 @@ function enforceUserRate(uid) {
   if (userHits.size > 20000) {
     for (const [k, v] of userHits) { if (now > v.resetAt) userHits.delete(k); }
   }
-  if (++e.count > config.security.userRateLimit) throw HttpError.tooMany('Too many requests — slow down');
+  if (++e.count > config.security.userRateLimit) {
+    res.setHeader('Retry-After', Math.max(1, Math.ceil((e.resetAt - now) / 1000)));
+    throw HttpError.tooMany('Too many requests — slow down');
+  }
 }
 // Allowlist of the endpoints a Portal (self-service employee) account may reach:
 // its own zimmet plus the self-service auth actions. Everything else is 403.
@@ -123,7 +126,7 @@ async function authenticate(req, res, next) {
     // customConstraints) from the users row it has to read anyway.
     req.user = await authProvider.verifyToken(token);
 
-    enforceUserRate(req.user && req.user.uid);
+    enforceUserRate(req.user && req.user.uid, res);
     applyPostAuthGates(req);
 
     next();

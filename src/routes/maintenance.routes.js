@@ -37,7 +37,7 @@ router.get('/:id/documents', requirePermission('document', 'read'), asyncHandler
 
 /** POST /api/maintenance/:id/documents — İzin: document:create */
 router.post('/:id/documents', requireAnyPermission([['document', 'upload'], ['document', 'create']]), express.json({ limit: '12mb' }), asyncHandler(async (req, res) => {
-  const { buffer, mime, filename } = validateUpload(req.body || {});
+  const { buffer, mime, filename } = await validateUpload(req.body || {});
   const log = await maintenanceService.getLog(req.params.id);
   const saved = await documentService.saveMaintenanceDoc({
     maintenanceId: log.id, assetId: log.assetId, assetTag: log.assetTag,

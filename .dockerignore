@@ -6,3 +6,8 @@ node_modules
 .DS_Store
 docs
 README*.md
+
+# Local QA evidence and generated reports
+/output/
+/qa-report.md
+/qa-*-report.md

@@ -43,6 +43,7 @@ function loginLimiter(req, res, next) {
     loginAttempts.set(ipKey, entry);
   }
   if (entry.count >= 20) {
+    res.setHeader('Retry-After', Math.max(1, Math.ceil((entry.resetAt - now) / 1000)));
     return next(HttpError.tooMany('Too many login attempts — wait 15 minutes and try again'));
   }
   req._loginLimitEntry = entry;
@@ -84,7 +85,7 @@ router.post('/login', loginLimiter, asyncHandler(async (req, res) => {
     if (!data.mfaRequired) clearLoginFail(req);
     res.json({ success: true, data });
   } catch (err) {
-    bumpLoginFail(req);
+    if (err.status !== 503) bumpLoginFail(req);
     throw err;
   }
 }));

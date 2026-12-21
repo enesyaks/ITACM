@@ -460,7 +460,12 @@ async function executeOffboard(employeeId, body, itUser, scheduledId = null) {
       if (asg.employee_id !== employeeId || asg.revoked_at) {
         throw HttpError.conflict(`${asg.software_name} is not an active seat for this employee`);
       }
-      await t.query('SELECT id FROM licenses WHERE id = $1 FOR UPDATE', [asg.license_id]);
+      const { rows: [license] } = await t.query(
+        'SELECT status, expiration_date, software_name FROM licenses WHERE id = $1 FOR UPDATE',
+        [asg.license_id]
+      );
+      if (!license) throw HttpError.notFound('License not found');
+      if (action === 'reassign') require('./licenseService').assertActiveLicense(license);
       const toEmp = action === 'reassign' ? await resolveTo(item.toEmployeeId) : null;
       summary.licenses.push(await disposeLicense(t, asg, action, fromEmp, toEmp, itUser));
     }

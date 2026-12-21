@@ -167,7 +167,8 @@ test('companies', db.skipReason ? { skip: db.skipReason } : {}, async (t) => {
     assert.equal((await companyService.getCompany(one.id)).handoverTemplateId,null);
   });
 
-  await t.test('the picker list never carries branding or tax details', async () => {
+  await t.test('the picker list never carries branding or tax details', async (t) => {
+    t.mock.method(require('../../src/utils/uploadScanner'), 'scanBuffer', async () => {});
     // /options is the one company endpoint open to any signed-in user, because
     // every asset and employee form needs the picker. It must therefore stay
     // free of the things the full record holds — tax number, address, logo,
@@ -175,7 +176,7 @@ test('companies', db.skipReason ? { skip: db.skipReason } : {}, async (t) => {
     await companyService.createCompany({
       name: `Sensitive ${Date.now()}`,
       taxNo: '1112223334', address: 'Somewhere', email: 'a@b.c', phone: '555',
-      logo: 'data:image/png;base64,iVBORw0KGgo=', handoverTerms: 'secret clause',
+      logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', handoverTerms: 'secret clause',
     });
     const options = await companyService.listCompanyOptions();
     assert.ok(options.length > 0);

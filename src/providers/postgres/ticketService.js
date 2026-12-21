@@ -555,7 +555,9 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   if (junk) return getTicket(id, user);
 
   // Apply routing after the ticket and its approval have committed together.
-  const created = await getTicket(id, user);
+  // Routing uses only the ticket header. Loading every related detail here
+  // duplicates the final read, especially for self-service requests.
+  const created = await getTicket(id, user, { headerOnly: true });
   let requester = null;
   if (created.requesterEmployeeId) {
     const r = await query('SELECT email, department FROM employees WHERE id = $1', [created.requesterEmployeeId]).catch(() => null);
@@ -582,7 +584,7 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   } else if (plan && !plan.required) {
     await logActivity(id, { name: 'system' }, 'approval_skipped', template.name + ': request approvals are switched off');
   }
-  const final = await getTicket(id, user);
+  const final = await getTicket(id, user, { headerOnly: source === 'portal' && !!asEmployee });
   // Read after the rules and the approval chain have run, so the receipt quotes
   // the priority the ticket actually ended up with.
   if (final.assigneeUserId) notifyUpdate({
@@ -667,7 +669,7 @@ async function changeTask(id,body,user) {
   return {success:true};
 }
 
-async function getTicket(id, user, { ownEmployeeId = null } = {}) {
+async function getTicket(id, user, { ownEmployeeId = null, headerOnly = false } = {}) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
   const { rows } = await query(`SELECT ${SELECT_COLS},
       CASE WHEN ar.status='pending' THEN ar.current_level + 1 END AS "approvalStep",
@@ -683,6 +685,7 @@ async function getTicket(id, user, { ownEmployeeId = null } = {}) {
   if (ownEmployeeId && String(ticket.requesterEmployeeId || '') !== String(ownEmployeeId)) {
     throw HttpError.forbidden('Not allowed to view this ticket');
   }
+  if (headerOnly) return ownEmployeeId ? stripSla(ticket) : decorateSla(ticket);
   const { rows: comments } = await query(
     `SELECT id, author_name AS "authorName", body, internal, staff_only AS "staffOnly", created_at AS "createdAt"
        FROM ticket_comments WHERE ticket_id = $1 ${ownEmployeeId ? 'AND internal = false' : ''}
@@ -795,7 +798,7 @@ async function markSpam(id, { block = false, category = '' } = {}, user) {
   // integration, so blocking is judged by integration:manage and nothing else:
   // gating it on a ticket permission opened a side door, since the Helpdesk role
   // is denied integration outright — it cannot even READ the blocklist — while
-  // ticket:configure is part of its fallback. And refusing halfway would leave
+  // ticket:configure can be granted independently. And refusing halfway would leave
   // the ticket closed by a call that reported failure.
   if (block && sender) {
     const allowed = await require('./permissionService').hasResourceAction(user, 'integration', 'manage');
@@ -1787,11 +1790,8 @@ async function onRequestWithdrawn({ ticketId }, actor) {
 async function listMyTickets(user, { limit = 200, offset = 0 } = {}) {
   const emp = await employeeForUser(user);
   if (!emp) return [];
-  const { rows } = await query(
-    `SELECT ${SELECT_COLS} ${FROM_JOINS} WHERE t.requester_employee_id = $1
-      ORDER BY t.created_at DESC,t.id LIMIT $2 OFFSET $3`,
-    [emp.id, Math.min(500,Math.max(1,Math.trunc(Number(limit))||200)),Math.max(0,Math.trunc(Number(offset))||0)]
-  );
+  const { rows } = await query({ name: 'itacm-my-tickets', text: `SELECT ${SELECT_COLS} ${FROM_JOINS} WHERE t.requester_employee_id = $1
+      ORDER BY t.created_at DESC,t.id LIMIT $2 OFFSET $3`, values: [emp.id, Math.min(500,Math.max(1,Math.trunc(Number(limit))||200)),Math.max(0,Math.trunc(Number(offset))||0)] });
   return rows.map(stripSla);
 }
 

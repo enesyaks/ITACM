@@ -125,7 +125,7 @@ Views.maintenance = async function (el, params = {}) {
     formModal({
       title: (t('mnt.closeTitle') || 'Close repair — {tag}').replace('{tag}', m.assetTag),
       fields: [
-        { name: 'cost', label: (t('mnt.finalCost') || 'Final cost ({cur})').replace('{cur}', appCurrency()), type: 'number', step: '0.01', value: m.cost },
+        { name: 'cost', label: (t('mnt.finalCost') || 'Final cost ({cur})').replace('{cur}', appCurrency()), type: 'number', step: '0.01', min: 0, value: m.cost },
         { name: 'scrap', label: t('mnt.outcome'), type: 'select', value: 'repaired',
           options: [{ value: 'repaired', label: t('mnt.repairedRestore') }, { value: 'scrap', label: t('mnt.beyondScrap') }] },
         { name: 'resolutionNote', label: t('mnt.resolutionNote'), type: 'textarea', full: true },

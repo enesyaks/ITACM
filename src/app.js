@@ -80,6 +80,10 @@ function createApp() {
   const API_LIMIT = config.security.apiRateLimit;
   const API_WINDOW = config.security.apiRateWindowMs;
   const TRUSTED_CIDRS = config.security.trustedCidrs;
+  // Shared company egress can have a larger, finite API budget. It does
+  // not grant the login-failure exemption of trusted networks.
+  const { officeCidrs, officeRateLimit } = config.security;
+  const officeEnabled = Number.isSafeInteger(officeRateLimit) && officeRateLimit > 0 && officeCidrs.length > 0;
   const apiHits = new Map();
   const ipGuard = (req, res, next) => {
     const ipKey = rateLimitIp(req);
@@ -87,11 +91,13 @@ function createApp() {
     const now = Date.now();
     let entry = apiHits.get(ipKey);
     if (!entry || now > entry.resetAt) {
-      entry = { count: 0, resetAt: now + API_WINDOW };
+      const limit = officeEnabled && ipInCidrList(ipKey, officeCidrs) ? officeRateLimit : API_LIMIT;
+      entry = { count: 0, resetAt: now + API_WINDOW, limit };
       apiHits.set(ipKey, entry);
     }
-    if (++entry.count > API_LIMIT) {
-      if (req.path.startsWith('/api')) return res.status(429).json({ success: false, error: 'Too many requests — slow down' });
+    if (++entry.count > entry.limit) {
+      res.setHeader('Retry-After', Math.max(1, Math.ceil((entry.resetAt - now) / 1000)));
+      if (req.baseUrl === '/api') return res.status(429).json({ success: false, error: 'Too many requests — slow down' });
       return res.status(429).type('text').send('Too many requests — slow down');
     }
     // Memory guard: sweep only EXPIRED buckets so a flood of throwaway IPs cannot

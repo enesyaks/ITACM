@@ -3,6 +3,16 @@ const { query, withTransaction } = require('./pool');
 const { mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 
+const REPAIRABLE = new Set(['In Stock', 'Assigned']);
+
+function repairCost(value) {
+  const cost = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isFinite(cost) || cost < 0 || cost > 9999999999.99) {
+    throw HttpError.badRequest('Repair cost must be a non-negative amount');
+  }
+  return cost;
+}
+
 async function sendToRepair({ assetId, serviceCompany, issueDescription, cost = 0 }, itUser) {
   if (!assetId || !serviceCompany || !issueDescription) {
     throw HttpError.badRequest('assetId, serviceCompany and issueDescription are required');
@@ -16,6 +26,10 @@ async function sendToRepair({ assetId, serviceCompany, issueDescription, cost = 
     if (asset.status === 'In Repair') throw HttpError.conflict(`Asset ${asset.asset_tag} is already in repair`);
     if (asset.status === 'Scrap') throw HttpError.conflict(`Asset ${asset.asset_tag} is scrapped and cannot be repaired`);
 
+    if (!REPAIRABLE.has(asset.status)) {
+      throw HttpError.conflict('Only in-stock or assigned equipment can be repaired');
+    }
+
     const previousEmployee = asset.current_employee_id
       ? { id: asset.current_employee_id, fullName: asset.current_employee_name }
       : null;
@@ -24,7 +38,7 @@ async function sendToRepair({ assetId, serviceCompany, issueDescription, cost = 
       `INSERT INTO maintenance_logs
          (asset_id, asset_tag, service_company, issue_description, cost, previous_status, previous_employee, company_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) RETURNING id`,
-      [assetId, asset.asset_tag, serviceCompany, issueDescription, Number(cost) || 0,
+      [assetId, asset.asset_tag, serviceCompany, issueDescription, repairCost(cost),
        asset.status, previousEmployee ? JSON.stringify(previousEmployee) : null, asset.company_id]
     );
 
@@ -57,6 +71,11 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
     const assetRes = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [log.asset_id]);
     if (!assetRes.rows[0]) throw HttpError.notFound(`Asset ${log.asset_id} not found`);
 
+    // Older versions could open repairs on sold or reserved assets. Never
+    // silently turn those or a stale repair into available inventory.
+    if (assetRes.rows[0].status !== 'In Repair' || !REPAIRABLE.has(log.previous_status)) {
+      throw HttpError.conflict('Review the current and previous asset status before closing this repair');
+    }
     const prevEmployee = log.previous_employee || null;
     const restoredStatus = scrap
       ? 'Scrap'
@@ -68,7 +87,7 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
       `UPDATE maintenance_logs SET return_date = now(),
               cost = COALESCE($2, cost), resolution_note = COALESCE($3, resolution_note)
        WHERE id = $1`,
-      [logId, cost !== undefined ? Number(cost) || 0 : null, resolutionNote || null]
+      [logId, cost !== undefined ? repairCost(cost) : null, resolutionNote || null]
     );
 
     await t.query(

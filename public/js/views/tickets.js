@@ -139,10 +139,9 @@ Views.tickets = async function (el, params = {}) {
   const canUpdate = Auth.canIam('ticket', 'update') || Auth.canIam('ticket', 'manage');
   const canAssign = canUpdate && (Auth.canIam('ticket', 'assign') || Auth.canIam('ticket', 'manage'));
   const canManage = Auth.canIam('ticket', 'manage');
-  // Fine-grained (manage still implies both): report = the Report screen;
-  // configure = request templates + SLA targets + approval settings.
-  const canReport = Auth.canIam('ticket', 'report') || canManage;
-  const canConfigure = Auth.canIam('ticket', 'configure') || canManage;
+  const canReport = Auth.canIam('ticket', 'report');
+  const canConfigure = Auth.canIam('ticket', 'configure');
+  const canWorkload = Auth.canIam('ticket', 'workload');
   const canDocRead = Auth.canIam('document', 'read');
   const canDocUpload = Auth.canIam('document', 'upload') || Auth.canIam('document', 'create');
   const canDocDelete = Auth.canIam('document', 'delete');
@@ -157,7 +156,7 @@ Views.tickets = async function (el, params = {}) {
     api('/tickets/canned').catch(() => []),
     canLinkProblem ? api('/problems?limit=500').catch(() => []) : Promise.resolve([]),
     api('/request-templates').catch(() => []),
-    api('/tickets/workflow').catch(() => null),
+    api('/tickets/transitions').catch(() => null),
   ]);
   if(el.dataset.navGen!==generation)return;
   let transitions = workflow?.transitions;
@@ -565,7 +564,7 @@ Views.tickets = async function (el, params = {}) {
         + `<button class="btn btn-outline" id="tk-calendar"><span class="ms">calendar_month</span>${esc(t('tk.calendar'))}</button>`
         + `${canCreate ? `<button class="btn btn-primary" id="tk-new" ><span class="ms">add</span> ${esc(t('tk.new'))}</button>` : ''}`)}
       <div id="tk-stats">${statsHtml(stats0)}</div>
-      <details class="card card-pad flow18" id="team18"><summary>${ui18('team')}</summary><div></div></details>
+      ${canWorkload ? `<details class="card card-pad flow18" id="team18"><summary>${ui18('team')}</summary><div></div></details>` : ''}
       <div class="card desk-tools"><div class="desk-line">
         <div class="seg" role="tablist">
           <button class="seg-btn ${mode === 'list' ? 'active' : ''}" id="tk-mode-list"><span class="ms ms-sm">list</span> ${esc(t('tk.viewList'))}</button>
@@ -649,7 +648,7 @@ Views.tickets = async function (el, params = {}) {
       if ($('#tk-f-queue', el).value === 'general') $('#tk-f-queue', el).value = '';
       reload();
     });
-    workload18(el);
+    if (canWorkload) workload18(el);
     $('#tk-f-queue', el).addEventListener('change', e => {
       if (e.target.value === 'general') $('#tk-f-mine', el).checked = false;
       if (e.target.value) $('#tk-f-status', el).value = 'open';

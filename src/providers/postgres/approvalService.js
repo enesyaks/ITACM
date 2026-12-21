@@ -207,6 +207,16 @@ async function createRequest({ type, requesterEmployeeId, requesterName, payload
     if (hold || step.approvers.length) { firstIndex = i; firstStep = step; break; }
   }
   if (firstIndex < 0 || !firstStep) return { required: false };
+  // Avoid opening an approval that cannot be fulfilled. The assignment
+  // service checks again under lock when the final approver accepts.
+  if (type === 'license_assign') {
+    if (!isUuid(payload.licenseId)) throw HttpError.badRequest('Invalid license id');
+    const { rows: [license] } = await query(
+      'SELECT status, expiration_date, software_name FROM licenses WHERE id = $1', [payload.licenseId]
+    );
+    if (!license) throw HttpError.notFound('License not found');
+    require('./licenseService').assertActiveLicense(license);
+  }
   const single = firstStep.approvers.length === 1 ? firstStep.approvers[0] : null;
   const stepState = single || !firstStep.approvers.length ? null : JSON.stringify(firstStep.approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' })));
 
