@@ -40,6 +40,19 @@ If the laptop later needs repair, IT can link a temporary replacement to the rep
 
 ## Inside ITACM
 
+| **Request a loan extension** | **IT review** |
+| --- | --- |
+| ![Request a loan extension](docs/screenshots/en/loan-request.png) | ![IT review](docs/screenshots/en/loan-review.png) |
+| **Replacement forecast** | **Budget vs actual** |
+| ![Replacement forecast](docs/screenshots/en/renewal-plan.png) | ![Budget vs actual](docs/screenshots/en/budget-summary.png) |
+
+Employees with a temporary device can request an extension in **My Assets**. IT reviews requests under **Hardware → Lifecycle → Loans**.
+
+**Refresh budget** is optional. Once the Owner enables it in company settings, IT administrators can share department summaries from **Plan vs actual**.
+
+[Set a budget and share it with a manager](docs/screenshots/en/budget-access.png) · [Mobile view](docs/screenshots/en/loan-extension.png) · [Reservations](docs/screenshots/en/reservations.png) · [Data disposal](docs/screenshots/en/disposal.png)
+
+
 | **Inventory** | **Service desk** |
 | --- | --- |
 | ![Hardware inventory](docs/screenshots/en/assets.png) | ![Service desk](docs/screenshots/en/board.png) |

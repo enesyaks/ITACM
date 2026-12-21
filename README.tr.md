@@ -40,6 +40,19 @@ Bilgisayar daha sonra servise giderse BT, onarım kaydına geçici bir cihaz ba�
 
 ## Uygulamadan ekranlar
 
+| **Süre uzatma talebi** | **BT onay ekranı** |
+| --- | --- |
+| ![Süre uzatma talebi](docs/screenshots/tr/loan-request.png) | ![BT onay ekranı](docs/screenshots/tr/loan-review.png) |
+| **Yenileme planı** | **Plan ve gerçekleşen bütçe** |
+| ![Yenileme planı](docs/screenshots/tr/renewal-plan.png) | ![Plan ve gerçekleşen bütçe](docs/screenshots/tr/budget-summary.png) |
+
+**Zimmetlerim** ekranında geçici cihazı olan çalışanlar uzatma isteyebilir. BT ekibi talepleri **Donanım → Yaşam döngüsü → Geçici zimmetler** bölümünde değerlendirir.
+
+**Yenileme bütçesi** isteğe bağlıdır. Owner hesabıyla şirket ayarlarından açıldığında BT yöneticileri **Plan ve gerçekleşen** sekmesinden departman bütçelerini paylaşabilir.
+
+[Bütçe tanımlama ve yöneticiyle paylaşım](docs/screenshots/tr/budget-access.png) · [Mobil görünüm](docs/screenshots/tr/loan-extension.png) · [Rezervasyon](docs/screenshots/tr/reservations.png) · [Veri imha](docs/screenshots/tr/disposal.png)
+
+
 | **Envanter** | **Servis masası** |
 | --- | --- |
 | ![Donanım](docs/screenshots/tr/assets.png) | ![Talepler](docs/screenshots/tr/board.png) |
