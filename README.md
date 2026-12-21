@@ -4,7 +4,7 @@
 
 # ITACM · IT asset management and service desk
 
-ITACM is an open-source web application for teams that manage equipment, software licenses and support requests on their own infrastructure. Open a device record to see who has it, what went wrong and when it may need replacing.
+ITACM is an open-source, self-hosted application for IT teams. It connects inventory, employee handovers and support requests so teams can see who has a device, which issues it has had and how much it has cost to repair.
 
 [![v1.23.1](https://img.shields.io/badge/release-v1.23.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
@@ -17,41 +17,25 @@ ITACM is an open-source web application for teams that manage equipment, softwar
 
 </div>
 
-## From a new hire’s first day to equipment return
-
-HR requests a laptop and a monitor for a new employee. IT reserves both, scans their barcodes with a phone and sends a digital handover request. Only the laptop arrives. The employee confirms it in the portal and disputes the missing monitor. IT follows up on the linked support ticket.
-
-If the laptop later needs repair, IT can link a temporary replacement to the repair record. The employee can check the return date and request more time. When the employee leaves, HR and IT can review outstanding equipment and transfer reporting responsibilities.
-
 ## Features
 
-| Area | What your team can do |
+| Module | What it does |
 | --- | --- |
-| **Inventory and handovers** | Track hardware, mobile lines, software licenses and consumables. Count stock by barcode, print company-specific receipts or collect digital confirmations. |
-| **Employee portal** | Employees can see their assigned equipment, report missing or damaged items and follow their support requests. |
-| **Service desk** | Link requests from email or the portal to devices. Route tickets to queues, request approvals and track service targets. |
-| **HR and organization** | Manage companies, departments and reporting lines. Coordinate onboarding, departures and transfers of responsibility. |
-| **Purchasing and budgets** | Compare quotes, record partial deliveries and track contracts. Share read-only department summaries with selected managers in the optional refresh budget module. |
-| **Security and operations** | Review role-based permissions, active sessions and MFA status. Monitor system health, storage and backups. |
+| **Inventory** | Tracks devices, software licenses, mobile lines and consumables. Supports barcode stock counts and network topology maps. |
+| **Handovers** | Records assignments, temporary loans and returns. Supports company-specific PDF receipts, digital confirmation and periodic asset checks. |
+| **Employee portal** | Employees can review assigned equipment, confirm deliveries, report losses or damage and follow support requests. |
+| **Service desk** | Connects portal and email requests to affected devices. Teams can route tickets, request approvals and track service targets. |
+| **Maintenance and repair** | Keeps faults, warranty details, repair costs and return dates with each device. |
+| **HR and organization** | Maps companies, departments and reporting lines. Helps teams prepare equipment for new hires and coordinate returns and transfers when employees leave. |
+| **Purchasing and contracts** | Tracks suppliers, quotes, orders, deliveries and contract dates. Refresh budgets compare planned spending with delivered value. |
+| **Reporting and automation** | Includes custom reports, an IT calendar and rules that send notifications, email or create tickets when conditions are met. |
+| **Security and administration** | Manages role-based access, sessions and multi-factor authentication. Covers audit logs, system health and backups. |
 
-**Integrations** · Sync users with AD/LDAP or Microsoft Entra ID, review Microsoft 365 license usage and connect email through SMTP and IMAP. Store backups in S3 or MinIO.
+**Integrations** · AD/LDAP, Microsoft Entra ID, Microsoft 365 license reporting, SMTP, IMAP and S3-compatible storage including MinIO.
 
-**On mobile** · Scan a barcode in the browser to look up a device or add it to a handover basket. The interface supports 12 languages and dark mode.
+**Interface** · 12 languages, dark mode, mobile browsers and barcode scanning with a phone camera.
 
 ## Inside ITACM
-
-| **Request a loan extension** | **IT review** |
-| --- | --- |
-| ![Request a loan extension](docs/screenshots/en/loan-request.png) | ![IT review](docs/screenshots/en/loan-review.png) |
-| **Replacement forecast** | **Budget vs actual** |
-| ![Replacement forecast](docs/screenshots/en/renewal-plan.png) | ![Budget vs actual](docs/screenshots/en/budget-summary.png) |
-
-Employees with a temporary device can request an extension in **My Assets**. IT reviews requests under **Hardware → Lifecycle → Loans**.
-
-**Refresh budget** is optional. Once the Owner enables it in company settings, IT administrators can share department summaries from **Plan vs actual**.
-
-[Set a budget and share it with a manager](docs/screenshots/en/budget-access.png) · [Mobile view](docs/screenshots/en/loan-extension.png) · [Reservations](docs/screenshots/en/reservations.png) · [Data disposal](docs/screenshots/en/disposal.png)
-
 
 | **Inventory** | **Service desk** |
 | --- | --- |
@@ -70,6 +54,8 @@ Employees with a temporary device can request an extension in **My Assets**. IT 
 </p>
 
 [Network topology](docs/screenshots/en/topology.png) · [Contracts](docs/screenshots/en/providers.png) · [Report builder](docs/screenshots/en/builder.png) · [Barcode labels](docs/screenshots/en/labels.png)
+
+[Equipment loans](docs/screenshots/en/loan-request.png) · [Replacement forecast](docs/screenshots/en/renewal-plan.png) · [Budget report](docs/screenshots/en/budget-summary.png)
 
 </details>
 
