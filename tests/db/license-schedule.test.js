@@ -1,0 +1,51 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const db = require('./helpers/db');
+test('recurring license campaign resolves team and department, deduplicates and expires', db.skipReason ? {skip: db.skipReason} : {},async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const {query}=require('../../src/providers/postgres/pool');
+  const v=require('../../src/providers/postgres/verificationService');
+  const lic=require('../../src/providers/postgres/licenseService');
+  const person=async name=>{
+    const email=name+'@example.test';
+    const e=await db.makeEmployee({email,department:'Studio'});
+    const {rows:[user]}=await query("INSERT INTO users(username,email,password_hash,role) VALUES ($1,$2,'x','Portal') RETURNING id AS uid,email",[name,email]);
+    return {...e,...user};
+  };
+  const [head,lead,a,b,excluded]=await Promise.all(['head','lead','a','b','excluded'].map(person));
+  const dept=(await query("INSERT INTO departments(name,manager_employee_id) VALUES('Studio',$1) RETURNING id",[head.id])).rows[0];
+  const team=(await query("INSERT INTO teams(name,department_id,lead_employee_id) VALUES('Art',$1,$2) RETURNING id",[dept.id,lead.id])).rows[0];
+  await query('UPDATE employees SET team_id=$1 WHERE id=$2',[team.id,a.id]);
+  for(const holder of [a,a,b,excluded]){
+    const product=await db.makeLicense();
+    await lic.assignLicense(product.id,holder.id,db.IT_USER);
+  }
+  const config={months:1,reviewBy:'manager',departments:['Studio'],excludeIds:[excluded.id],startAt:new Date(Date.now()+86400000)};
+  assert.deepEqual(await v.start(config,head,null,true,true),{recipients:2,assigned:3,unrouted:0});
+  assert.equal((await v.dashboard(null,true)).scheduled.length,0);
+  await v.start(config,head,null,true);
+  await assert.rejects(v.start(config,head,null,true));
+  const {scheduled:[plan]}=await v.dashboard(null,true);
+  await query("UPDATE verification_plans SET next_run=now()-interval '1 minute' WHERE id=$1",[plan.plan]);
+  await v.sweep();
+  const [round]=(await v.dashboard(null,true)).rounds;
+  assert.equal(round.total,3);
+  assert.deepEqual(await v.start(config,head,null,true,true),{recipients:0,assigned:0,unrouted:0});
+  assert.equal((await v.mine(head)).checks.length,1);
+  const leadChecks=(await v.mine(lead)).checks;
+  assert.equal(leadChecks.length,2);
+  assert.equal((await query("SELECT * FROM notifications WHERE user_id=$1 AND type='verification'",[lead.uid])).rowCount,1);
+  const result=await Promise.allSettled(['unused','using'].map(answer=>v.answer(leadChecks[0].id,{result:answer},lead)));
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  await query("UPDATE verification_rounds SET started=now()-interval '4 days', due=now()+interval '1 day' WHERE id=$1",[round.id]);
+  await v.sweep();
+  await v.sweep();
+  assert.equal((await query("SELECT * FROM notifications WHERE user_id=$1 AND title='verification_reminder'",[lead.uid])).rowCount,1);
+  await query("UPDATE verification_rounds SET due=now()-interval '1 minute' WHERE id=$1",[round.id]);
+  await assert.rejects(v.answer(leadChecks[1].id,{result:'using'},lead));
+  await v.sweep();
+  assert.equal((await v.dashboard(null,true)).rounds[0].expired,2);
+  await v.stop(plan.plan,null,true);
+  assert.equal((await v.dashboard(null,true)).rounds[0].next_run,null);
+});

@@ -6,7 +6,7 @@
 
 ITACM, kurumların kendi sunucularında çalıştırabileceği açık kaynaklı bir BT yönetim uygulamasıdır. Cihaz envanterini, çalışan zimmetlerini ve destek taleplerini birbirine bağlar. BT ekipleri bir cihazın kimde olduğunu, geçmiş arızalarını ve onarım maliyetlerini aynı kayıtta görebilir.
 
-[![v1.23.1](https://img.shields.io/badge/release-v1.23.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.1)
+[![v1.23.2](https://img.shields.io/badge/release-v1.23.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.2)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -22,13 +22,15 @@ ITACM, kurumların kendi sunucularında çalıştırabileceği açık kaynaklı 
 | Modül | Ne işe yarar? |
 | --- | --- |
 | **Envanter** | Cihazları, yazılım lisanslarını, mobil hatları ve sarf malzemelerini takip eder. Barkodla stok sayımını ve ağ bağlantılarının harita üzerinde görüntülenmesini destekler. |
-| **Zimmet yönetimi** | Cihaz teslimlerini, geçici kullanım sürelerini ve iadeleri kaydeder. Şirkete özel PDF belgeleri, dijital onay ve periyodik zimmet doğrulaması sunar. |
+| **Satın alma ve mal kabulü** | Donanım modülünde teklifleri karşılaştırabilir, onay isteyebilir ve sipariş oluşturabilirsiniz. Seri numaralarını barkodla okutarak veya her satıra bir seri numarası girerek tek seferde 100 cihaza kadar teslim alabilirsiniz. Her cihaza ayrı envanter numarası verilir. Kısmi teslimatta kalan adet siparişte görünür. |
+| **Lisans doğrulama** | Çalışanlara veya yöneticilerine hangi yazılım lisanslarına hâlâ ihtiyaç duyduklarını sorabilirsiniz. Seçtiğiniz ekipler ve departmanlar için tek seferlik veya tekrarlanan kampanyalar düzenleyebilirsiniz. |
+| **Zimmet yönetimi** | Çalışan adına cihaz rezervasyonu yapabilir, geçici zimmetleri takip edebilir ve süre uzatma taleplerini değerlendirebilirsiniz. Şirkete özel PDF belgeleri, dijital onay ve periyodik zimmet doğrulaması sunar. |
 | **Çalışan portalı** | Çalışanlar üzerlerindeki ekipmanı görebilir, teslimleri onaylayabilir, kayıp veya hasar bildirebilir ve destek taleplerini takip edebilir. |
 | **Servis masası** | Portal ve e-posta taleplerini ilgili cihazlarla eşleştirir. Ekipler görev dağılımını, onayları ve hizmet süresi hedeflerini takip edebilir. |
 | **Bakım ve onarım** | Servise gönderilen cihazların arıza, garanti, maliyet ve teslim bilgilerini saklar. |
 | **İK ve organizasyon** | Şirket, departman ve yönetici ilişkilerini tanımlar. İşe girişte ekipman hazırlığını, işten ayrılışta iadeleri ve görev devrini destekler. |
-| **Satın alma ve sözleşmeler** | Tedarikçileri, teklifleri, siparişleri, teslimatları ve sözleşme tarihlerini takip eder. Yenileme bütçesiyle planlanan ve gerçekleşen tutarları karşılaştırır. |
-| **Raporlama ve otomasyon** | Özelleştirilebilir raporlar, BT takvimi ve belirlenen koşullarda bildirim, e-posta veya destek talebi oluşturan kurallar sunar. |
+| **Tedarikçiler ve sözleşmeler** | Tedarikçileri ve sözleşme tarihlerini takip eder. Yenileme bütçesiyle planlanan ve gerçekleşen tutarları karşılaştırır. |
+| **Raporlama ve otomasyon** | Özelleştirilebilir raporlar, etkinlik türlerini seçebileceğiniz bir BT takvimi ve belirlenen koşullarda bildirim, e-posta veya destek talebi oluşturan kurallar sunar. |
 | **Güvenlik ve sistem yönetimi** | Rol bazlı erişimi, oturumları ve çok faktörlü doğrulamayı yönetir. Denetim kayıtlarını, sistem sağlığını ve yedekleri izlemeyi sağlar. |
 
 **Entegrasyonlar** · AD/LDAP, Microsoft Entra ID, Microsoft 365 lisans raporları, SMTP, IMAP ve S3 uyumlu depolama (MinIO dahil).

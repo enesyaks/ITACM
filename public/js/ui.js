@@ -587,6 +587,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
           placeholder: f.placeholder,
           searchUrl: f.searchUrl,
           excludeIds: f.excludeIds,
+          onChange: f.onChange,
         });
       });
       overlay.querySelectorAll('select[data-select-other]').forEach((sel) => {
@@ -616,7 +617,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
             continue;
           }
           if (f.type === 'selectOther') {
-            let v = form.elements[f.name].value;
+            let v = form.elements.namedItem(f.name).value;
             const custom = String(form.elements[`${f.name}__other`]?.value || '').trim();
             if (v === '__other__') {
               if (!custom) {
@@ -631,10 +632,10 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
             continue;
           }
           if (f.type === 'checkbox') {
-            data[f.name] = !!form.elements[f.name].checked;
+            data[f.name] = !!form.elements.namedItem(f.name).checked;
             continue;
           }
-          let v = form.elements[f.name].value;
+          let v = form.elements.namedItem(f.name).value;
           if (f.type === 'number') v = v === '' ? undefined : Number(v);
           if (v === '') v = undefined;
           data[f.name] = v;
@@ -1198,6 +1199,7 @@ function mountMultiSelects(root, onChangeMap) {
 /** ---------- Custom fields (Integrations → used on asset / employee / contract forms) ---------- */
 
 async function fetchCustomFields(entity, entityId) {
+  if (!Auth.canIam("integration", "read")) return { defs: [], values: {} };
   const [defs, values] = await Promise.all([
     api(`/integrations/custom-fields/${entity}`).catch(() => []),
     entityId

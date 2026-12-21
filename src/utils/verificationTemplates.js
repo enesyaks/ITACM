@@ -5,6 +5,8 @@ const flows = {
   handover_confirm: ['receipt','receive','#4841bf'],
   handover_accepted: ['accepted',null,'#087865'],
   handover_disputed: ['dispute','issue','#b54530'],
+  license_employee: ['licenses','myInfo','#146a99'],
+  license_manager: ['licenses','teamInfo','#5544aa'],
   verification_start: ['check','verify','#146a99'],
   verification_reminder: ['remind','reminder','#a05a0b'],
   verification_overdue: ['late','escalate','#a13d54']

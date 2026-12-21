@@ -12,7 +12,7 @@ Views.problems = async function (el) {
   const generation = el.dataset.navGen;
   const [problems, staff, incRes] = await Promise.all([
     api('/problems'),
-    api('/auth/users').catch(() => []),
+    api('/tickets/assignees').catch(() => []),
     api('/tickets?type=incident&limit=500').catch(() => []),
   ]);
   const staffList = Array.isArray(staff) ? staff : [];

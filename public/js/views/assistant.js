@@ -62,7 +62,7 @@
   }
 
   function isStaffUi() {
-    if (!Auth.profile) return false;
+    if (!Auth.profile || !Auth.canIam('ai','use')) return false;
     if (typeof isPortalUser === 'function' && isPortalUser()) return false;
     if (typeof isHrUser === 'function' && isHrUser()) return false;
     return true;

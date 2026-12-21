@@ -20,6 +20,15 @@ const requireTicketing = asyncHandler(async (req, res, next) => {
 });
 
 router.use(authenticate, requireTicketing);
+// Assignment pickers must not depend on access to IT account administration.
+router.get('/assignees', requireAnyPermission([['ticket','read'],['problem','read'],['change','read']]),
+  asyncHandler(async (req,res)=>{
+    const {rows}=await require('../providers/postgres/pool').query(
+      `SELECT id AS uid,username FROM users WHERE status='Active'
+       AND role IN ('Owner','Admin','Helpdesk') ORDER BY username,id`);
+    res.json({success:true,data:rows});
+  }));
+
 router.get('/workload',requirePermission('ticket','read'),asyncHandler(async(req,res)=>{
   const {rows}=await require('../providers/postgres/pool').query(`SELECT u.username AS name,count(*)::int AS total,
     count(*) FILTER(WHERE least(CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END,t.resolve_due_at)

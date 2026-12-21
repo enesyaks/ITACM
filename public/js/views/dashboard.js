@@ -1,4 +1,12 @@
 Views.dashboard = async function (el, params = {}) {
+  if (params.purchases==='1' && Auth.canIam('procurement','manage')) {
+    location.replace('#/assets?purchases=1');
+    return;
+  }
+  if (params.operations==='1' && Auth.canIam('automation','manage')) {
+    location.replace('#/automation');
+    return;
+  }
   const generation = el.dataset.navGen;
   const d = await api('/dashboard/stats');
   const updated = new Date();
@@ -41,7 +49,6 @@ Views.dashboard = async function (el, params = {}) {
   const time = updated.toLocaleTimeString(i18nLang(), { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   el.innerHTML = `
     ${pageHead(t('dash.title'), t('dash.sub'), `
-      ${Auth.canIam('procurement','manage')?`<button class="btn btn-outline" id="ws-purchases"><span class="ms">shopping_cart</span>${esc(t('po.title'))}</button>`:''}${Auth.canIam('automation','manage')?`<button class="btn btn-outline" id="ws-ops"><span class="ms">monitoring</span>${esc(t('ops.title'))}</button>`:''}
       <button type="button" id="ws-layout"  class="btn btn-outline" title="${esc(t('ws.layout'))}" aria-label="${esc(t('ws.layout'))}"><span class="ms">dashboard_customize</span></button>
       <button type="button" class="btn btn-outline dash-refresh"  data-refresh title="${esc(t('common.refresh'))}" aria-label="${esc(t('common.refresh'))}">
         <span class="ms" aria-hidden="true">refresh</span>
@@ -318,13 +325,6 @@ Views.dashboard = async function (el, params = {}) {
   const links=[...new Set(['calendar','executive','security',...(shortcuts[Auth.profile.role]||['reports','approvals'])])].map(k=>'#/'+k).filter(h=>allowed.has(h));
   if(links.length)el.querySelector('.grid-metrics').insertAdjacentHTML('beforebegin',`<nav class="quick18">${links.map(h=>`<a href="${h}"><span class="ms">${esc(allowed.get(h).icon)}</span>${esc(navLabel(allowed.get(h)))}</a>`).join('')}</nav>`);
   Workspace.dashboard(el);
-  if(params.purchases==='1'&&Auth.canIam('procurement','manage')) Workspace.purchases();
-  const ops = el.querySelector('#ws-ops');
-  el.querySelector('#ws-purchases')?.addEventListener('click',()=>Workspace.purchases());
-  if (ops) {
-    ops.onclick = () => Workspace.operations();
-    if (new URLSearchParams(location.hash.split('?')[1]).get('operations')==='1') ops.click();
-  }
   const queue = el.querySelector('#hr-queue');
   if (queue) renderHrQueue(queue, hrOn + hrOff);
 

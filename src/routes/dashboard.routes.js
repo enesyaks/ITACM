@@ -101,6 +101,15 @@ router.get(
 router.post(
   '/purchases',
   ...purchaseAccess,
+  (req,res,next)=>{
+    const body=req.body||{};
+    if(body.action!=='receive') return next();
+    if(body.serials!==undefined) return requirePermission('asset','create',()=>({
+      category:body.category,location:typeof body.location==='string'?body.location.trim():undefined
+    }))(req,res,next);
+    if(body.assetTag) return requirePermission('asset',body.warranty?'update':'read')(req,res,next);
+    next();
+  },
   asyncHandler(async (req, res) => {
     res.json({ success: true, data: await procurement.change(req.body || {}, req.user) });
   })

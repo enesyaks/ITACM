@@ -436,13 +436,101 @@ async function nextAssetTag() {
   const { getSettings } = require('./settingsService');
   const { assetTagPrefix } = await getSettings();
   const prefix = assetTagPrefix || 'IT';
-  // Prefix is sanitized to [A-Z0-9] only — safe in a POSIX regex.
-  const { rows } = await query(
-    `SELECT COALESCE(MAX(substring(asset_tag FROM $1)::int), 1000) AS mx
+  return (await allocateTags({query},prefix,1))[0];
+}
+
+async function allocateTags(client,prefix,count) {
+  // Prefixes are restricted to uppercase letters and digits in settings.
+  const {rows}=await client.query(
+    `SELECT COALESCE(MAX(substring(asset_tag FROM $1)::bigint),1000) AS mx
      FROM assets WHERE asset_tag ~ $2`,
-    [`^${prefix}-([0-9]+)$`, `^${prefix}-[0-9]+$`]
+    [`^${prefix}-([0-9]+)$`,`^${prefix}-[0-9]+$`]
   );
-  return `${prefix}-` + String(rows[0].mx + 1).padStart(4, '0');
+  return Array.from({length:count},(_,i)=>prefix+'-'+String(BigInt(rows[0].mx)+BigInt(i+1)).padStart(4,'0'));
+}
+
+async function insertAssetRecord(t, data, itUser, licenseIds, parentIds, isInfra) {
+  const { rows } = await t.query(
+    `INSERT INTO assets (asset_tag, serial_number, brand, model, category,
+                         mac_ethernet, mac_wifi, imei, imei2, specs, status, warranty_end_date, purchase_date, qr_code_string,
+                         location, lifecycle_months, notes, license_id,
+                         responsible_employee_id, responsible_employee_name,
+                         infra_role, rack, rack_unit, rack_u_start, rack_u_size,
+                         firmware_version, firmware_updated_at, mgmt_ip, parent_asset_id,
+                         cost, salvage_value, company_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,'{}'::jsonb),COALESCE($11,'In Stock'),$12,$13,$14,$15,$16,COALESCE($17,''),$18,$19,$20,
+             $21,$22,$23,$24,$25,$26,$27,$28,$29,COALESCE($30::numeric,0),$31,$32)
+     RETURNING id, asset_tag`,
+    [
+      data.asset_tag, data.serial_number, data.brand, data.model, data.category,
+      data.mac_ethernet || null, data.mac_wifi || null, data.imei || null, data.imei2 || null, data.specs || null,
+      data.status || null, data.warranty_end_date || null, data.purchase_date || null,
+      buildQrCodeString(data.asset_tag), data.location || null, data.lifecycle_months ?? null,
+      data.notes || '', data.license_id || null,
+      data.responsible_employee_id || null, data.responsible_employee_name || null,
+      data.infra_role || null, data.rack || null, data.rack_unit || null,
+      data.rack_u_start ?? null, data.rack_u_size ?? null,
+      data.firmware_version || null, data.firmware_updated_at || null,
+      data.mgmt_ip || null, data.parent_asset_id || null,
+      data.cost ?? null, data.salvage_value ?? null, data.company_id ?? null,
+    ]
+  );
+  const id = rows[0].id;
+  if (licenseIds.length) await syncAssetLicenses(t, id, licenseIds);
+  if (parentIds.length) await syncAssetParents(t, id, parentIds);
+
+  const createdNotes = isInfra
+    ? [
+      data.category,
+      data.location ? `location ${data.location}` : null,
+      data.responsible_employee_name ? `owner ${data.responsible_employee_name}` : null,
+      data.infra_role || null,
+    ].filter(Boolean).join(' · ')
+    : `${data.category || 'Hardware'} · ${data.brand || ''} ${data.model || ''}`.trim();
+
+  await insertAssetHistory(t, {
+    assetId: id,
+    assetTag: rows[0].asset_tag,
+    actionType: 'created',
+    notes: createdNotes,
+    employeeId: data.responsible_employee_id || null,
+    employeeName: data.responsible_employee_name || null,
+    itUser,
+  });
+
+  return { id, assetTag: rows[0].asset_tag };
+}
+
+// Allocate one contiguous block for the receipt. Never open another pool
+// connection here: the caller holds the purchase lock until every row is linked.
+async function receiveHardware(client, input, actor, order) {
+  const { serials, brand, model, category, location, companyId, warranty } = input;
+  if (!['Laptop','Desktop','Monitor','Television','Phone','Tablet','Printer','Keyboard','Mouse','Headset','Docking Station','Webcam','Peripheral','Accessory','Other'].includes(category)
+      || ![brand,model].every(v=>typeof v==='string' && v.trim() && v.length<=160)
+      || (location && (typeof location!=='string'||location.length>160))
+      || (companyId && !isUuid(companyId))) throw HttpError.badRequest('Invalid purchase details');
+  const company=(await client.query(`SELECT id FROM companies WHERE active AND
+    (CASE WHEN $1::uuid IS NULL THEN is_default ELSE id=$1 END) FOR SHARE`,[companyId||null])).rows[0];
+  if(!company) throw HttpError.badRequest('Invalid purchase details');
+  await client.query("SELECT pg_advisory_xact_lock(hashtext('purchase:hardware-tags'))");
+  const prefix=(await client.query("SELECT asset_tag_prefix FROM app_settings WHERE id=1")).rows[0].asset_tag_prefix||'IT';
+  const tags=await allocateTags(client,prefix,serials.length);
+  const rows=[];
+  for(const serial of serials){
+    await assertSerialAvailable(serial,{client});
+    const data=sanitize({brand:brand.trim(),model:model.trim(),category,location,
+      serialNumber:serial,assetTag:tags[rows.length],
+      warrantyEndDate:warranty||null,purchaseDate:order.ordered_at.toISOString().slice(0,10),
+      notes:'PO-'+order.id.slice(0,8)+' · '+input.invoice.trim()});
+    data.company_id=company.id;
+    try {
+      rows.push(await insertAssetRecord(client,data,actor,[],[],false));
+    } catch (err) {
+      if (err.code==='23505') conflictFromUniqueViolation(err,data);
+      throw err;
+    }
+  }
+  return rows;
 }
 
 async function createAsset(body, itUser) {
@@ -509,58 +597,14 @@ async function createAsset(body, itUser) {
   if (data.imei2) await assertImeiAvailable(data.imei2);
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (autoTag) data.asset_tag = await nextAssetTag();
+    const prefix = autoTag ? (await require('./settingsService').getSettings()).assetTagPrefix || 'IT' : null;
     try {
       return await withTransaction(async (t) => {
-        const { rows } = await t.query(
-          `INSERT INTO assets (asset_tag, serial_number, brand, model, category,
-                               mac_ethernet, mac_wifi, imei, imei2, specs, status, warranty_end_date, purchase_date, qr_code_string,
-                               location, lifecycle_months, notes, license_id,
-                               responsible_employee_id, responsible_employee_name,
-                               infra_role, rack, rack_unit, rack_u_start, rack_u_size,
-                               firmware_version, firmware_updated_at, mgmt_ip, parent_asset_id,
-                               cost, salvage_value, company_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,'{}'::jsonb),COALESCE($11,'In Stock'),$12,$13,$14,$15,$16,COALESCE($17,''),$18,$19,$20,
-                   $21,$22,$23,$24,$25,$26,$27,$28,$29,COALESCE($30::numeric,0),$31,$32)
-           RETURNING id, asset_tag`,
-          [
-            data.asset_tag, data.serial_number, data.brand, data.model, data.category,
-            data.mac_ethernet || null, data.mac_wifi || null, data.imei || null, data.imei2 || null, data.specs || null,
-            data.status || null, data.warranty_end_date || null, data.purchase_date || null,
-            buildQrCodeString(data.asset_tag), data.location || null, data.lifecycle_months ?? null,
-            data.notes || '', data.license_id || null,
-            data.responsible_employee_id || null, data.responsible_employee_name || null,
-            data.infra_role || null, data.rack || null, data.rack_unit || null,
-            data.rack_u_start ?? null, data.rack_u_size ?? null,
-            data.firmware_version || null, data.firmware_updated_at || null,
-            data.mgmt_ip || null, data.parent_asset_id || null,
-            data.cost ?? null, data.salvage_value ?? null, data.company_id ?? null,
-          ]
-        );
-        const id = rows[0].id;
-        if (licenseIds.length) await syncAssetLicenses(t, id, licenseIds);
-        if (parentIds.length) await syncAssetParents(t, id, parentIds);
-
-        const createdNotes = isInfra
-          ? [
-            data.category,
-            data.location ? `location ${data.location}` : null,
-            data.responsible_employee_name ? `owner ${data.responsible_employee_name}` : null,
-            data.infra_role || null,
-          ].filter(Boolean).join(' · ')
-          : `${data.category || 'Hardware'} · ${data.brand || ''} ${data.model || ''}`.trim();
-
-        await insertAssetHistory(t, {
-          assetId: id,
-          assetTag: rows[0].asset_tag,
-          actionType: 'created',
-          notes: createdNotes,
-          employeeId: data.responsible_employee_id || null,
-          employeeName: data.responsible_employee_name || null,
-          itUser,
-        });
-
-        return { id, assetTag: rows[0].asset_tag };
+        if (autoTag) {
+          await t.query("SELECT pg_advisory_xact_lock(hashtext('purchase:hardware-tags'))");
+          data.asset_tag = (await allocateTags(t,prefix,1))[0];
+        }
+        return insertAssetRecord(t, data, itUser, licenseIds, parentIds, isInfra);
       });
     } catch (err) {
       if (err instanceof HttpError) throw err;
@@ -1055,6 +1099,6 @@ async function returnAsset(assetId, { conditionNote } = {}, itUser, transaction)
 }
 
 module.exports = {
-  createAsset, updateAsset, listAssets, getAsset, returnAsset, nextAssetTag,
+  receiveHardware, createAsset, updateAsset, listAssets, getAsset, returnAsset, nextAssetTag,
   listEverAssignedAssetIds,
 };

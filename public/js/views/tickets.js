@@ -151,7 +151,7 @@ Views.tickets = async function (el, params = {}) {
 
   const generation=el.dataset.navGen;
   const [staff, stats0, catsRes, cannedRes, problemsRes, tplRes, workflow] = await Promise.all([
-    api('/auth/users').catch(() => []),
+    api('/tickets/assignees').catch(() => []),
     api('/tickets/stats').catch(() => null),
     api('/tickets/categories').catch(() => []),
     api('/tickets/canned').catch(() => []),
@@ -203,7 +203,7 @@ Views.tickets = async function (el, params = {}) {
       ${card(t('tk.kpiResolvedToday'), s.resolvedToday, 'task_alt', 'blue')}
     </div>${extra}`;
   };
-  const staffList = Array.isArray(staff) ? staff.filter(u=>u.status==='Active' && ['Admin','Owner','Helpdesk'].includes(u.role)) : [];
+  const staffList = Array.isArray(staff) ? staff : [];
 
   // Searchable pickers (datalist): build unique label→id maps for requester + asset.
   // Keep the queue fast. Resolve directories only when opening an editor.
@@ -1613,7 +1613,6 @@ Views.tickets = async function (el, params = {}) {
     const prioOpts = () => TR_PRIORITIES.map((v) => ({ v, l: tkPriorityLabel(v) }));
     const levelOpts = () => TR_LEVELS.map((v) => ({ v, l: tkPriorityLabel(v) }));
     const agentOpts = () => staffList
-      .filter((u) => ['Owner', 'Admin', 'Helpdesk'].includes(u.role))
       .map((u) => ({ v: u.uid, l: u.username }));
 
     const condRow = (c) => {

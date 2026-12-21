@@ -804,7 +804,7 @@ async function showApp() {
   renderNav();
   // Warm the company list so asset/employee forms and filters can render their
   // picker without a round trip. Failure is non-fatal — the forms await it too.
-  if (typeof Companies !== 'undefined') Companies.load().catch(() => {});
+  if (!isPortalUser() && typeof Companies !== 'undefined') Companies.load().catch(() => {});
   navigate().then(() => {
     if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
     let pendingTour;

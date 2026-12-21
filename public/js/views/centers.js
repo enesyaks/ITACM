@@ -30,40 +30,54 @@ function calendarFile20(events,labels,days){
   }).join('\r\n')+'\r\n';
 }
 Views.calendar=async function(el){
-  const lang=i18nLang(),labels={onboard:t('ops.onboard'),offboard:t('ops.offboard'),warranty:t('Warranty'),contract:t('lic.contract'),license:t('lic.f.secLicense'),maintenance:t('tk.work.maintenance'),campaign:t('v120.verification.deadline'),delivery:t('v120.delivery')};
+  const lang=i18nLang(),labels={onboard:t('ops.onboard'),offboard:t('ops.offboard'),warranty:t('po.warranty'),contract:t('lic.contract'),license:t('lic.f.secLicense'),maintenance:t('tk.work.maintenance'),campaign:t('v120.verification.deadline'),delivery:t('v120.delivery')};
   const date=d=>new Date(d+'T12:00:00'),plus=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12);
   const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
   const today=iso(new Date()),monday=d=>plus(d,-((d.getDay()+6)%7));
   let focus=date(today),mode='month',events=[],seq=0;
   const options=(values,any)=>[any,...values].map((x,i)=>`<option value="${i?esc(x):''}">${esc(x)}</option>`).join('');
+  const kinds=Object.keys(labels),prefKey='itacm:calendar:hidden:'+Auth.profile.uid;
+  const hidden=new Set();
+  try{
+    const saved=JSON.parse(localStorage.getItem(prefKey));
+    if(Array.isArray(saved))for(const k of saved)if(kinds.includes(k))hidden.add(k);
+  }catch{/* Storage may be unavailable in private browsing. */}
   const canPlan=hasAllIam([['asset','read'],['maintenance','read'],['maintenance','create']]);
   el.innerHTML=`<section class="center20">${head20('calendar_month',t('nav.calendar'),t('v120.people.equipment.and.deadlines'),canPlan?`<button class="btn" data-plan>＋ ${labels.maintenance}</button>`:'')}
-    <div class="tools20"><select data-kind class="input" aria-label="${t('hr.type')}"><option value="">${t('v120.all.events')}</option>${Object.entries(labels).map(([k,n])=>`<option value="${k}">${n}</option>`).join('')}</select>
+    <div class="tools20"><button type="button" class="btn btn-outline" data-toggle-kinds aria-expanded="false" aria-controls="calendar-kinds">${icon20('tune')} <span data-kind-summary></span> ${icon20('expand_more')}</button>
     <select data-company class="input" aria-label="${t('co.colName')}"></select><select data-department class="input" aria-label="${t('ws.unit')}"></select>
     <button data-export class="btn btn-outline">${icon20('download')} ICS</button></div>
+    <section class="panel20 calendar-kinds" id="calendar-kinds" hidden>
+      <div class="tools20"><h3>${t('calendar.visible')}</h3>
+        <button type="button" data-all-kinds class="btn btn-outline">${t('v120.all.events')}</button></div>
+      <div class="kind-options">${kinds.map(k=>`<label class="event20 ${k}"><input type="checkbox" data-kind="${k}" ${hidden.has(k)?'':'checked'}>${esc(labels[k])}</label>`).join('')}</div>
+    </section>
     <article class="panel20"><div class="tools20"><button data-move="-1" aria-label="${t('v120.previous')}" class="btn btn-outline">‹</button>
     <button data-move="0" class="btn btn-outline">${t('desk.today')}</button><button data-move="1" aria-label="${t('vf.next')}" class="btn btn-outline">›</button><h3></h3>
     <div>${[['day',t('v120.day')],['week',t('v120.week')],['month',t('v120.month')]].map(([k,v])=>`<button class="btn btn-outline" data-mode="${k}">${v}</button>`).join('')}</div></div>
     <div data-grid></div><div data-agenda></div></article></section>`;
   const root=el.querySelector('.center20'),get=s=>root.querySelector(s),grid=get('[data-grid]'),agenda=get('[data-agenda]');
-  const filters=['kind','company','department'];
+  const filters=['company','department'];
   const valuesFor=(event,key)=>key==='department' && event.departments?.length ? event.departments : [event[key]];
-  const filtered=()=>events.filter(event=>filters.every(key=>{
+  const filtered=()=>events.filter(event=>!hidden.has(event.kind)&&filters.every(key=>{
     const selected=get('[data-'+key+']').value;
     return !selected || valuesFor(event,key).includes(selected);
   }));
   function draw(){
     const rows=filtered(),first=mode==='month'?new Date(focus.getFullYear(),focus.getMonth(),1,12):mode==='week'?monday(focus):focus;
     const count=mode==='month'?new Date(first.getFullYear(),first.getMonth()+1,0).getDate():mode==='week'?7:1;
+    get('[data-kind-summary]').textContent=hidden.size
+      ? t('calendar.visible')+' · '+(kinds.length-hidden.size)+'/'+kinds.length : t('v120.all.events');
+    get('[data-all-kinds]').disabled=!hidden.size;
     get('[data-export]').disabled=!rows.length;
-    get('h3').textContent=mode==='month'?first.toLocaleDateString(lang,{month:'long',year:'numeric'}):first.toLocaleDateString(lang)+(count>1?' – '+plus(first,6).toLocaleDateString(lang):'');
+    get('article h3').textContent=mode==='month'?first.toLocaleDateString(lang,{month:'long',year:'numeric'}):first.toLocaleDateString(lang)+(count>1?' – '+plus(first,6).toLocaleDateString(lang):'');
     grid.className='grid20';
     grid.innerHTML=mode==='day'?'':Array.from({length:7},(_,i)=>`<small>${plus(monday(first),i).toLocaleDateString(lang,{weekday:'short'})}</small>`).join('')+
       Array.from({length:count},(_,i)=>{
         const d=iso(plus(first,i)),items=rows.filter(e=>e.day===d);
         return `<button data-day="${d}" aria-label="${d} · ${items.length}" class="${d===today?'today':''}" style="${i?'':'grid-column-start:'+((first.getDay()+6)%7+1)}">${plus(first,i).getDate()}<div>${items.slice(0,2).map(e=>`<span class="event20 ${e.kind}">${esc(e.title)}</span>`).join('')}${items.length>2?'<small>+'+(items.length-2)+'</small>':''}</div></button>`;
       }).join('');
-    const url=e=>({warranty:'#/assets?search='+encodeURIComponent(e.ref),maintenance:'#/assets?search='+encodeURIComponent(e.ref),contract:'#/providers?tab=contracts&contractId='+e.id,license:'#/licenses?open='+e.id,delivery:'#/dashboard?purchases=1',campaign:'#/handover?verification=1',onboard:'#/dashboard?hrRequest='+e.id,offboard:'#/dashboard?hrRequest='+e.id})[e.kind];
+    const url=e=>({warranty:'#/assets?search='+encodeURIComponent(e.ref),maintenance:'#/assets?search='+encodeURIComponent(e.ref),contract:'#/providers?tab=contracts&contractId='+e.id,license:'#/licenses?open='+e.id,delivery:'#/assets?purchases=1',campaign:'#/handover?verification=1',onboard:'#/dashboard?hrRequest='+e.id,offboard:'#/dashboard?hrRequest='+e.id})[e.kind];
     agenda.innerHTML=`<h3>${t('v120.agenda')} · ${rows.length}</h3>`+rows.map(e=>`<a class="item20" href="${esc(url(e))}"><b>${date(e.day).toLocaleDateString(lang,{day:'numeric',month:'short'})}</b><span class="event20 ${e.kind}">${labels[e.kind]}</span><div><b>${esc(e.title)}</b><small>${esc([e.company,e.department].filter(Boolean).join(' · '))}</small></div>${icon20('arrow_outward')}</a>`).join('')+(rows.length?'':t('v120.no.events.in.this.range'));
   }
   async function load(){
@@ -75,7 +89,7 @@ Views.calendar=async function(el){
       const data=await api('/dashboard/calendar?start='+iso(first)+'&end='+iso(last));
       if(id!==seq)return;
       events=data;
-      for(const key of filters.slice(1)){
+      for(const key of filters){
         const f=get('[data-'+key+']'),value=f.value;
         f.innerHTML=options([...new Set([value,...data.flatMap(e=>valuesFor(e,key))].filter(Boolean))].sort(),key==='company'?t('co.allCompanies'):t('vf.all'));
         f.value=value;
@@ -83,7 +97,27 @@ Views.calendar=async function(el){
       draw();
     }catch(e){if(id===seq)agenda.textContent=e.message;}
   }
-  root.onchange=draw;
+  const toggle=get('[data-toggle-kinds]'),picker=get('#calendar-kinds');
+  toggle.onclick=()=>{
+    picker.hidden=!picker.hidden;
+    toggle.setAttribute('aria-expanded',String(!picker.hidden));
+  };
+  picker.onkeydown=e=>{if(e.key==='Escape'){toggle.click();toggle.focus();}};
+  function saveKinds(){
+    try{localStorage.setItem(prefKey,JSON.stringify([...hidden]));}catch{/* Session only. */}
+    draw();
+  }
+  get('[data-all-kinds]').onclick=()=>{
+    hidden.clear();
+    picker.querySelectorAll('[data-kind]').forEach(box=>box.checked=true);
+    saveKinds();
+  };
+  root.onchange=e=>{
+    const k=e.target.dataset.kind;
+    if(!k)return draw();
+    if(e.target.checked)hidden.delete(k);else hidden.add(k);
+    saveKinds();
+  };
   root.onclick=e=>{
     const b=e.target.closest('button');if(!b)return;
     const {mode:m,day,move}=b.dataset;

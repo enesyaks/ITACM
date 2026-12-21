@@ -7,7 +7,7 @@ function notificationTitle(n) {
   if (title==='handover_reminder') return t('vf.receiptReminder');
   if (n.type==='handover' && title.includes('Confirm receipt')) return t('vf.receipt');
   if (n.type==='verification') {
-    const key = {verification_start:'check',verification_overdue:'late',verification_reminder:'remind'}[title];
+    const key = {license_employee:'licenses',license_manager:'licenses',verification_start:'check',verification_overdue:'late',verification_reminder:'remind'}[title];
     if (key) return t('vf.'+key);
   }
   const [prefix, state] = title.split(' · ');

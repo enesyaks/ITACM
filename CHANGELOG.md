@@ -4,6 +4,29 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.23.2] — 2026-12-21
+
+### Hardware purchasing and receiving
+
+- Open **Hardware → Purchasing** to compare quotes, route approvals and record orders.
+- Scan serial barcodes or paste up to 100 serial numbers per delivery. Each new device gets an inventory tag and a receipt linked to the order.
+- Receive partial shipments and track the outstanding quantity. Duplicate serials roll back the batch. Existing devices must be eligible stock.
+
+### License reviews
+
+- Ask employees or managers to review assigned software independently of hardware checks.
+- Schedule recurring campaigns for teams and departments, send reminders and track responses.
+
+### Daily operations
+
+- Reserve equipment for an employee, review loan extension requests in the approval inbox and select a reviewer for data disposal.
+- Choose which event types appear on the IT calendar.
+- Helpdesk can load eligible assignees without user administration access. Portal and Helpdesk screens skip unnecessary privileged requests.
+
+### Upgrade
+
+Back up PostgreSQL and uploaded files before updating. This release includes migrations 128–131 for disposal reviewers, loan approvals, reservations and license campaigns.
+
 ## [1.23.1] — 2026-12-20
 
 ### Loan extensions

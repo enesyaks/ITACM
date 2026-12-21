@@ -5,13 +5,18 @@ const { isUuid } = require('./rowMapper');
 
 const verificationMail = require('./verificationMail');
 
+// Resolve again on every read, send and decision. A former manager cannot act on an old link.
+const currentSeat = `EXISTS (SELECT FROM license_review_targets v WHERE v.id=i.item_id
+  AND v.employee_id=i.employee_id AND i.reviewer_id=CASE WHEN i.kind='license_manager' THEN v.manager_id ELSE v.employee_id END)`;
+
 async function notify(c,round,event,channel) {
   const manager = event==='verification_overdue';
   const from = `FROM verification_items i
     JOIN employees e ON e.id=i.employee_id AND e.status='Active'
-    JOIN employees dest ON dest.id=${manager ? 'e.manager_employee_id' : 'e.id'} AND dest.status='Active'
+    JOIN employees dest ON dest.id=${manager ? 'e.manager_employee_id' : 'coalesce(i.reviewer_id,e.id)'} AND dest.status='Active'
     JOIN users u ON lower(u.email)=lower(dest.email) AND u.status='Active'
-    WHERE i.round_id=$1 AND ${manager?"i.result='expired'":'i.result IS NULL'}`;
+    WHERE i.round_id=$1 AND (i.reviewer_id IS NULL OR ${currentSeat})
+    AND ${manager?"i.kind<>'license_manager'":"true"} AND ${manager?"i.result='expired'":'i.result IS NULL'}`;
   if (channel!=='email') await c.query(`INSERT INTO notifications(user_id,type,title,link)
     SELECT DISTINCT u.id,'verification',$2,$3 ${from}`,[round,event,manager?'#/notifications':'#/zimmetlerim']);
   if (channel!=='app') await c.query(`INSERT INTO verification_mail(event,source_id,recipient)
@@ -23,18 +28,31 @@ async function validateChannel(channel) {
   if (channel!=='app' && !await verificationMail.ready()) throw HttpError.badRequest('Configure mail notifications and portal URL first');
 }
 
-async function setChannel(id,channel,scope=null) {
+async function setChannel(id,channel,scope=null,licenses=false) {
   await validateChannel(channel);
   if (!isUuid(id)) throw HttpError.badRequest('Invalid plan');
-  const {rows:[plan]}=await query('UPDATE verification_plans SET channel=$2 WHERE id=$1 AND ($3::text[] IS NULL OR departments <@ $3) RETURNING id,channel',[id,channel,scope]);
+  const {rows:[plan]}=await query(`UPDATE verification_plans SET channel=$2 WHERE id=$1 AND (audience_type<>'equipment')=$4 AND ($3::text[] IS NULL OR departments <@ $3) RETURNING id,channel`,[id,channel,scope,licenses]);
   if (!plan) throw HttpError.notFound();
   return plan;
 }
 
 async function expire(c) {
+  await c.query(`UPDATE verification_items i SET result='unrouted'
+    WHERE i.reviewer_id IS NOT NULL AND i.result IS NULL AND NOT ${currentSeat}`);
   await c.query(`UPDATE verification_items i SET result='expired' FROM verification_rounds r
     WHERE i.round_id=r.id AND i.result IS NULL AND r.due<=now()`);
 }
+
+// Preview and launch share the same eligibility and organization rules.
+const seatAudience = manager => `
+      FROM license_review_targets v JOIN license_assignments a ON a.id=v.id
+      LEFT JOIN employees reviewer ON reviewer.id=${manager?'v.manager_id':'v.employee_id'}
+        AND EXISTS (SELECT FROM users u WHERE lower(u.email)=lower(reviewer.email) AND u.status='Active')
+        AND NOT EXISTS (SELECT FROM employees other WHERE lower(other.email)=lower(reviewer.email)
+          AND other.status='Active' AND other.id<>reviewer.id)
+      WHERE ($2::text[] IS NULL OR v.department=ANY($2))
+        AND (cardinality($3::uuid[])=0 OR v.employee_id=ANY($3)) AND v.employee_id<>ALL($4::uuid[])
+`;
 
 async function launch(c, plan) {
   const {rows:[round]} = await c.query(`INSERT INTO verification_rounds(plan_id,started,due)
@@ -42,6 +60,19 @@ async function launch(c, plan) {
       CASE WHEN $4::int>0 THEN $2::timestamptz+make_interval(months=>$4) END)) RETURNING id`,
     [plan.id,plan.next_run,plan.duration_seconds,plan.months]);
   let count = 0;
+  if (plan.audience_type !== 'equipment') {
+    const manager = plan.audience_type === 'manager';
+    const added = await c.query(`INSERT INTO verification_items(round_id,employee_id,kind,item_id,label,reviewer_id,result)
+      SELECT $1,v.employee_id,$5,v.id,v.software_name,reviewer.id,
+        CASE WHEN reviewer.id IS NULL THEN 'unrouted' END
+      ${seatAudience(manager)}
+      ORDER BY a.id FOR SHARE OF a ON CONFLICT DO NOTHING RETURNING result`,
+      [round.id,plan.departments,plan.include_ids,plan.exclude_ids,manager?'license_manager':'license']);
+    count = added.rows.filter(r=>!r.result).length;
+    if (count) await notify(c,round.id,'license_'+plan.audience_type,plan.channel);
+    await c.query('UPDATE verification_plans SET next_run=CASE WHEN months>0 THEN next_run+make_interval(months=>months) END WHERE id=$1',[plan.id]);
+    return added.rowCount;
+  }
   for (const [table,label] of [['assets',"concat_ws(' · ',a.asset_tag,a.brand,a.model)"],['mobile_lines',"concat_ws(' · ',a.phone_number,a.operator)"]]) {
     const added = await c.query(`INSERT INTO verification_items(round_id,employee_id,kind,item_id,label)
       SELECT $1,e.id,'${table}',a.id,${label} FROM ${table} a
@@ -57,7 +88,9 @@ async function launch(c, plan) {
   return count;
 }
 
-async function start(body,user,scope=null) {
+async function start(body,user,scope=null,licenses=false,preview=false) {
+  const mode = licenses ? body?.reviewBy : 'equipment';
+  if (licenses && !['employee','manager'].includes(mode)) throw HttpError.badRequest('Invalid reviewer');
   const months = body?.months;
   const now=Date.now();
   const startAt=body.startAt ? Date.parse(body.startAt) : now;
@@ -79,6 +112,16 @@ async function start(body,user,scope=null) {
   const exclude=list(body.excludeIds ?? [],isUuid);
   if ((body.onlySelected && !include.length) || include.some(id=>exclude.includes(id)))
     throw HttpError.badRequest('Invalid verification audience');
+  if (licenses && preview) {
+    const manager=mode==='manager';
+    const {rows:[stats]}=await query(`SELECT count(DISTINCT reviewer.id)::int AS recipients,
+        count(reviewer.id)::int AS assigned,count(*) FILTER(WHERE reviewer.id IS NULL)::int AS unrouted
+      ${seatAudience(manager)}
+      AND NOT EXISTS (SELECT FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id
+        WHERE i.item_id=v.id AND i.kind=$1 AND i.result IS NULL AND r.due>now() AND ${currentSeat})`,
+      [manager?'license_manager':'license',departments,include,exclude]);
+    return stats;
+  }
   if (![0,1,3,6,12].includes(months) || !isUuid(user.uid)) throw HttpError.badRequest('Invalid schedule');
   return withTransaction(async c => {
     await c.query('SELECT pg_advisory_xact_lock(1160616)');
@@ -90,16 +133,16 @@ async function start(body,user,scope=null) {
         AND ($2::text[] IS NULL OR department=ANY($2))`,[people,departments]);
       if (found.rowCount!==people.length) throw HttpError.forbidden('Employee outside campaign audience');
     }
-    if (months && (await c.query(`SELECT 1 FROM verification_plans WHERE months>0 AND next_run IS NOT NULL
+    if (months && (await c.query(`SELECT 1 FROM verification_plans WHERE months>0 AND next_run IS NOT NULL AND audience_type=$4
       AND (departments IS NULL OR $1::text[] IS NULL OR departments && $1)
       AND CASE WHEN cardinality($2::uuid[])>0 THEN EXISTS(
         SELECT FROM unnest($2::uuid[]) person WHERE person<>ALL(exclude_ids)
         AND (cardinality(include_ids)=0 OR person=ANY(include_ids)))
-        ELSE cardinality(include_ids)=0 OR NOT include_ids <@ $3::uuid[] END`,[departments,include,exclude])).rowCount)
+        ELSE cardinality(include_ids)=0 OR NOT include_ids <@ $3::uuid[] END`,[departments,include,exclude,mode])).rowCount)
       throw HttpError.conflict('An overlapping schedule already exists.');
     await expire(c);
-    const {rows:[plan]} = await c.query(`INSERT INTO verification_plans(department,months,created_by,channel,next_run,duration_seconds,departments,include_ids,exclude_ids)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[department,months,user.uid,channel,new Date(startAt),duration,departments,include,exclude]);
+    const {rows:[plan]} = await c.query(`INSERT INTO verification_plans(department,months,created_by,channel,next_run,duration_seconds,departments,include_ids,exclude_ids,audience_type)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,[department,months,user.uid,channel,new Date(startAt),duration,departments,include,exclude,mode]);
     if (startAt>now) return {scheduled:true,startAt:plan.next_run};
     const count = await launch(c,plan);
     if (!count) throw HttpError.conflict('No eligible items. Check active logins, assignments and pending checks.');
@@ -126,43 +169,48 @@ async function sweep() {
   });
 }
 
-async function stop(id,scope=null) {
+async function stop(id,scope=null,licenses=false) {
   if (!isUuid(id)) throw HttpError.badRequest('Invalid plan');
-  const stopped = await query('UPDATE verification_plans SET next_run=NULL WHERE id=$1 AND ($2::text[] IS NULL OR departments <@ $2) RETURNING id',[id,scope]);
+  const stopped = await query(`UPDATE verification_plans SET next_run=NULL WHERE id=$1 AND (audience_type<>'equipment')=$3 AND ($2::text[] IS NULL OR departments <@ $2) RETURNING id`,[id,scope,licenses]);
   if (!stopped.rowCount) throw HttpError.notFound();
   return stopped.rows[0];
 }
 
-async function dashboard(scope=null) {
-  const rounds = await query(`SELECT r.id,r.started,r.due,p.id AS plan,p.department,p.next_run,p.months,p.channel,cardinality(p.include_ids) AS included,cardinality(p.exclude_ids) AS excluded,
+async function dashboard(scope=null,licenses=false) {
+  const rounds = await query(`SELECT r.id,r.started,r.due,p.audience_type,p.id AS plan,p.department,p.next_run,p.months,p.channel,cardinality(p.include_ids) AS included,cardinality(p.exclude_ids) AS excluded,
     count(i.id)::int AS total,count(i.result) FILTER(WHERE i.result<>'expired')::int AS done,
     count(*) FILTER(WHERE i.result='expired' OR (r.due<=now() AND i.result IS NULL))::int AS expired,
     (r.due<=now() OR count(i.id)=count(i.result)) AS finished,
-    count(*) FILTER(WHERE i.result IN ('missing','damaged'))::int AS issues,
-    count(*) FILTER(WHERE i.result='returned')::int AS returned
+    count(*) FILTER(WHERE i.result IN ('missing','damaged','unused','notMine','unrouted'))::int AS issues,
+    count(*) FILTER(WHERE i.result='returned')::int AS returned,
+    count(*) FILTER(WHERE i.result='unrouted')::int AS unrouted
     FROM verification_rounds r JOIN verification_plans p ON p.id=r.plan_id
     LEFT JOIN verification_items i ON i.round_id=r.id LEFT JOIN employees e ON e.id=i.employee_id
-    WHERE $1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1))
-    GROUP BY r.id,p.id ORDER BY r.started DESC`,[scope]);
-  const issues = await query(`SELECT h.id,h.receipt_id,h.employee_name AS name,h.disputed_at AS at,h.dispute_reason AS note,h.review_ticket,'dispute' AS result,
+    WHERE (p.audience_type<>'equipment')=$2 AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1)))
+    GROUP BY r.id,p.id ORDER BY r.started DESC`,[scope,licenses]);
+  const issues = licenses ? await query(`SELECT i.id,i.label AS note,i.kind,e.full_name AS name,coalesce(i.answered,r.started) AS at,i.result
+    FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN verification_plans p ON p.id=r.plan_id
+    JOIN employees e ON e.id=i.employee_id WHERE i.result IN ('unused','notMine','unrouted')
+    AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1))) ORDER BY at DESC LIMIT 100`,[scope])
+    : await query(`SELECT h.id,h.receipt_id,h.employee_name AS name,h.disputed_at AS at,h.dispute_reason AS note,h.review_ticket,'dispute' AS result,
     (SELECT jsonb_agg(coalesce(x->>'phoneNumber',x->>'assetTag',x->>'serialNumber')) FROM jsonb_array_elements(h.items) x) AS labels,
     jsonb_array_length(h.dispute_log) AS version
     FROM receipt_units h JOIN employees e ON e.id=h.employee_id WHERE h.disputed_at IS NOT NULL AND h.reclaimed_at IS NULL AND ($1::text[] IS NULL OR e.department=ANY($1)) UNION ALL
     (SELECT i.id,i.id,e.full_name,i.answered,i.label||' · '||i.note,i.review_ticket,i.result,NULL,NULL
     FROM verification_items i LEFT JOIN employees e ON e.id=i.employee_id WHERE i.result IN ('missing','damaged') AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY i.answered DESC LIMIT 100) ORDER BY at DESC`,[scope]);
-  const scheduled=await query(`SELECT id AS plan,department,months,channel,cardinality(include_ids) AS included,cardinality(exclude_ids) AS excluded,next_run,next_run+make_interval(secs=>duration_seconds) AS due
-    FROM verification_plans p WHERE next_run IS NOT NULL AND ($1::text[] IS NULL OR departments <@ $1)
-    AND NOT EXISTS (SELECT FROM verification_rounds r WHERE r.plan_id=p.id) ORDER BY next_run`,[scope]);
-  const pending=await query(`SELECT h.id,h.employee_name,h.transaction_date,h.reminder_days,h.reminded_at
+  const scheduled=await query(`SELECT id AS plan,audience_type,department,months,channel,cardinality(include_ids) AS included,cardinality(exclude_ids) AS excluded,next_run,next_run+make_interval(secs=>duration_seconds) AS due
+    FROM verification_plans p WHERE (audience_type<>'equipment')=$2 AND next_run IS NOT NULL AND ($1::text[] IS NULL OR departments <@ $1)
+    AND NOT EXISTS (SELECT FROM verification_rounds r WHERE r.plan_id=p.id) ORDER BY next_run`,[scope,licenses]);
+  const pending=licenses?{rows:[]}:await query(`SELECT h.id,h.employee_name,h.transaction_date,h.reminder_days,h.reminded_at
     FROM handovers h JOIN employees e ON e.id=h.employee_id JOIN users u ON lower(u.email)=lower(e.email)
     WHERE ${pendingDigital} AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY h.transaction_date`,[scope]);
   return {pending:pending.rows,scheduled:scheduled.rows,rounds:rounds.rows,issues:issues.rows,scope,mailReady:await verificationMail.ready()};
 }
 
 async function employee(c,user) {
-  const {rows:[e]} = await c.query("SELECT id,full_name FROM employees WHERE lower(email)=lower($1) AND status='Active' FOR SHARE",[user.email]);
-  if (!e || !isUuid(user.uid)) throw HttpError.forbidden();
-  return e;
+  const {rows} = await c.query("SELECT id,full_name FROM employees WHERE lower(email)=lower($1) AND status='Active' FOR SHARE",[user.email]);
+  if (rows.length!==1 || !isUuid(user.uid)) throw HttpError.forbidden();
+  return rows[0];
 }
 
 // Exclude legacy PDFs and receipts whose equipment has already been returned.
@@ -239,13 +287,16 @@ async function mine(user) {
   return withTransaction(async c => {
     const e = await employee(c,user);
     const receipts = await c.query(`SELECT id,receipt_id,transaction_date,items FROM receipt_units WHERE ${eligible} ORDER BY transaction_date DESC`,[e.id]);
-    const checks = await c.query(`SELECT i.id,i.label,i.kind,r.due FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id
-      WHERE i.employee_id=$1 AND i.result IS NULL AND r.due>now() ORDER BY r.due,i.label`,[e.id]);
-    const history = await c.query(`SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label FROM receipt_units
+    const checks = await c.query(`SELECT i.id,i.label,i.kind,r.due,CASE WHEN i.kind='license_manager' THEN holder.full_name END AS holder
+      FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN employees holder ON holder.id=i.employee_id
+      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND (i.reviewer_id IS NULL OR ${currentSeat}) AND i.result IS NULL AND r.due>now() ORDER BY r.due,i.label`,[e.id]);
+    const history = await c.query(`SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label,false AS team FROM receipt_units
       WHERE employee_id=$1 AND (ack_at IS NOT NULL OR disputed_at IS NOT NULL)
-      UNION ALL SELECT h.receipt_id,(d->>'at')::timestamptz,'dispute',coalesce(h.items->0->>'phoneNumber',h.items->0->>'assetTag')
+      UNION ALL SELECT h.receipt_id,(d->>'at')::timestamptz,'dispute',coalesce(h.items->0->>'phoneNumber',h.items->0->>'assetTag'),false
         FROM receipt_units h CROSS JOIN LATERAL jsonb_array_elements(h.dispute_log) d WHERE h.employee_id=$1
-      UNION ALL SELECT id,answered,result,label FROM verification_items WHERE employee_id=$1 AND response_user IS NOT NULL ORDER BY at DESC LIMIT 20`,[e.id]);
+      UNION ALL SELECT i.id,i.answered,i.result,CASE WHEN i.kind='license_manager' THEN concat_ws(' · ',h.full_name,i.label) ELSE i.label END,i.kind='license_manager'
+      FROM verification_items i LEFT JOIN employees h ON h.id=i.employee_id
+      WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND i.response_user=$2 ORDER BY at DESC LIMIT 20`,[e.id,user.uid]);
     return { receipts: receipts.rows.map(r=>({id:r.id,receiptId:r.receipt_id,date:r.transaction_date,labels:r.items.map(i=>[i.assetTag || i.phoneNumber,i.brand,i.model,i.serialNumber,i.conditionNote].filter(Boolean).join(' · '))})), checks:checks.rows, history:history.rows };
   });
 }
@@ -253,6 +304,18 @@ async function mine(user) {
 async function answer(id,body,user,ip) {
   const result = body?.result;
   const note = String(body?.note || '').trim();
+  if (['using','unused','notMine'].includes(result)) {
+    if (!isUuid(id)) throw HttpError.badRequest('Invalid assignment');
+    return withTransaction(async c=>{
+      const e = await employee(c,user);
+      const updated = await c.query(`UPDATE verification_items i SET result=$3,answered=now(),response_user=$4
+        WHERE i.id=$1 AND i.reviewer_id=$2 AND i.result IS NULL AND i.kind IN ('license','license_manager')
+          AND ${currentSeat} AND EXISTS (SELECT FROM verification_rounds r WHERE r.id=i.round_id AND r.due>now())`,
+        [id,e.id,result,user.uid]);
+      if (!updated.rowCount) throw HttpError.conflict('Review unavailable');
+      return {result};
+    });
+  }
   const receipt = ['accept','dispute'].includes(result);
   const issue = ['dispute','missing','damaged'].includes(result);
   if (!isUuid(id) || (!receipt && !issue && result!=='held') || (issue && !note) || note.length>600) throw HttpError.badRequest('Invalid response or missing reason');
@@ -265,7 +328,7 @@ async function answer(id,body,user,ip) {
       dispute_reason=$7,ack_token=NULL WHERE ${eligible} AND id=$2 RETURNING id,items,review_ticket`,
       [e.id,id,user.uid,!issue,e.full_name,ip,issue?note:null])
       : await c.query(`UPDATE verification_items SET result=$3,note=$4,answered=now(),response_user=$5
-        WHERE employee_id=$1 AND id=$2 AND result IS NULL AND EXISTS (SELECT FROM verification_rounds r WHERE r.id=round_id AND r.due>now()) RETURNING label,kind,item_id`,[e.id,id,result,issue?note:null,user.uid]);
+        WHERE employee_id=$1 AND kind IN ('assets','mobile_lines') AND id=$2 AND result IS NULL AND EXISTS (SELECT FROM verification_rounds r WHERE r.id=round_id AND r.due>now()) RETURNING label,kind,item_id`,[e.id,id,result,issue?note:null,user.uid]);
     if (!updated.rowCount) throw HttpError.conflict('Already answered or no longer assigned');
     const row=updated.rows[0];
     const tag=row.items?.[0]?.phoneNumber||row.items?.[0]?.assetTag;
@@ -319,14 +382,14 @@ async function answer(id,body,user,ip) {
     return {result,ticketFailed:true};
   }
 }
-async function detail(id,scope=null) {
+async function detail(id,scope=null,licenses=false) {
   if (!isUuid(id)) throw HttpError.badRequest('Invalid round');
-  return (await query(`SELECT e.full_name AS name,e.department,i.kind,i.label,i.item_id,i.note,i.answered,
+  return (await query(`SELECT e.full_name AS name,e.department,reviewer.full_name AS reviewer,i.kind,i.label,i.item_id,i.note,i.answered,
       COALESCE(i.result,CASE WHEN r.due<=now() THEN 'expired' END) AS result,t.number,t.status
-    FROM verification_items i LEFT JOIN tickets t ON t.id=i.review_ticket
+    FROM verification_items i LEFT JOIN employees reviewer ON reviewer.id=i.reviewer_id LEFT JOIN tickets t ON t.id=i.review_ticket
     LEFT JOIN employees e ON e.id=i.employee_id JOIN verification_rounds r ON r.id=i.round_id JOIN verification_plans p ON p.id=r.plan_id
-    WHERE i.round_id=$1 AND ($2::text[] IS NULL OR (p.departments <@ $2 AND e.department=ANY($2)))
-    ORDER BY i.result NULLS FIRST,e.full_name,i.label`,[id,scope])).rows;
+    WHERE i.round_id=$1 AND (p.audience_type<>'equipment')=$3 AND ($2::text[] IS NULL OR (p.departments <@ $2 AND e.department=ANY($2)))
+    ORDER BY i.result NULLS FIRST,e.full_name,i.label`,[id,scope,licenses])).rows;
 }
 async function logTicket(c,id,user,text,staff=false){
   await c.query(`INSERT INTO ticket_comments(ticket_id,author_user_id,author_name,body,internal,staff_only)

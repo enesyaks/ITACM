@@ -49,6 +49,40 @@ async function remind() {
     [text('lc.late', settings.language), text('lc.returnDue', settings.language)],
   );
 }
+// Mirrors lifecycleAccess. Never route evidence to a restricted account.
+const reviewerWhere = `u.status='Active' AND (u.role='Owner' OR
+  (u.role='Admin' AND (u.permission_group_id IS NULL OR u.permission_group_id='00000000-0000-0000-0000-000000000002')
+    AND coalesce(u.custom_constraints::jsonb,'{}')='{}'))`;
+
+async function selectReviewer(db, id, actor) {
+  check(isUuid(id) && id !== actor, 'Invalid reviewer');
+  const { rows: [reviewer] } = await db.query(
+    `SELECT id,username FROM users u WHERE ${reviewerWhere} AND id=$1 AND id<>$2 FOR SHARE`,
+    [id, actor],
+  );
+  check(reviewer, 'Invalid reviewer');
+  return reviewer;
+}
+
+async function notifyDisposal(db, recipient, records, approved, sender) {
+  const text = require('../../../public/js/i18n');
+  const { rows: [settings] } = await db.query('SELECT language FROM app_settings WHERE id=1');
+  const label = key => text(key, settings.language);
+  const title = [label('lc.disposal'), label(records[0].purpose === 'Sold' ? 'lc.sale' : 'lc.scrap'),
+    label(approved ? 'ch.status.approved' : 'ch.status.pending_approval')].join(' · ');
+  const link = '#/assets?wipe=' + records[0].id;
+  const {rows} = await db.query(
+    `SELECT u.email,u.id, string_agg(a.asset_tag, ', ' ORDER BY a.asset_tag) AS tags
+       FROM users u CROSS JOIN assets a WHERE ${reviewerWhere} AND u.id=$1 AND a.id=ANY($2::uuid[])
+       GROUP BY u.id`, [recipient, records.map(r => r.asset_id)],
+  );
+  if (!rows.length) return [];
+  const body = [sender, rows[0].tags].filter(Boolean).join(' · ');
+  await db.query("INSERT INTO notifications(user_id,type,title,body,link) VALUES($1,'approval',$2,$3,$4)",
+    [recipient, title, body, link]);
+  return [{ email: rows[0].email, topic: 'approval', title, body, link }];
+}
+
 async function list(user, budget = false) {
   const owner = user.role === 'Owner';
   if (budget) await require('./renewalAccess').requireAccess(user);
@@ -63,7 +97,7 @@ async function list(user, budget = false) {
     ? []
     : (
         await query(
-          `SELECT w.id,w.asset_id,a.asset_tag,w.state,w.purpose,w.serial,w.details,w.history,w.operator_id,w.owner_id,w.mime FROM asset_wipes w JOIN assets a ON a.id=w.asset_id ORDER BY w.history->0->>'at' DESC`,
+          `SELECT w.id,w.asset_id,a.asset_tag,w.state,w.purpose,w.serial,w.details,w.history,w.operator_id,w.owner_id,w.reviewer_id,r.username reviewer,w.mime FROM asset_wipes w LEFT JOIN users r ON r.id=w.reviewer_id JOIN assets a ON a.id=w.asset_id ORDER BY w.history->0->>'at' DESC`,
         )
       ).rows;
   const assets = !budget
@@ -96,17 +130,20 @@ async function list(user, budget = false) {
     ? []
     : (
         await query(
-          'SELECT l.id,l.asset_id,l.starts::text,l.ends::text,l.purpose,a.asset_tag FROM loan_slots l JOIN assets a ON a.id=l.asset_id WHERE cancelled_by IS NULL AND ends>=current_date ORDER BY starts',
+          'SELECT l.id,l.asset_id,l.starts::text,l.ends::text,l.employee_id,coalesce(e.full_name,l.purpose) AS purpose,a.asset_tag FROM loan_slots l JOIN assets a ON a.id=l.asset_id LEFT JOIN employees e ON e.id=l.employee_id WHERE cancelled_by IS NULL AND ends>=current_date ORDER BY starts',
         )
       ).rows;
   return {
+    reviewers: budget ? [] : (await query(
+      `SELECT id,username,email FROM users u WHERE ${reviewerWhere} AND id<>$1 ORDER BY username`, [user.uid],
+    )).rows,
     slots,
     loans,
     wipes,
     assets,
     owner,
     uid: user.uid,
-    ...(await query("SELECT require_wipe,coalesce(currency,'TRY') currency FROM app_settings WHERE id=1"))
+    ...(await query("SELECT current_date::text AS today,require_wipe,coalesce(currency,'TRY') currency FROM app_settings WHERE id=1"))
       .rows[0],
   };
 }
@@ -120,47 +157,95 @@ async function mine(u) {
   return (
     await query(
       `SELECT l.id,a.asset_tag,a.model,l.due::text,l.due-current_date AS days,
- l.requested::text,l.review_log,(greatest(l.due,current_date)+1)::text earliest ${ownLoan} ORDER BY l.due`,
+ l.requested::text,l.review_log,
+ CASE WHEN l.requested IS NOT NULL THEN (SELECT string_agg(u.username, ', ' ORDER BY u.username)
+ FROM users u WHERE ${reviewerWhere} AND u.id<>l.requester) END AS waiting,
+ (greatest(l.due,current_date)+1)::text earliest ${ownLoan} ORDER BY l.due`,
       [u.uid],
     )
   ).rows;
 }
-async function notifyReview(db, id, action, actor) {
+// The approval inbox is a projection of the loan log. A decision from either
+// screen locks the same loan and checks the same request version.
+async function loanApprovals(user, mineOnly) {
+  if (!['Owner', 'Admin'].includes(user.role)) return [];
+  const reviewers = (await query(`SELECT id,username FROM users u WHERE ${reviewerWhere} ORDER BY username`)).rows;
+  if (!reviewers.some(r => r.id === user.uid)) return [];
+  const { rows } = await query(
+    `SELECT l.id,a.asset_tag,e.full_name,l.due::text,l.returned IS NOT NULL AS returned,
+        l.requester,l.requested::text,l.review_log,r.username
+      FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id
+      LEFT JOIN users r ON r.id=l.requester
+      WHERE ${mineOnly ? "(l.requester=$1 OR l.review_log @> jsonb_build_array(jsonb_build_object('action','extend','actor',$1::uuid::text)))"
+        : "l.returned IS NULL AND l.requested IS NOT NULL AND l.requester<>$1"}`,
+    [user.uid],
+  );
+  return rows.flatMap(l => l.review_log.flatMap((request, index) => {
+    if (request.action !== 'extend') return [];
+    const version = index + 1;
+    const active = !l.returned && !!l.requested && version === l.review_log.length;
+    const actor = request.actor || (active && l.requester);
+    if (mineOnly ? actor !== user.uid : !active || actor === user.uid) return [];
+    const decision = l.review_log[version];
+    const status = active ? 'pending' : ({accept:'approved',deny:'rejected'}[decision?.action] || 'cancelled');
+    return [{
+      id: 'loan-' + l.id + '-' + version, type: 'loan_extension', status, version, loanId: l.id,
+      summary: [l.asset_tag, l.full_name, request.date].join(' · '),
+      requesterName: request.name || l.username, createdAt: request.at,
+      approverName: active ? reviewers.filter(r => r.id !== actor).map(r => r.username).join(', ') : decision?.name,
+      canDecide: active && !mineOnly, decidedAt: decision?.at, decidedBy: decision?.name,
+      decisionNote: decision?.reason, payload: { due: request.due || l.due, requested: request.date, reason: request.reason },
+    }];
+  }));
+}
+
+async function notifyReview(db, id, action, actor, requester, portal, version) {
   const text = require('../../../public/js/i18n');
   const {
     rows: [s],
   } = await db.query('SELECT language FROM app_settings WHERE id=1');
-  const title =
-    text('lc.loans', s.language) +
-    ' · ' +
-    text(
-      { extend: 'lc.requestExtension', accept: 'ch.status.approved', deny: 'ch.status.rejected' }[action],
-      s.language,
-    );
+  const label = (key) => text('lc.loans', s.language) + ' · ' + text(key, s.language);
+  const title = label(
+    { extend: 'lc.extensionPending', accept: 'ch.status.approved', deny: 'ch.status.rejected' }[action],
+  );
+  // One row per account even when the borrower is also a reviewer.
+  // The requester receives a receipt, never their own approval task.
   const { rows } = await db.query(
-    `WITH sent AS (
- INSERT INTO notifications(user_id,type,title,body,link)
- SELECT u.id,'handover',$2,a.asset_tag||' · '||(l.review_log->-1->>'date'),
- CASE WHEN $3 THEN '#/assets?loans=1' ELSE '#/zimmetlerim' END
- FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id
- JOIN users u ON u.status='Active' AND CASE WHEN $3 THEN
- (u.id<>$4 AND (u.role='Owner' OR (u.role='Admin' AND (u.permission_group_id IS NULL OR u.permission_group_id='00000000-0000-0000-0000-000000000002') AND coalesce(u.custom_constraints::jsonb,'{}')='{}')))
- ELSE lower(e.email)=lower(u.email) END
- WHERE l.id=$1 RETURNING user_id,title,body)
- SELECT DISTINCT u.email,s.title,s.body FROM sent s JOIN users u ON u.id=s.user_id`,
-    [id, title, action === 'extend', actor],
+    `WITH candidates AS (
+      SELECT u.id, lower(e.email)=lower(u.email) AS borrower,
+        (${reviewerWhere}) AS reviewer,
+        a.asset_tag||' · '||(l.review_log->-1->>'date') AS body
+      FROM asset_loans l JOIN assets a ON a.id=l.asset_id JOIN employees e ON e.id=l.employee_id
+      JOIN users u ON u.status='Active'
+      WHERE l.id=$1
+    ), sent AS (
+      INSERT INTO notifications(user_id,type,title,body,link)
+      SELECT id,CASE WHEN $3 AND reviewer AND id<>$4 THEN 'approval' ELSE 'handover' END,
+        CASE WHEN $3 AND id=$4 THEN $5 ELSE $2 END,body,
+        CASE WHEN reviewer AND ($3 OR id=$7) THEN $8
+             ELSE '#/zimmetlerim' END
+      FROM candidates
+      WHERE borrower OR ($3 AND (reviewer OR (id=$4 AND $6))) OR (NOT $3 AND id=$7 AND reviewer)
+      RETURNING user_id,title,body,link
+    )
+    SELECT DISTINCT u.email,s.title,s.body,s.link FROM sent s JOIN users u ON u.id=s.user_id
+    WHERE s.user_id<>$4`,
+    [id, title, action === 'extend', actor, label('lc.extensionSubmitted'), portal, requester, '#/approvals?open=loan-' + id + '-' + version],
   );
   return rows;
 }
 async function mailReviews(rows) {
   const mail = require('./notificationService');
   const config = await mail.getMailConfig();
-  if (!mail.hasMailTransport(config.smtp)) return;
-  for (const r of rows)
-    if (r.email)
-      await mail
-        .sendMail({ topic: 'loan', to: r.email, subject: r.title, text: r.title + '\n' + r.body }, config)
-        .catch(() => console.warn('Loan notification email failed'));
+  if (!mail.hasMailTransport(config.smtp) || config.notify?.enabled === false) return;
+  const base = (config.notify?.appUrl || process.env.APP_URL || process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+  for (const r of rows) {
+    if (!r.email) continue;
+    const text = [r.title, r.body, r.link && base ? base + '/' + r.link : ''].filter(Boolean).join('\n');
+    await mail
+      .sendMail({ topic: r.topic || 'loan', to: r.email, subject: r.title, text }, config)
+      .catch(() => console.warn('Review notification email failed'));
+  }
 }
 async function change(b, u, portal = false) {
   if (portal) check(b.action === 'extend');
@@ -168,7 +253,13 @@ async function change(b, u, portal = false) {
   const value = await withTransaction(async (db) => {
     const { action, id } = b,
       actor = u.uid;
-    const event = JSON.stringify([{ action, actor, name: u.username || u.email, at: new Date() }]);
+    const entry = { action, actor, name: u.username || u.email, at: new Date() };
+    if (action === 'start' || action === 'routeWipe') {
+      const reviewer = await selectReviewer(db, b.reviewer, actor);
+      entry.reviewer = reviewer.username;
+      entry.reviewerId = reviewer.id;
+    }
+    const event = JSON.stringify([entry]);
     if (action === 'policy') {
       check(u.role === 'Owner' && typeof b.enabled === 'boolean');
       await db.query('UPDATE app_settings SET require_wipe=$1 WHERE id=1', [b.enabled]);
@@ -185,7 +276,7 @@ async function change(b, u, portal = false) {
       await db.query('SELECT id FROM assets WHERE id=$1 FOR UPDATE', [l.asset_id]);
       const current = (
         await db.query(
-          'SELECT *,requested::text AS target FROM asset_loans WHERE id=$1 AND returned IS NULL FOR UPDATE',
+          'SELECT *,due::text AS previous_due,requested::text AS target FROM asset_loans WHERE id=$1 AND returned IS NULL FOR UPDATE',
           [id],
         )
       ).rows[0];
@@ -201,7 +292,7 @@ async function change(b, u, portal = false) {
         check((await db.query(`SELECT 1 ${ownLoan} AND l.id=$2 FOR SHARE OF e,u`, [actor, id])).rowCount);
       const reason = typeof b.reason === 'string' ? b.reason.trim() : '';
       check(reason.length <= 500 && (!(portal || action === 'deny') || reason.length));
-      if (action !== 'extend' && (current.review_log.at(-1)?.portal || b.version != null))
+      if (action !== 'extend')
         check(b.version === current.review_log.length, 'Check dates or use a different reviewer');
       const target = action === 'extend' ? date(b.due) : current.target;
       if (action !== 'deny' && target)
@@ -227,9 +318,10 @@ async function change(b, u, portal = false) {
       check(result.rowCount, 'Check dates or use a different reviewer');
       await db.query('UPDATE asset_loans SET review_log=review_log || $2::jsonb WHERE id=$1', [
         id,
-        JSON.stringify([{ action, date: target, reason, at: new Date(), portal }]),
+        JSON.stringify([{ action, date: target, due: current.previous_due, reason, at: new Date(), portal, actor, name: u.username }]),
       ]);
-      recipients = await notifyReview(db, id, action, actor);
+      recipients = await notifyReview(db, id, action, actor, current.requester, portal,
+        current.review_log.length + (action === 'extend' ? 1 : 0));
       await db.query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES('loan.review',$1,$2)", [
         actor,
         { id, action, date: target },
@@ -237,16 +329,27 @@ async function change(b, u, portal = false) {
       return;
     }
     if (action === 'book') {
-      check(typeof b.purpose === 'string' && b.purpose.trim() && b.purpose.length <= 150);
+      const kind = b.kind ?? (b.employeeId ? 'employee' : 'meeting');
+      let purpose;
+      if (kind === 'employee') {
+        check(isUuid(b.employeeId));
+        const employee = await db.query("SELECT full_name FROM employees WHERE id=$1 AND status='Active' FOR SHARE", [b.employeeId]);
+        check(employee.rowCount);
+        purpose = employee.rows[0].full_name;
+      } else {
+        check(kind === 'meeting' && b.employeeId == null);
+        check(typeof b.purpose === 'string' && b.purpose.trim() && b.purpose.length <= 150);
+        purpose = b.purpose.trim();
+      }
       check(
         (await db.query("SELECT id FROM assets WHERE id=$1 AND status='In Stock' FOR UPDATE", [id])).rowCount,
       );
       const result = await db.query(
-        `INSERT INTO loan_slots(asset_id,starts,ends,purpose,created_by)
- SELECT $1,$2::date,$3::date,$4,$5 WHERE $2::date>=current_date AND $3::date>=$2::date
+        `INSERT INTO loan_slots(asset_id,starts,ends,purpose,created_by,employee_id)
+ SELECT $1,$2::date,$3::date,$4,$5,$6 WHERE $2::date>=current_date AND $3::date>=$2::date
  AND NOT EXISTS(SELECT FROM asset_wipes WHERE asset_id=$1 AND state NOT IN ('closed','cancelled'))
  AND NOT EXISTS(SELECT FROM loan_slots WHERE asset_id=$1 AND cancelled_by IS NULL AND starts<=$3 AND ends>=$2)`,
-        [id, date(b.starts), date(b.ends), b.purpose, actor],
+        [id, date(b.starts), date(b.ends), purpose, actor, b.employeeId ?? null],
       );
       check(result.rowCount, 'Date conflict or asset unavailable');
       return;
@@ -294,18 +397,30 @@ async function change(b, u, portal = false) {
         'Reserved equipment',
       );
       const r = await db.query(
-        `INSERT INTO asset_wipes(asset_id,serial,state,purpose,owner_id,history) SELECT id,serial_number,'pending',$2,$3,$4 FROM assets WHERE id=ANY($1) AND status='In Stock' ORDER BY id FOR UPDATE ON CONFLICT DO NOTHING`,
-        [ids, b.purpose, actor, event],
+        `INSERT INTO asset_wipes(asset_id,serial,state,purpose,owner_id,history,reviewer_id) SELECT id,serial_number,'pending',$2,$3,$4,$5 FROM assets WHERE id=ANY($1) AND status='In Stock' ORDER BY id FOR UPDATE ON CONFLICT DO NOTHING RETURNING id,asset_id,purpose`,
+        [ids, b.purpose, actor, event, entry.reviewerId],
       );
       check(r.rowCount === ids.length, 'Only available stock can be selected');
+      recipients = await notifyDisposal(db, entry.reviewerId, r.rows, false, entry.name);
       return;
     }
     const w = (
-      await db.query('SELECT state,owner_id,operator_id FROM asset_wipes WHERE id=$1 FOR UPDATE', [id])
+      await db.query('SELECT id,asset_id,purpose,state,owner_id,operator_id,reviewer_id FROM asset_wipes WHERE id=$1 FOR UPDATE', [id])
     ).rows[0];
     check(w);
     let next;
-    if (action === 'approve' && w.state === 'pending' && actor !== w.owner_id) next = 'approved';
+    if (action === 'routeWipe') {
+      check(w.state === 'pending' && !w.reviewer_id && actor === w.owner_id);
+      await db.query('UPDATE asset_wipes SET reviewer_id=$2,history=history||$3::jsonb WHERE id=$1',
+        [id, entry.reviewerId, event]);
+      recipients = await notifyDisposal(db, entry.reviewerId, [w], false, entry.name);
+      return;
+    }
+    if (action === 'approve' && w.state === 'pending' && actor !== w.owner_id &&
+        (!w.reviewer_id || w.reviewer_id === actor)) {
+      next = 'approved';
+      recipients = await notifyDisposal(db, w.owner_id, [w], true, entry.name);
+    }
     if (action === 'cancel' && ['pending', 'approved'].includes(w.state)) next = 'cancelled';
     if (action === 'reject' && w.state === 'evidence' && actor !== w.operator_id) next = 'cancelled';
     if (action === 'verify' && w.state === 'evidence' && actor !== w.operator_id) next = 'verified';
@@ -328,10 +443,10 @@ async function change(b, u, portal = false) {
       event,
     ]);
   });
-  if (recipients.length) void mailReviews(recipients).catch(() => console.warn('Loan mail unavailable'));
+  if (recipients.length) void mailReviews(recipients).catch(() => console.warn('Review mail unavailable'));
   return value;
 }
-module.exports = { mine, list, change, loan, remind };
+module.exports = { mine, list, change, loan, remind, loanApprovals };
 
 module.exports.certificate = async function (id) {
   check(isUuid(id));

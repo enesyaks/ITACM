@@ -4,6 +4,38 @@ Views.automation=async function(el){
   if(location.hash.split('?')[0]!=='#/automation')return;
   const tr=k=>esc(t('ops.'+k));
   const icons={warranty:'verified_user',license:'key',stock:'inventory_2',sla:'timer',renewal:'autorenew',ack:'assignment_turned_in'};
+  function operationalSummary(d) {
+    const groups = (rows) =>
+      rows
+        .map(
+          (row) => `<div class="ops-line"><div><strong>${esc(row.ruleName || t('ops.' + row.kind))}</strong>
+      <div class="cell-sub">${esc(row.examples.join(' · '))}</div></div><b>${row.total}</b></div>`
+        )
+        .join('') || `<p>${esc(t('common.noResults'))}</p>`;
+    return `<h3>${esc(t('ops.health'))}</h3>
+      <div class="ops-plan">
+        <div>${esc(t('ops.latency'))}<strong>${d.health.latency} ms</strong></div>
+        <div>${esc(t('ops.runtime'))}<strong>${d.health.rss} MiB</strong></div>
+        <div>${esc(t('ops.backup'))}<strong>${esc(fmtDateTime(d.health.backup))}</strong></div>
+      </div>
+      <h3>${esc(t('ops.week'))}</h3>
+      <div class="ops-plan">
+        <div>${esc(t('nav.tickets'))}<strong>${d.week.tickets}</strong></div>
+        <div>${esc(t('imp.handovers'))}<strong>${d.week.handovers}</strong></div>
+        <div>${esc(t('tk.work.maintenance'))}<strong>${d.week.repairs}</strong></div>
+      </div>
+      <h3>${esc(t('ops.matches'))}</h3>${groups(d.alerts)}
+      <h3>${esc(t('ops.issues'))}</h3>${groups(d.issues)}
+      <h3>${esc(t('ops.forecast'))}</h3>
+      <div class="ops-plan">${d.projection
+        .map(
+          (m) => `<div><span class="cell-sub">${esc(m.month)} · ${m.units}</span>
+        <strong>${esc(fmtMoney(m.cost))}</strong></div>`
+        )
+        .join('')}</div>
+      <h3>${esc(t('ops.repairs'))}</h3>
+      ${d.repairs.map((m) => `<div class="ops-line"><span>${esc(m.name || t('ops.unknown'))} · ${esc(m.year)} ( ${m.units} )</span><strong>${esc(fmtMoney(m.cost))}</strong></div>`).join('') || '—'}`;
+  }
   const cfg=data.config;
   el.innerHTML=`<form class="sh-center au-center">
     <header class="sh-cover"><div><h2>${esc(t('recovery.automation'))}</h2>
@@ -24,8 +56,13 @@ Views.automation=async function(el){
     <button type="button" class="btn btn-outline" data-run><span class="ms">play_arrow</span>${tr('run')}</button></div>
     <section><h3>${tr('matches')}</h3><div data-au-list></div></section>
     <section data-job-section hidden><h3>${esc(t('common.actions'))}</h3><div data-jobs aria-live="polite"></div></section>
-    <section><h3>${tr('history')}</h3><div data-history></div></section></form>`;
+    <section><h3>${tr('history')}</h3><div data-history></div></section>
+    <details class="ops-more"><summary>${tr('summary')}</summary>
+      <div class="ops-summary"></div>
+      ${Auth.canIam('report','export')?`<button type="button" class="btn btn-outline" id="ops-xlsx">${tr('xlsx')}</button>`:''}
+    </details></form>`;
   const form=el.querySelector('.au-center'),get=s=>form.querySelector(s),run=get('[data-run]');
+  get('#ops-xlsx')?.addEventListener('click',()=>downloadAuthed('/api'+url+'/inventory.xlsx'));
   let dirty=false, stale=false;
   const list=get('[data-rules]'),add=get('[data-add-rule]');
   function countRules(){
@@ -58,6 +95,7 @@ Views.automation=async function(el){
   };
   function paint(){
     const total=data.pending.reduce((n,r)=>n+r.total,0);
+    get('.ops-summary').innerHTML=stale?'—':operationalSummary(data);
     get('[data-total]').textContent=t('ops.pending')+' · '+(stale?'—':total);
     run.disabled=dirty||!data.config.enabled||!total;
     for(const k of Object.keys(icons)){

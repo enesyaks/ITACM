@@ -4,6 +4,7 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { approvalService, settingsService } = require('../services');
 const { query } = require('../providers/postgres/pool');
 
+const { loanApprovals } = require('../providers/postgres/lifecycle');
 router.use(authenticate);
 
 /** Map the signed-in user to their employee record (by email), if any. */
@@ -57,6 +58,7 @@ router.get('/pending', asyncHandler(async (req, res) => {
         ? a.stepState.some(e => e.status === 'pending' && e.employeeId === emp.id)
         : a.approverEmployeeId === emp.id);
     }
+    data.unshift(...await loanApprovals(req.user, false));
     return res.json({ success: true, data });
   }
   const emp = await currentEmployee(req);
@@ -66,7 +68,9 @@ router.get('/pending', asyncHandler(async (req, res) => {
 /** GET /api/approvals/mine — requests the signed-in user has raised. */
 router.get('/mine', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
-  res.json({ success: true, data: emp ? await approvalService.listMine(emp.id) : [] });
+  const data = emp ? await approvalService.listMine(emp.id) : [];
+  data.unshift(...await loanApprovals(req.user, true));
+  res.json({ success: true, data });
 }));
 
 /** POST /api/approvals/:id/decide — approve or reject. */

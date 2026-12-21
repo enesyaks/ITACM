@@ -140,8 +140,7 @@ async function run(manual) {
     )
     INSERT INTO notifications(user_id,type,title,body,link)
     SELECT u.id,'operations',($8::jsonb->>g.kind)||' · '||g.n,g.sample,
-      CASE WHEN g.kind LIKE 'custom-%' AND u.role='Owner' THEN '#/automation'
-           WHEN u.role='Admin' THEN '#/dashboard' ELSE '#/dashboard?operations=1' END
+      CASE WHEN u.role='Owner' THEN '#/automation' ELSE '#/dashboard' END
     FROM grouped g CROSS JOIN users u WHERE u.status='Active' AND
       (u.role='Owner' OR (u.role='Admin' AND EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb->'rules') x
        WHERE x->>'id'=g.kind AND x->>'action'='admins')))

@@ -667,6 +667,7 @@ function scanWithPhoto(onCode, opts = {}) {
   const title = (opts && opts.title) || t('stock.scanCameraTitle');
   return new Promise((resolve) => {
     openModal({
+      stack: !!opts.stack,
       title,
       body: `
       <p class="cell-sub" style="margin:0 0 14px">${esc(t('stock.photoHint'))}</p>
@@ -781,6 +782,7 @@ async function scanWithCamera(onCode, opts = {}) {
     };
 
     openModal({
+      stack: !!opts.stack,
       title,
       body: `
       <video id="scan-video" class="sc-scan-video" autoplay muted playsinline webkit-playsinline></video>

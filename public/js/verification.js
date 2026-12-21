@@ -4,6 +4,18 @@ const Verification = (() => {
   const date = d => new Date(d).toLocaleDateString(i18nLang(),{day:'numeric',month:'short',year:'numeric'});
   const icon = i => `<span class="ms" aria-hidden="true">${i}</span>`;
   const button = (k,i,primary=false) => `<button type="button" data-v="${k}" class="btn ${primary?'btn-primary':'btn-outline'}">${icon(i)}${label(k)}</button>`;
+  const seatResults=['using','unused','notMine'];
+  const resultLabel=(k,team=false)=>label(team && seatResults.includes(k)?['teamUse','teamUnused','teamWrong'][seatResults.indexOf(k)]:k);
+  function seatCard(r) {
+    const team=r.kind==='license_manager';
+    const name=[r.holder,r.label].filter(Boolean).join(' · ');
+    return `<article class="vf-part seat-check">
+      <div class="seat-meta"><span>${icon(team?'groups':'badge')} ${t(team?'hr.manager':'ws.employee')}</span><small>${label('due')} · ${date(r.due)}</small></div>
+      <strong>${esc(name)}</strong>
+      <div class="vf-actions" data-id="${r.id}" data-name="${esc(name)}">
+        ${seatResults.map((k,i)=>`<button type="button" data-v="${k}" class="btn ${i?'btn-outline':'btn-primary'}">${icon(['check_circle','remove_circle_outline','person_off'][i])} ${resultLabel(k,team)}</button>`).join('')}
+      </div></article>`;
+  }
   const ref = id => 'HF-'+id.slice(0,8).toUpperCase();
   const row = (a,b) => `<div class="vf-row"><div>${a}</div><div>${b}</div></div>`;
   function failure(el,err,retry) {
@@ -12,24 +24,30 @@ const Verification = (() => {
   }
   async function mine(el) {
     try {
-      const {receipts,checks,history}=await api('/me/verification');
-      if (!receipts.length && !checks.length && !history.length) {el.innerHTML='';return;}
+      const {receipts,checks:all,history}=await api('/me/verification');
+      const seats=all.filter(r=>r.kind.startsWith('license'));
+      const checks=all.filter(r=>!r.kind.startsWith('license'));
+      if (!receipts.length && !all.length && !history.length) {el.innerHTML='';return;}
       el.innerHTML=`<section class="vf">
-        <header>${icon('fact_check')}<strong>${label('check')}</strong><b>${checks.length+receipts.length}</b></header>
+        ${seats.length?`<header>${icon('verified')}<strong>${label('licenses')}</strong><b>${seats.length}</b></header>
+        ${['license_manager','license'].map(k=>{const group=seats.filter(r=>r.kind===k);
+          return group.length?`<div class="seat-caption">${label(k==='license_manager'?'teamInfo':'myInfo')}</div>${group.map(seatCard).join('')}`:'';}).join('')}`:''}
+        ${receipts.length+checks.length?`<header>${icon('fact_check')}<strong>${label('check')}</strong><b>${checks.length+receipts.length}</b></header>`:''}
         ${receipts.map((r,n)=>`<details class="vf-part" ${n===0?'open':''}><summary>${label('receipt')} · ${ref(r.receiptId||r.id)} · ${esc(r.labels[0]?.split(' · ')[0])} <small>${date(r.date)}</small></summary>
           <ul>${r.labels.map(s=>`<li>${esc(s)}</li>`).join('')}</ul>
           <div class="vf-actions" data-id="${r.id}" data-name="${ref(r.receiptId||r.id)} · ${esc(r.labels.join(' · '))}">${button('accept','done',true)}${button('dispute','report_problem')}</div></details>`).join('')}
         ${checks.map(r=>`<div class="vf-part"><strong>${icon(r.kind==='assets'?'devices':'sim_card')} ${esc(r.label)}</strong>
           <small>${label('due')} · ${date(r.due)}</small>
           <div class="vf-actions" data-id="${r.id}" data-name="${esc(r.label)}">${button('held','check_circle',true)}${button('missing','help_outline')}${button('damaged','build')}</div></div>`).join('')}
-        ${history.length?`<details class="vf-part"><summary>${label('history')} · ${history.length}</summary>${history.map(h=>row(esc(['accept','dispute'].includes(h.result)?[ref(h.id),h.label].filter(Boolean).join(' · '):h.label),label(h.result)+' · '+date(h.at))).join('')}</details>`:''}
+        ${history.length?`<details class="vf-part"><summary>${label('history')} · ${history.length}</summary>${history.map(h=>row(esc(['accept','dispute'].includes(h.result)?[ref(h.id),h.label].filter(Boolean).join(' · '):h.label),resultLabel(h.result,h.team)+' · '+date(h.at))).join('')}</details>`:''}
       </section>`;
       el.querySelectorAll('[data-v]').forEach(btn=>btn.onclick=()=>{
         const result=btn.dataset.v;
         const {id,name}=btn.parentElement.dataset;
-        const issue=!['accept','held'].includes(result);
-        openModal({title:label(result),body:`<div class="vf-confirm"><strong>${esc(name)}</strong>
-          ${issue?`<p>${AppConfig.ticketingEnabled?label('ticketHint'):''}</p><label>${label('reason')}<textarea required maxlength="600" rows="4"></textarea></label>`:`<p>${result==='accept'?label('ask'):label('held')}</p>`}</div>`,
+        const seat=seatResults.includes(result);
+        const issue=!seat&&!['accept','held'].includes(result);
+        openModal({title:seat?resultLabel(result,!!seats.find(r=>r.id===id)?.holder):label(result),body:`<div class="vf-confirm"><strong>${esc(name)}</strong>
+          ${issue?`<p>${AppConfig.ticketingEnabled?label('ticketHint'):''}</p><label>${label('reason')}<textarea required maxlength="600" rows="4"></textarea></label>`:`<p>${seat?label('licenseInfo'):result==='accept'?label('ask'):label('held')}</p>`}</div>`,
           foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>${button('confirm','done',true)}`,
           onMount(ov){
             const save=ov.querySelector('[data-v]');
@@ -56,11 +74,12 @@ const Verification = (() => {
     return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
   }
   function report(round,rows){
-    const headers=[t('hr.fullName'),t('hr.department'),t('common.assets'),t('common.status'),label('answerDate'),t('hr.notes'),label('ticket'),t('common.status')];
-    const data=rows.map(r=>[r.name,r.department,r.label,label(r.result||'pending'),r.answered?stamp(r.answered):'',r.note,r.number,r.status]);
-    const title=(round.department||label('all'))+' · '+audienceSummary(round);
+    const seats=['manager','employee'].includes(round.audience_type);
+    const headers=seats?[t('hr.fullName'),t('hr.department'),t('lic.pageTitle'),t('hr.reviewer'),t('common.status'),label('answerDate')]:[t('hr.fullName'),t('hr.department'),t('common.assets'),t('common.status'),label('answerDate'),t('hr.notes'),label('ticket'),t('common.status')];
+    const data=rows.map(r=>seats?[r.name,r.department,r.label,r.reviewer,resultLabel(r.result||'pending',true),r.answered?stamp(r.answered):'']:[r.name,r.department,r.label,label(r.result||'pending'),r.answered?stamp(r.answered):'',r.note,r.number,r.status]);
+    const title=(seats?label('licenses')+' · '+t(round.audience_type==='manager'?'hr.manager':'ws.employee')+' · ':'')+(round.department||label('all'))+' · '+audienceSummary(round);
     const period=stamp(round.started)+' — '+stamp(round.due);
-    const counts=['held','missing','damaged','returned','expired','pending'].map(k=>[label(k),rows.filter(r=>(r.result||'pending')===k).length]);
+    const counts=(seats?[...seatResults,'unrouted','returned','expired','pending']:['held','missing','damaged','returned','expired','pending']).map(k=>[resultLabel(k,seats),rows.filter(r=>(r.result||'pending')===k).length]);
     const summary=counts.map(([l,n])=>l+' · '+n).join('  /  ');
     const html=`<div class="vf-report"><h2>${esc(title)}</h2><p>${esc(period)}</p><p>${esc(summary)}</p>
       <div class="table-wrap"><table class="data"><thead><tr>${headers.map(v=>`<th>${esc(v)}</th>`).join('')}</tr></thead>
@@ -105,7 +124,7 @@ const Verification = (() => {
     </div>`};
   }
 
-  function mountAudience(form,scope){
+  function mountAudience(form,scope,onChange){
     const host=form.querySelector('.vf-audience');
     const selected=new Map();
     const mode=host.querySelector('[data-mode]');
@@ -114,6 +133,7 @@ const Verification = (() => {
     const departments=()=>all.checked?(scope||[]):boxes.filter(b=>b.checked).map(b=>b.value);
     const chips=host.querySelector('[data-chips]');
     function render(){
+      onChange?.();
       const deps=departments();
       host.querySelector('[data-count]').textContent=all.checked?label(scope?'everyone':'all'):deps.join(' · ');
       host.querySelector('[data-people]').hidden=mode.value==='everyone';
@@ -154,12 +174,15 @@ const Verification = (() => {
     return r.included?label('only')+' · '+r.included:r.excluded?label('except')+' · '+r.excluded:label('everyone');
   }
 
-  function admin(el){
+  function admin(el,seats=false){
+    const endpoint=seats?'/licenses/verification':'/handovers/verification';
+    const reviewer=r=>t(r.audience_type==='manager'?'hr.manager':'ws.employee');
+    const scopeTitle=r=>esc((seats?reviewer(r)+' · ':'')+(r.department||label('all')));
     const host=el.querySelector('[data-verify-admin]');
-    if (!Auth.canIam('handover','read') || !Auth.canIam('employee','read')) return;
+    if (!Auth.canIam(seats?'license':'handover','read') || !Auth.canIam('employee','read')) return;
     const grid=el.querySelector('.ho-grid');
-    const manage=Auth.canIam('handover','update');
-    host.innerHTML=`<div class="vf-tabs">${button('basket','assignment',true)}${button('desk','fact_check')}</div><div data-dashboard></div>`;
+    const manage=seats?(Auth.canIam('license','assign')||Auth.canIam('license','manage')):Auth.canIam('handover','update');
+    host.innerHTML=seats?'<div data-dashboard></div>':`<div class="vf-tabs">${button('basket','assignment',true)}${button('desk','fact_check')}</div><div data-dashboard></div>`;
     const panel=host.querySelector('[data-dashboard]');
     host.querySelectorAll('.vf-tabs button').forEach(btn=>btn.onclick=()=>{
       const active=btn.dataset.v==='desk';
@@ -175,12 +198,13 @@ const Verification = (() => {
       });
       if(active) load();
     });
+    if(seats)return load();
     if (location.hash.includes('verification=1')) host.querySelector('[data-v=desk]').click();
     async function load(){
       try{
-        const {rounds,issues,scope,mailReady,pending=[],scheduled=[]}=await api('/handovers/verification');
-        const total=rounds.reduce((n,r)=>n+r.total-r.returned,0);
-        const done=rounds.reduce((n,r)=>n+r.done-r.returned,0);
+        const {rounds,issues,scope,mailReady,pending=[],scheduled=[]}=await api(endpoint);
+        const total=rounds.reduce((n,r)=>n+r.total-r.returned-(r.unrouted||0),0);
+        const done=rounds.reduce((n,r)=>n+r.done-r.returned-(r.unrouted||0),0);
         const plans=new Set();
         const channels = (selected='app') => ({type:'html',full:true,html:`<fieldset class="vf-channel">
           <legend>${label('channel')}</legend>
@@ -191,7 +215,29 @@ const Verification = (() => {
           let form,readAudience;
           formModal({...config,onMount(ov,f){
             form=f;
-            if(f.querySelector('.vf-audience')) readAudience=mountAudience(f,scope);
+            let preview;
+            if(f.elements.reviewBy){
+              const output=f.querySelector('.seat-preview');
+              let token=0,timer;
+              preview=()=>{
+                const id=++token;
+                clearTimeout(timer);
+                output.textContent=t('common.loading');
+                timer=setTimeout(async()=>{
+                  if(!f.isConnected)return;
+                  try{
+                    const data=await api(endpoint+'/preview',{method:'POST',body:{...readAudience(),reviewBy:f.elements.reviewBy.value}});
+                    if(id!==token||!f.isConnected)return;
+                    output.innerHTML=`<span>${label('audience')} <b>${data.recipients}</b></span>
+                      <span>${t('lic.pageTitle')} <b>${data.assigned}</b></span>
+                      <span>${label('unrouted')} <b>${data.unrouted}</b></span>`;
+                  }catch(err){if(id===token)output.textContent=err.message;}
+                },180);
+              };
+              const hint=f.querySelector('.seat-choice small');
+              f.querySelector('.seat-choice').onchange=()=>{hint.textContent=label(f.elements.reviewBy.value==='manager'?'routeInfo':'myInfo');preview();};
+            }
+            if(f.querySelector('.vf-audience')) readAudience=mountAudience(f,scope,preview);
             const start=f.elements.startAt,end=f.elements.endAt;
             if(start){
               const sync=()=>{const first=start.value?new Date(start.value):new Date();
@@ -204,12 +250,13 @@ const Verification = (() => {
           },async onSubmit(d){
             const channel=form.elements.vfChannel.value;
             if (!mailReady && channel!=='app') throw new Error(label('setup'));
+            if(seats && form.elements.reviewBy)d.reviewBy=form.elements.reviewBy.value;
             await submit(d,channel,readAudience?.());
             await load();
           }});
         };
-        panel.innerHTML=`<section class="vf"><header>${icon('fact_check')}<strong>${label('desk')}</strong>${manage?button('start','add',true):''}</header>
-          <div class="vf-part">${label('info')}</div>
+        panel.innerHTML=`<section class="vf">${seats?`<header class="seat-hero">${icon('verified')}<div><strong>${label('licenses')}</strong><p>${label('licenseInfo')}</p></div>${manage?button('start','add',true):''}</header>`:
+            `<header>${icon('fact_check')}<strong>${label('desk')}</strong>${manage?button('start','add',true):''}</header><div class="vf-part">${label('info')}</div>`}
           <div class="vf-stats">${[[rounds.length,'rounds'],[rounds.filter(r=>!r.finished).reduce((n,r)=>n+r.total-r.done,0),'pending'],[done+'/'+total,'progress']].map(([n,k])=>`<div><strong>${n}</strong>${label(k)}</div>`).join('')}</div>
           </section>
           ${pending.length?`<section class="vf"><header>${icon('pending_actions')}<strong>${label('digital')} · ${pending.length}</strong></header>
@@ -217,25 +264,25 @@ const Verification = (() => {
             ${h.reminded_at?`<small>${label('receiptReminder')} · ${stamp(h.reminded_at)}</small>`:''}`,
             manage&&(!h.reminded_at||Date.now()-Date.parse(h.reminded_at)>=3600000)?`<div data-id="${h.id}">${button('send','notifications_active')}</div>`:label('pending'))).join('')}</section>`:''}
           ${scheduled.length?`<section class="vf"><header>${icon('calendar_month')}<strong>${esc(t('dash.scheduled'))}</strong></header>
-            ${scheduled.map(r=>row(`<strong>${esc(r.department||label('all'))}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.next_run)} — ${stamp(r.due)} · ${label(r.channel)}</small>`,
+            ${scheduled.map(r=>row(`<strong>${scopeTitle(r)}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.next_run)} — ${stamp(r.due)} · ${label(r.channel)}</small>`,
             manage?`<div class="vf-actions" data-plan="${r.plan}">${button('channel','tune')}${button('stop','event_busy')}</div>`:'')).join('')}</section>`:''}
           <div class="vf-columns"><section class="vf"><header>${icon('event_repeat')}<strong>${label('rounds')}</strong></header>
           ${rounds.map(r=>{
             const first=!plans.has(r.plan);plans.add(r.plan);
-            const n=r.total-r.returned,answered=r.done-r.returned;
-            return `<article class="vf-part"><strong>${esc(r.department||label('all'))}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.started)} — ${stamp(r.due)}</small>
+            const n=r.total-r.returned-(r.unrouted||0),answered=r.done-r.returned-(r.unrouted||0);
+            return `<article class="vf-part"><strong>${scopeTitle(r)}</strong><small>${esc(audienceSummary(r))}</small><small>${stamp(r.started)} — ${stamp(r.due)}</small>
               ${first?`<small>${label('channel')} · ${label(r.channel||'app')}</small>`:''}
               ${r.finished?`<small>${esc(t('dash.completed'))} · ${label('expired')} ${r.expired||0}</small>`:''}
               <progress value="${answered}" max="${n||1}"></progress>
-              <small>${n ? Math.round(answered*100/n)+'% · ' : ''}${answered} / ${n} ${label('progress')} · ${r.issues} ${label('issues')}${r.returned?' · '+r.returned+' '+label('returned'):''}</small>
+              <small>${n ? Math.round(answered*100/n)+'% · ' : ''}${answered} / ${n} ${label('progress')} · ${r.issues} ${label('issues')}${r.returned?' · '+r.returned+' '+label('returned'):''}${r.unrouted?' · '+r.unrouted+' '+label('unrouted'):''}</small>
               ${first&&r.next_run?`<small>${label('next')} · ${date(r.next_run)} (${r.months} ${label('month')})</small>`:''}
-              <div class="vf-actions" data-id="${r.id}" data-plan="${r.plan}">${button(r.finished?'report':'open','list')}${manage&&first?button('channel','tune'):''}${manage&&first&&r.next_run?button('stop','event_busy'):''}</div></article>`;
+              <div class="vf-actions" data-id="${r.id}" data-plan="${r.plan}">${button(r.finished?'report':'open','list')}${manage&&first&&(!seats||!r.finished||r.next_run)?button('channel','tune'):''}${manage&&first&&r.next_run?button('stop','event_busy'):''}</div></article>`;
           }).join('')||`<div class="vf-part">${label('empty')}</div>`}</section>
           <section class="vf"><header>${icon('flag')}<strong>${label('issues')}</strong></header>
           ${issues.map(i=>`<article class="vf-part" data-issue="${i.id}"><strong>${esc(i.name||'—')}</strong>
-            <small>${label(i.result)} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
+            <small>${seats?t(i.kind==='license_manager'?'hr.manager':'ws.employee')+' · ':''}${resultLabel(i.result,seats)} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
             ${i.labels?`<div class="cell-sub" style="overflow-wrap:anywhere">${esc(i.labels.join(' · '))}</div>`:''}
-            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
+            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${seats?'':i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
             ${manage && i.result==='dispute' && (!i.review_ticket||Auth.canIam('ticket','update'))?
               `<div class="vf-actions" data-id="${i.id}">${button('resend','forward_to_inbox',true)}${i.labels.length===1?button('reclaim','assignment_return'):''}</div>`:''}</article>`).join('')||`<div class="vf-part">${label('none')}</div>`}</section></div>`;
         const focus=new URLSearchParams(location.hash.split('?')[1]).get('dispute');
@@ -256,7 +303,7 @@ const Verification = (() => {
               ...(reclaim?[{name:'confirmed',type:'checkbox',full:true,label:label('receivedAll')}]:[])
             ],async onSubmit(d){
               if(reclaim&&!d.confirmed)throw new Error(label('receivedAll'));
-              const data=await api('/handovers/verification/'+id+'/decision',{method:'POST',
+              const data=await api(endpoint+'/'+id+'/decision',{method:'POST',
                 body:{action,note:d.note,confirmed:!!d.confirmed,version:issue.version}});
               toast(label(data.manual?'manualStatus':'saved'),data.manual?'warning':'success');
               if(reclaim){
@@ -266,27 +313,32 @@ const Verification = (() => {
             }});
           }
           if(btn.dataset.v==='channel') return channelForm({title:label('channel'),fields:[channels([...scheduled,...rounds].find(r=>r.plan===plan).channel)]},
-            (d,channel)=>api('/handovers/verification/'+plan,{method:'PUT',body:{channel}}));
+            (d,channel)=>api(endpoint+'/'+plan,{method:'PUT',body:{channel}}));
           if(btn.dataset.v==='send') return channelForm({title:label('send'),fields:[channels(mailReady?'both':'app')],submitLabel:label('send')},
-            (d,channel)=>api('/handovers/verification/'+id+'/remind',{method:'POST',body:{channel}}));
-          if(btn.dataset.v==='start') return channelForm({title:label('start'),wide:true,fields:[
+            (d,channel)=>api(endpoint+'/'+id+'/remind',{method:'POST',body:{channel}}));
+          if(btn.dataset.v==='start') return channelForm({title:label(seats?'licenses':'start'),wide:true,fields:[
+            ...(seats?[{type:'html',full:true,html:`<fieldset class="seat-choice"><legend>${label('reviewBy')}</legend>
+              ${['employee','manager'].map(k=>`<label><input type="radio" name="reviewBy" value="${k}" ${k==='employee'?'checked':''}>
+              ${icon(k==='employee'?'person':'groups')} ${t(k==='employee'?'ws.employee':'hr.manager')}</label>`).join('')}
+              <small>${label('myInfo')}</small></fieldset>`}]:[]),
             audienceFields(scope),
+            ...(seats?[{type:'html',full:true,html:'<output class="seat-preview" aria-live="polite"></output>'}]:[]),
             {name:'startAt',type:'datetime-local',full:true,label:t('dash.startDate')+' · '+label('immediate')},
             {name:'endAt',type:'datetime-local',full:true,label:label('due'),required:true},
             {name:'months',type:'select',label:label('every'),full:true,options:[0,1,3,6,12].map(n=>({value:n,label:n?n+' '+label('month'):label('once')}))},
-            channels(),{type:'html',full:true,html:`<p class="cell-sub">${label('info')}</p>`}
+            channels(),{type:'html',full:true,html:`<p class="cell-sub">${label(seats?'licenseInfo':'info')}</p>`}
           ],submitLabel:label('start')},(d,channel,audience)=>{
             const startAt=d.startAt?new Date(d.startAt):null,endAt=new Date(d.endAt),months=Number(d.months);
             const duration=endAt-(startAt||Date.now());
             if(duration<60000||duration>366*86400000) throw new Error(label('invalid'));
-            return api('/handovers/verification',{method:'POST',body:{...audience,months,channel,startAt,endAt}})
-              .catch(err=>{if(err.message.includes('Invalid campaign interval')) throw new Error(label('invalid'));throw err;});
+            return api(endpoint,{method:'POST',body:{...audience,months,channel,startAt,endAt,reviewBy:d.reviewBy}})
+              .catch(err=>{if(seats&&err.message.includes('No eligible items'))throw new Error(label('noSeats'));if(err.message.includes('Invalid campaign interval')) throw new Error(label('invalid'));throw err;});
           });
           if(btn.dataset.v==='stop') return confirmModal(label('stopAsk'),async()=>{
-            await api('/handovers/verification/'+plan,{method:'DELETE'});await load();
+            await api(endpoint+'/'+plan,{method:'DELETE'});await load();
           });
           try{
-            const rows=await api('/handovers/verification/'+id);
+            const rows=await api(endpoint+'/'+id);
             report(rounds.find(r=>r.id===id),rows);
           }catch(err){toast(err.message,'error');}
         });

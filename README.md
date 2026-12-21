@@ -6,7 +6,7 @@
 
 ITACM is an open-source, self-hosted application for IT teams. It connects inventory, employee handovers and support requests so teams can see who has a device, which issues it has had and how much it has cost to repair.
 
-[![v1.23.1](https://img.shields.io/badge/release-v1.23.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.1)
+[![v1.23.2](https://img.shields.io/badge/release-v1.23.2-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.23.2)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)
@@ -22,13 +22,15 @@ ITACM is an open-source, self-hosted application for IT teams. It connects inven
 | Module | What it does |
 | --- | --- |
 | **Inventory** | Tracks devices, software licenses, mobile lines and consumables. Supports barcode stock counts and network topology maps. |
-| **Handovers** | Records assignments, temporary loans and returns. Supports company-specific PDF receipts, digital confirmation and periodic asset checks. |
+| **Purchasing and receiving** | Compare quotes, request approval and record orders under **Hardware**. Scan serial barcodes or paste one serial per line to receive up to 100 devices at once. Each gets its own asset tag. Partial deliveries keep the remaining quantity open. |
+| **License reviews** | Ask employees or their managers which assigned software they still need. Run a one-time review or schedule recurring campaigns for selected teams and departments. |
+| **Handovers** | Reserve shared equipment for an employee, track loans and review requests to extend return dates. Use company-specific PDF receipts, digital confirmation and periodic asset checks. |
 | **Employee portal** | Employees can review assigned equipment, confirm deliveries, report losses or damage and follow support requests. |
 | **Service desk** | Connects portal and email requests to affected devices. Teams can route tickets, request approvals and track service targets. |
 | **Maintenance and repair** | Keeps faults, warranty details, repair costs and return dates with each device. |
 | **HR and organization** | Maps companies, departments and reporting lines. Helps teams prepare equipment for new hires and coordinate returns and transfers when employees leave. |
-| **Purchasing and contracts** | Tracks suppliers, quotes, orders, deliveries and contract dates. Refresh budgets compare planned spending with delivered value. |
-| **Reporting and automation** | Includes custom reports, an IT calendar and rules that send notifications, email or create tickets when conditions are met. |
+| **Suppliers and contracts** | Tracks suppliers and contract dates. Refresh budgets compare planned spending with delivered value. |
+| **Reporting and automation** | Includes custom reports, an IT calendar with customizable event types and rules that send notifications, email or create tickets when conditions are met. |
 | **Security and administration** | Manages role-based access, sessions and multi-factor authentication. Covers audit logs, system health and backups. |
 
 **Integrations** · AD/LDAP, Microsoft Entra ID, Microsoft 365 license reporting, SMTP, IMAP and S3-compatible storage including MinIO.

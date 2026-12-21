@@ -17,7 +17,10 @@
     "due": "Due",
     "record": "Receipt",
     "desk": "Verification center",
-    "receiptReminder": "Receipt confirmation reminder"
+    "receiptReminder": "Receipt confirmation reminder",
+    "licenses": "License verification",
+    "teamInfo": "Check whether your team members use their assigned licenses.",
+    "myInfo": "Check which assigned licenses you still need."
   },
   "tr": {
     "hello": "Merhaba",
@@ -37,7 +40,10 @@
     "due": "Son gün",
     "record": "Zimmet belgesi",
     "desk": "Doğrulama merkezi",
-    "receiptReminder": "Teslim onayı hatırlatması"
+    "receiptReminder": "Teslim onayı hatırlatması",
+    "licenses": "Lisans doğrulama",
+    "teamInfo": "Ekibinizdeki çalışanların kendilerine atanan lisansları kullanıp kullanmadığını doğrulayın.",
+    "myInfo": "Size atanan lisanslardan hangilerine hâlâ ihtiyaç duyduğunuzu belirtin."
   },
   "de": {
     "hello": "Hallo",
@@ -57,7 +63,10 @@
     "due": "Frist",
     "record": "Übergabebeleg",
     "desk": "Prüfzentrum",
-    "receiptReminder": "Erinnerung zur Empfangsbestätigung"
+    "receiptReminder": "Erinnerung zur Empfangsbestätigung",
+    "licenses": "Lizenzprüfung",
+    "teamInfo": "Prüfen Sie, ob Ihr Team zugewiesene Lizenzen nutzt.",
+    "myInfo": "Prüfen Sie, welche Lizenzen Sie noch benötigen."
   },
   "fr": {
     "hello": "Bonjour",
@@ -77,7 +86,10 @@
     "due": "Échéance",
     "record": "Bon de remise",
     "desk": "Centre de vérification",
-    "receiptReminder": "Rappel de réception"
+    "receiptReminder": "Rappel de réception",
+    "licenses": "Vérification des licences",
+    "teamInfo": "Vérifiez si votre équipe utilise ses licences.",
+    "myInfo": "Indiquez les licences encore nécessaires."
   },
   "es": {
     "hello": "Hola",
@@ -97,7 +109,10 @@
     "due": "Fecha límite",
     "record": "Recibo",
     "desk": "Centro de verificación",
-    "receiptReminder": "Recordatorio de recepción"
+    "receiptReminder": "Recordatorio de recepción",
+    "licenses": "Verificación de licencias",
+    "teamInfo": "Confirme si su equipo usa las licencias asignadas.",
+    "myInfo": "Indique qué licencias aún necesita."
   },
   "it": {
     "hello": "Ciao",
@@ -117,7 +132,10 @@
     "due": "Scadenza",
     "record": "Verbale di consegna",
     "desk": "Centro verifiche",
-    "receiptReminder": "Promemoria di ricezione"
+    "receiptReminder": "Promemoria di ricezione",
+    "licenses": "Verifica licenze",
+    "teamInfo": "Verifica se il team usa le licenze assegnate.",
+    "myInfo": "Indica quali licenze ti servono ancora."
   },
   "pt": {
     "hello": "Olá",
@@ -137,7 +155,10 @@
     "due": "Prazo",
     "record": "Comprovante",
     "desk": "Central de verificação",
-    "receiptReminder": "Lembrete de recebimento"
+    "receiptReminder": "Lembrete de recebimento",
+    "licenses": "Verificação de licenças",
+    "teamInfo": "Confirme se a equipe usa as licenças atribuídas.",
+    "myInfo": "Informe quais licenças ainda precisa."
   },
   "nl": {
     "hello": "Hallo",
@@ -157,7 +178,10 @@
     "due": "Uiterlijk",
     "record": "Ontvangstbewijs",
     "desk": "Controlecentrum",
-    "receiptReminder": "Herinnering ontvangstbevestiging"
+    "receiptReminder": "Herinnering ontvangstbevestiging",
+    "licenses": "Licentiecontrole",
+    "teamInfo": "Controleer of uw team de licenties gebruikt.",
+    "myInfo": "Geef aan welke licenties u nog nodig hebt."
   },
   "pl": {
     "hello": "Dzień dobry",
@@ -177,7 +201,10 @@
     "due": "Termin",
     "record": "Protokół wydania",
     "desk": "Centrum weryfikacji",
-    "receiptReminder": "Przypomnienie o odbiorze"
+    "receiptReminder": "Przypomnienie o odbiorze",
+    "licenses": "Weryfikacja licencji",
+    "teamInfo": "Sprawdź, czy zespół używa przypisanych licencji.",
+    "myInfo": "Wskaż nadal potrzebne licencje."
   },
   "ru": {
     "hello": "Здравствуйте",
@@ -197,7 +224,10 @@
     "due": "Срок",
     "record": "Акт выдачи",
     "desk": "Центр проверки",
-    "receiptReminder": "Напоминание о получении"
+    "receiptReminder": "Напоминание о получении",
+    "licenses": "Проверка лицензий",
+    "teamInfo": "Проверьте, использует ли команда назначенные лицензии.",
+    "myInfo": "Укажите, какие лицензии вам ещё нужны."
   },
   "ar": {
     "hello": "مرحبًا",
@@ -217,7 +247,10 @@
     "due": "الموعد النهائي",
     "record": "وثيقة التسليم",
     "desk": "مركز التحقق",
-    "receiptReminder": "تذكير بتأكيد الاستلام"
+    "receiptReminder": "تذكير بتأكيد الاستلام",
+    "licenses": "التحقق من التراخيص",
+    "teamInfo": "تحقق من استخدام فريقك للتراخيص المعينة.",
+    "myInfo": "حدد التراخيص التي ما زلت تحتاج إليها."
   },
   "ja": {
     "hello": "こんにちは",
@@ -237,6 +270,9 @@
     "due": "期限",
     "record": "受領書",
     "desk": "確認センター",
-    "receiptReminder": "受領確認のお願い"
+    "receiptReminder": "受領確認のお願い",
+    "licenses": "ライセンス確認",
+    "teamInfo": "チームが割り当てられたライセンスを利用しているか確認してください。",
+    "myInfo": "引き続き必要なライセンスを確認してください。"
   }
 }

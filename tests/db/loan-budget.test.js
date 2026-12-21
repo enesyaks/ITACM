@@ -41,13 +41,26 @@ test(
     const race = await Promise.allSettled([ask(), ask()]);
     assert.equal(race.filter((x) => x.status === 'fulfilled').length, 1);
     assert.equal(
-      (await query("SELECT * FROM notifications WHERE link='#/assets?loans=1' AND user_id=$1", [u.uid]))
+      (await query("SELECT * FROM notifications WHERE link LIKE '#/approvals?open=loan-%' AND user_id=$1", [u.uid]))
         .rowCount,
       1,
     );
+    const notices = async (user) =>
+      (await query("SELECT title,link FROM notifications WHERE user_id=$1 AND body=$2", [
+        user.uid, 'LT-004 · 2099-03-01',
+      ])).rows;
+    const [inbox] = await l.loanApprovals(u,false);
+    assert.equal(inbox.id, 'loan-'+id+'-1');
+    assert.equal(inbox.payload.reason, 'More time');
+    assert.deepEqual(await l.loanApprovals(person,false),[]);
+    const receipt = await notices(person);
+    assert.equal(receipt.length, 1);
+    assert.equal(receipt[0].link, '#/zimmetlerim');
+    assert.notEqual(receipt[0].title, (await notices(u))[0].title);
     await assert.rejects(decide('deny', 1, ' '));
     await assert.rejects(l.change({ id, action: 'accept', version: 1 }, person));
     await decide('deny', 1, 'Stock needed');
+    assert.deepEqual(await l.loanApprovals(u,false),[]);
     const [result] = await l.mine(person);
     assert.equal(result.due, today);
     assert.equal(result.review_log[1].reason, 'Stock needed');
@@ -58,6 +71,20 @@ test(
     assert.equal((await l.mine(person))[0].due, '2099-03-01');
     assert.equal((await query('SELECT reminded FROM asset_loans WHERE id=$1', [id])).rows[0].reminded, null);
     assert.deepEqual(sent, [u.email, person.email, u.email, person.email]);
+    assert.equal((await notices(person)).length, 4);
+    const it = (await query(
+      "INSERT INTO users(username,email,password_hash,role) VALUES('IT','loan-staff@example.org','unused','Admin') RETURNING id uid,email,role",
+    )).rows[0];
+    await l.change({ action: 'extend', id, due: '2099-04-01' }, it);
+    await new Promise(setImmediate); // mail dispatch runs after commit
+    assert.deepEqual(sent.slice(4).sort(), [person.email, u.email].sort());
+    await assert.rejects(l.change({ action: 'accept', id, version: 5 }, it));
+    assert.deepEqual(await l.loanApprovals(it,false),[]);
+    assert.equal((await l.loanApprovals(it,true))[0].status,'pending');
+    await decide('accept', 5);
+    assert.equal((await l.loanApprovals(it,true))[0].status,'approved');
+    await new Promise(setImmediate); // mail dispatch runs after commit
+    assert.deepEqual(sent.slice(6).sort(), [person.email, it.email].sort());
     await l.change({ action: 'return', id }, u);
     await assert.rejects(ask());
     assert.deepEqual(await l.mine(person), []);

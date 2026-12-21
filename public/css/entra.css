@@ -302,3 +302,38 @@
   height: auto;
   max-width: 100%;
 }
+
+/* Shared integration panels */
+.int-layout .int-mobile{display:none}
+.int-body .int-pane{min-width:0;overflow-wrap:anywhere;container-type:inline-size}
+.int-heading{margin-bottom:16px}
+.int-heading small{text-transform:uppercase}
+.int-heading strong{display:inline-flex;align-items:center;gap:8px;max-width:100%;font-size:13px}
+.int-heading .int-dot{box-shadow:0 0 0 3px #ffffff24}
+.int-jumps,.int-uri,.int-group{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.int-jumps{margin-bottom:16px;padding-bottom:16px;border-bottom:1px solid var(--outline-variant)}
+.int-jumps .btn{flex:1 1 125px}
+.int-body .int-pane .btn{height:auto;min-height:42px;max-width:100%;white-space:normal;line-height:1.35;font-size:13px}
+.int-body .int-group{grid-column:1/-1;margin:8px 0 0;scroll-margin-top:96px;font-size:16px}
+.int-group .ms{color:var(--primary)}
+.int-body .int-pane>.cell-sub:first-of-type{line-height:1.6;font-size:13px;white-space:normal}
+.int-body .int-pane .form-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.int-pane .form-field,.int-uri input{min-width:0}
+.int-uri input{flex:1 1 230px}
+.int-body .int-pane .form-field:has(>label>input[type=checkbox]){
+  padding:14px;border-radius:14px;background:var(--surface-container);border:1px solid var(--outline-variant)
+}
+.int-pane .form-field label:has(>input[type=checkbox]){display:flex;gap:9px;align-items:flex-start;cursor:pointer}
+.int-pane input[type=checkbox]{flex:none;width:17px;height:17px;accent-color:var(--primary)}
+@container (max-width:560px){
+  .int-body .int-pane .form-grid{grid-template-columns:minmax(0,1fr)}
+  .int-body .int-pane .form-field{grid-column:1/-1}
+  .int-heading .en-hero{padding:16px;gap:12px}
+  .int-heading .en-gem{padding:8px;border-radius:14px}
+  .int-heading .en-gem .ms{font-size:24px}
+  .int-pane .btn{flex-grow:1}
+}
+@media(max-width:900px){
+  .int-layout .int-mobile{display:block;min-width:0;width:100%;height:46px}
+  .int-layout .int-nav{display:none}
+}

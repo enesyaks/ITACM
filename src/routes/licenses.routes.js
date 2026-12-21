@@ -9,6 +9,34 @@ const { redactCosts, redactDocsMeta, gateCostWrite } = require('../utils/financi
 
 router.use(authenticate);
 
+// License campaigns use the same scheduling engine, with separate access and reporting.
+const review = require('../providers/postgres/verificationService');
+const readReview = [requirePermission('license','read'),require('../middleware/auth').requireCapability('employee','read'),
+  asyncHandler(async(req,res,next)=>{
+    req.reviewScope = await require('../services').permissionService.getConstraintScope(req.user,'employee','read','department');
+    res.set('Cache-Control','no-store');
+    next();
+  })];
+const writeReview = [...readReview,requireAnyPermission([['license','assign'],['license','manage']])];
+router.get('/verification',readReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.dashboard(req.reviewScope,true)});
+}));
+router.get('/verification/:id',readReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.detail(req.params.id,req.reviewScope,true)});
+}));
+router.post('/verification/preview',writeReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.start(req.body,req.user,req.reviewScope,true,true)});
+}));
+router.post('/verification',writeReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.start(req.body,req.user,req.reviewScope,true)});
+}));
+router.put('/verification/:id',writeReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.setChannel(req.params.id,req.body?.channel,req.reviewScope,true)});
+}));
+router.delete('/verification/:id',writeReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.stop(req.params.id,req.reviewScope,true)});
+}));
+
 const privileged = (req) => licenseService.PRIVILEGED_ROLES.has(req.user.role);
 
 /** GET /api/licenses — İzin: license:read */

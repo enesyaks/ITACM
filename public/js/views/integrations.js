@@ -1,5 +1,5 @@
 /** Owner Integrations: SMTP, API keys, webhooks, custom fields, sync docs. */
-Views.integrations = async function (el, params = {}) {
+Views.integrations = async function (el, params = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]))) {
   if (!Auth.can('canAccessIntegrations') && !Auth.canIam('integration', 'read') && !Auth.canIam('integration', 'update') && !Auth.canIam('integration', 'manage')) {
     el.innerHTML = `<div class="card card-pad"><p class="cell-sub">Integrations requires <strong>integration:read</strong>.</p></div>`;
     return;
@@ -30,7 +30,7 @@ Views.integrations = async function (el, params = {}) {
   // placeholders — no local copy of the list to drift out of sync.
   const tpls = emailTemplates || {};
   const tplKeys = Object.keys(tpls);
-  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
+  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
   const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (tpls[k] && tpls[k].label) || k;
   const tplPhOf = (k) => (tpls[k] && tpls[k].placeholders) || [];
   const emptyTpl = { subject: '', bodyHtml: '', bodyText: '', isCustom: false };
@@ -208,7 +208,9 @@ Views.integrations = async function (el, params = {}) {
         ${sso.source === 'env' && (sso.issuer || sso.ready) ? `<p class="banner banner-amber" style="margin-bottom:12px">${esc(t('int.sso.envNote') || 'Currently configured via SSO_* environment variables. Saving here moves configuration to the database.')}</p>` : ''}
         <div class="form-grid">
           <div class="form-field full"><label>${esc(t('int.sso.redirect') || 'Redirect URI — register this verbatim at your provider')}</label>
-            <input value="${esc(sso.redirectUri || '')}" placeholder="https://itacm.company.com/api/auth/sso/callback" id="int-sso-redirect"${inputDis}></div>
+            <div class="int-uri"><input value="${esc(sso.redirectUri || '')}" placeholder="https://itacm.company.com/api/auth/sso/callback" id="int-sso-redirect"${inputDis}>
+              <button type="button" class="btn btn-outline" id="int-copy-uri"><span class="ms">content_copy</span>${esc(t('common.copy'))}</button>
+            </div></div>
           <div class="form-field full"><label>${esc(t('int.sso.issuer') || 'Issuer URL')}</label>
             <input id="int-sso-issuer" value="${esc(sso.issuer || '')}" placeholder="https://accounts.google.com"${inputDis}></div>
           <div class="form-field"><label>Client ID</label>
@@ -228,7 +230,7 @@ Views.integrations = async function (el, params = {}) {
         </div>
         ${canManage ? `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
           <button class="btn btn-primary" id="int-sso-save">${esc(t('int.sso.save') || 'Save SSO')}</button>
-          <button class="btn btn-outline" id="int-sso-test">${esc(t('int.sso.test') || 'Test connection')}</button>
+          <button class="btn btn-outline" id="int-sso-test">${esc(t('int.sso.testSaved'))}</button>
         </div>` : ''}
       </section>
 
@@ -592,6 +594,17 @@ GET /api/integrations/licenses/:id/sam
   // ids, so every listener below still finds its element.
   if(entraCfg) entraPanel(el.querySelector('.en121'),entraCfg);
   buildIntegrationShell();
+  $('#int-copy-uri', el)?.addEventListener('click', async () => {
+    const field = $('#int-sso-redirect', el);
+    if (!field.value.trim()) return field.focus();
+    try {
+      await navigator.clipboard.writeText(field.value.trim());
+      toast(t('common.copied'), 'success');
+    } catch {
+      field.select();
+      toast(t('ai.copyFailed'), 'error');
+    }
+  });
 
   /** Per-integration status, derived from the config we already fetched. */
   function integrationStatus() {
@@ -615,9 +628,9 @@ GET /api/integrations/licenses/:id/sam
         : smtpReady
           ? { state: notify.enabled ? 'on' : 'warn', label: notify.enabled ? (t('int.st.on') || 'On') : (t('int.st.configured') || 'Configured'), detail: smtp.host }
           : { state: 'none', label: t('int.st.none') || 'Not set up', detail: '' },
-      sso: sso.ready || sso.issuer
-        ? { state: sso.enabled === false ? 'warn' : 'on', label: sso.enabled === false ? (t('int.st.configured') || 'Configured') : (t('int.st.on') || 'On'), detail: hostOf(sso.issuer) }
-        : { state: 'none', label: t('int.st.none') || 'Not set up', detail: '' },
+      sso: sso.ready || sso.issuer || sso.clientId
+        ? { state: sso.ready ? 'on' : 'warn', label: t(sso.ready ? 'int.st.on' : sso.enabled ? 'int.st.error' : 'int.st.off'), detail: hostOf(sso.issuer) }
+        : { state: 'none', label: t('int.st.none'), detail: '' },
       entra:{state:entraCfg?.enabled?'on':'idle',label:t(entraCfg?.enabled?'int.st.on':'int.st.off'),detail:'Microsoft Graph · OIDC'},
       ldap: ldapReady
         ? { state: ldapCfg.enabled ? 'on' : 'warn', label: ldapCfg.enabled ? (t('int.st.on') || 'On') : (t('int.st.configured') || 'Configured'), detail: [hostOf(ldapCfg.url), lastLdap].filter(Boolean).join(' · ') }
@@ -655,6 +668,50 @@ GET /api/integrations/licenses/:id/sam
     })[key] || 'power';
   }
 
+  function styleIntegration({sec, key, title, label, state, detail}) {
+    if (key === 'entra') return;
+    const protocol = {sso:'OpenID Connect', ldap:'LDAP · LDAPS', smtp:'SMTP', inbound:'IMAP', mailoauth:'OAuth 2.0'};
+    const heading = sec.querySelector(':scope > h3');
+    if (!heading) return;
+    heading.outerHTML = `<header class="en121 int-heading">
+      <div class="en-hero">
+        <div class="en-gem"><span class="ms" aria-hidden="true">${intIcon(key)}</span></div>
+        <div><small>${esc(protocol[key] || t('nav.integrations'))}</small><h3>${esc(title)}</h3>
+          ${detail ? `<div>${esc(detail)}</div>` : ''}</div>
+        <strong><span class="int-dot int-dot-${state}"></span>${esc(label)}</strong>
+      </div></header>`;
+    const groups = {
+      sso: [['redirect','link','entra.connection'],['domains','passkey','audit.srcAuth']],
+      smtp: [['authmethod','link','entra.connection'],['int-notify-to','notifications','common.notifications']],
+      ldap: [['url','link','entra.connection'],['userfilter','filter_alt','int.ldap.userFilter'],['login','passkey','audit.srcAuth']],
+      inbound: [['int-imap-authmethod','link','entra.connection'],['int-imap-folder','folder','int.inbound.folder'],['int-imap-type','confirmation_number','nav.tickets']],
+    }[key];
+    if (!groups) return;
+    const nav = document.createElement('nav');
+    nav.className = 'int-jumps';
+    nav.setAttribute('aria-label', title);
+    sec.querySelector('.int-heading').after(nav);
+    for (const [name, icon, text] of groups) {
+      const id = name.startsWith('int-') ? name : 'int-'+key+'-'+name;
+      const field = sec.querySelector('#'+id)?.closest('.form-field');
+      if (!field) continue;
+      const group = document.createElement('h4');
+      group.tabIndex = -1;
+      group.className = 'int-group';
+      group.innerHTML = `<span class="ms" aria-hidden="true">${icon}</span>${esc(t(text))}`;
+      field.before(group);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn btn-outline';
+      button.innerHTML = group.innerHTML;
+      button.onclick = () => {
+        group.focus({preventScroll:true});
+        group.scrollIntoView({block:'start'});
+      };
+      nav.append(button);
+    }
+  }
+
   /** Moves the rendered sections into a nav + panel shell with a status board. */
   function buildIntegrationShell() {
     const shell = $('.settings-shell', el);
@@ -681,9 +738,14 @@ GET /api/integrations/licenses/:id/sam
       return { key, title, sec, ...(st[key] || { state: 'idle', label: '', detail: '' }) };
     });
 
+    items.forEach(styleIntegration);
     const layout = document.createElement('div');
     layout.className = 'int-layout';
     layout.innerHTML = `
+      <select class="input int-mobile" aria-label="${esc(t('nav.integrations'))}">
+        <option value="overview">${esc(t('int.overview'))}</option>
+        ${items.map(it=>`<option value="${it.key}">${esc(it.title)} · ${esc(it.label)}</option>`).join('')}
+      </select>
       <aside class="int-nav">
         <div class="int-search">
           <span class="ms ms-sm">search</span>
@@ -737,6 +799,7 @@ GET /api/integrations/licenses/:id/sam
     function show(key, { push = true } = {}) {
       const target = key === 'overview' ? null : panes.find((p) => p.dataset.int === key);
       if (key !== 'overview' && !target) key = 'overview';
+      layout.querySelector('.int-mobile').value = key;
       overview.hidden = key !== 'overview';
       panes.forEach((p) => { p.hidden = p !== target; });
       navBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.go === key));
@@ -755,6 +818,7 @@ GET /api/integrations/licenses/:id/sam
       show(btn.dataset.go);
     });
 
+    layout.querySelector('.int-mobile').onchange = e => show(e.target.value);
     const search = layout.querySelector('#int-nav-search');
     search?.addEventListener('input', () => {
       const q = search.value.trim().toLowerCase();

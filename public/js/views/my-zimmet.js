@@ -105,7 +105,7 @@
         <b class="${x.days<=2?'loan-alert':''}">${x.days<0?t('lc.late'):x.days+' '+t('ops.days')}</b></header>
         <p>${t('lc.returnDue')} · ${x.due}</p>
         ${loanHistory(x)}
-        ${x.requested?`<b>${t('ch.status.pending_approval')} · ${x.requested}</b>`:
+        ${x.requested?`<section class="loan-wait"><strong>${t('ch.status.pending_approval')} · ${x.requested}</strong><span>${t('hr.reviewer')} · ${esc(x.waiting || t('lc.noReviewer'))}</span></section>`:
         `<details><summary>${t('lc.requestExtension')}</summary>
         <form data-extension="${x.id}">
           <label>${t('lc.newDate')}<input class="input" type="date" name="due" min="${x.earliest}" required></label>
@@ -124,7 +124,7 @@
       button.disabled=true;
       try{
         await api('/me/loans/'+form.dataset.extension+'/extend',{method:'POST',body:{due:form.elements.due.value,reason}});
-        toast(t('common.saved'),'success');
+        toast(t('lc.extensionSubmitted'),'success');
         if(generation===el.dataset.navGen)await Views.myZimmet(el);
       }catch(err){toast(lifecycleMessage(err.message),'error');}
       finally{button.disabled=false;}

@@ -467,14 +467,12 @@
   }
 }
 
-.ops-fields,
 .ops-plan {
   display: grid;
   gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   margin-bottom: 18px;
 }
-.ops-fields label,
 .ops-plan > div {
   display: grid;
   gap: 6px;
@@ -543,8 +541,85 @@
 .v18-report .rep-preset-top {width:100%;padding-inline-end:40px;flex-wrap:wrap}
 .v18-report [data-fav] {position:absolute;inset-inline-end:6px;top:9px;width:42px;height:42px}
 .v18-report [aria-pressed=true] {color:var(--primary);background:var(--surface-low);font-variation-settings:'FILL' 1}
-.v18-login,.v18-budget {padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--outline-variant)}
-.v18-budget progress {width:100%;margin:8px 0;accent-color:var(--primary);height:9px}
-.v18-budget:has(.pill-rose) progress {accent-color:var(--error)}
+.v18-login {padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--outline-variant)}
 #sc-active [data-sync]:not([hidden]) {display:flex;align-items:center;gap:10px;margin:12px 0}
 @media(max-width:420px){.rep-preset-grid{grid-template-columns:minmax(0,1fr)}}
+
+.po-form,.po-desk{overflow-wrap:anywhere}
+.po-form .modal-body,.po-desk{container-type:inline-size}
+.po-form .form-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+.po-form .form-field{min-width:0}
+.po-path{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:14px 0;padding:0}
+.po-path li{display:grid;align-content:start;gap:8px;font-size:12px;font-weight:600;line-height:1.35;color:var(--on-surface-variant)}
+.po-path b{background:var(--surface-container);display:grid;place-items:center;border-radius:10px;width:30px;height:30px}
+.po-path .done b{color:var(--primary);background:color-mix(in srgb,var(--primary) 12%,var(--surface))}
+.po-path [aria-current]{color:var(--primary)}
+.po-path [aria-current] b{background:#4f46e5;color:white}
+.po-hint,.po-summary,[data-po-preview]:not(:empty){display:grid;gap:6px;line-height:1.5;background:color-mix(in srgb,var(--primary) 7%,var(--surface));padding:14px;border-radius:14px;margin:0;color:var(--on-surface);font-size:14px}
+.po-summary strong{font-size:17px}
+.po-form .btn,.po-desk .btn{white-space:normal;height:auto;min-height:42px;line-height:1.4}
+.po-desk [data-action=create],.po-desk [data-action=quote]{background:#4f46e5;color:white;border-color:transparent}
+@container(max-width:520px){
+  .po-form .form-grid{grid-template-columns:minmax(0,1fr)}
+  .po-form .form-field{grid-column:1/-1}
+  .po-path{gap:5px}
+  .po-path li{font-size:11px}
+  .po-desk .ops-line,.po-desk .ws-task{flex-wrap:wrap}
+}
+
+.ops-more { padding:16px 18px; border:1px solid var(--outline-variant); border-radius:16px; background:var(--surface); }
+.ops-more summary { cursor:pointer; font-weight:650; }
+.po-empty p { margin:5px 0 0; color:var(--on-surface-variant); font-size:13px; line-height:1.55; }
+.po-empty { text-align:center; padding-top:20px; }
+@media(max-width:640px){
+  .po-desk .ws-task .btn { flex:1 1 140px; }
+  .po-path li { min-width:0; overflow-wrap:anywhere; }
+}
+.po-path li { justify-items:center; text-align:center; }
+@media(max-width:640px){
+  body:has(.po-desk) .toast-root { top:calc(8px + env(safe-area-inset-top,0px)); bottom:auto; pointer-events:none; }
+}
+
+.po-desk { display:grid; gap:18px; grid-template-columns:minmax(0,1fr); }
+.po-back { display:inline-flex; align-items:center; gap:6px; justify-self:start; font-weight:600; color:var(--primary); }
+.po-back:dir(rtl) .ms { transform:scaleX(-1); }
+.po-head,.po-empty {
+  padding:clamp(16px,3vw,28px); border-radius:20px;
+  background:var(--surface); border:1px solid var(--outline-variant);
+}
+.po-head {
+  display:flex; align-items:center; justify-content:space-between; gap:20px;
+  background:linear-gradient(115deg,color-mix(in srgb,var(--primary) 9%,var(--surface)),var(--surface));
+}
+.po-head h1 { margin:0; font-size:clamp(22px,3vw,30px); line-height:1.2; }
+.po-head p { margin:8px 0 0; max-width:62ch; color:var(--on-surface-variant); font-size:14px; line-height:1.55; }
+.po-head .btn { flex:none; max-width:40%; padding:10px 18px; }
+.po-tools { display:grid; grid-template-columns:minmax(0,1fr) minmax(150px,25%); gap:12px; }
+.po-tools .input { min-width:0; width:100%; }
+.po-orders { display:grid; gap:12px; grid-template-columns:minmax(0,1fr); }
+.po-orders details { padding:16px 20px; margin:0; background:var(--surface); }
+.po-orders summary { cursor:pointer; line-height:1.5; }
+.po-orders details[open] summary { border-bottom:1px solid var(--outline-variant); padding-bottom:14px; }
+.po-orders details[hidden] { display:none; }
+.po-orders .ws-task { flex-wrap:wrap; gap:8px; }
+@container(max-width:600px){
+  .po-head { flex-direction:column; align-items:stretch; gap:14px; }
+  .po-head .btn { max-width:100%; }
+  .po-tools { grid-template-columns:minmax(0,1fr) minmax(0,40%); gap:8px; }
+  .po-orders details { padding:14px; }
+}
+
+.po-intake { display:grid; gap:14px; min-width:0; }
+.po-intake fieldset,.po-modes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; border:none; padding:0; margin:0; min-width:0 }
+.po-intake fieldset[hidden]{display:none}
+.po-intake fieldset label {display:grid; gap:6px; min-width:0}
+.po-intake .po-lines {grid-column:1/-1}
+.po-intake .po-lines textarea {font:14px/1.6 ui-monospace,monospace;min-height:96px;resize:vertical}
+.po-intake small {color:var(--on-surface-variant);line-height:1.5}
+.po-modes label {display:flex;align-items:center;gap:8px;padding:12px;border:1px solid var(--outline-variant);border-radius:14px;cursor:pointer}
+.po-modes label:has(:checked){border-color:var(--primary);background:color-mix(in srgb,var(--primary) 9%,var(--surface));color:var(--primary)}
+.po-modes input[type=radio]{width:18px;height:18px;flex:none;accent-color:var(--primary)}
+.po-scan{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.po-scan output{font-weight:650;color:var(--primary)}
+.po-scan output.invalid{color:var(--error)}
+@container(max-width:500px){.po-intake fieldset,.po-modes{grid-template-columns:minmax(0,1fr)}}

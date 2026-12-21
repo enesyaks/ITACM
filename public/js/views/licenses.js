@@ -5,6 +5,12 @@ Views.licenses = async function (el,params={}) {
   const canEdit = Auth.canIamOp('license', 'update');
   const canCreateLic = Auth.canIamOp('license', 'create');
   const canAssign = Auth.canIam('license', 'assign') || Auth.canIam('license', 'manage');
+  const canReview = Auth.canIam('employee','read') && Auth.canIam('license','read');
+  if (params.verification==='1' && canReview) {
+    el.innerHTML=`<section class="seat-center"><a class="btn btn-outline" href="#/licenses"><span class="ms">arrow_back</span>${esc(t('lic.pageTitle'))}</a>
+      <div data-verify-admin></div></section>`;
+    return Verification.admin(el,true);
+  }
   const canRevoke = Auth.canIam('license', 'unassign') || canAssign;
   const canViewCosts = Auth.canIam('license', 'view_confidential') || Auth.can('canViewLicenseCosts');
   const canReadDocs = Auth.canIam('document', 'read') || Auth.can('canReadDocuments');
@@ -100,7 +106,8 @@ Views.licenses = async function (el,params={}) {
 
   el.innerHTML = `
     ${pageHead(t('lic.pageTitle'), t('lic.pageSub'), `
-      <div style="display:flex;gap:10px;align-items:center">${licCols.gearHtml()}
+      <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">${licCols.gearHtml()}
+      ${canReview?`<a class="btn btn-outline" href="#/licenses?verification=1"><span class="ms">fact_check</span>${t('vf.licenses')}</a>`:''}
       ${canCreateLic ? `<button class="btn btn-primary" id="lic-new"><span class="ms">add</span> ${esc(t('lic.f.newTitle'))}</button>` : ''}</div>`)}
     <div class="card"><div id="lic-table">${tableHtml()}</div></div>`;
 

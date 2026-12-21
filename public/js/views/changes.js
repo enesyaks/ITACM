@@ -32,7 +32,7 @@ Views.changes = async function (el) {
   const generation = el.dataset.navGen;
   const [changes, staff] = await Promise.all([
     api('/changes'),
-    api('/auth/users').catch(() => []),
+    api('/tickets/assignees').catch(() => []),
   ]);
   const staffList = Array.isArray(staff) ? staff : [];
 

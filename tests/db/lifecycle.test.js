@@ -32,8 +32,8 @@ test(
     const id = list.loans[0].id;
     assert.equal(list.loans[0].days, -1);
     await l.change({ id, action: 'extend', due: '2099-01-01' }, u);
-    await assert.rejects(l.change({ id, action: 'accept' }, u));
-    await l.change({ id, action: 'accept' }, other);
+    await assert.rejects(l.change({ id, action: 'accept', version: 1 }, u));
+    await l.change({ id, action: 'accept', version: 1 }, other);
     await l.change({ id, action: 'return' }, u);
     await assert.rejects(l.change({ id, action: 'return' }, u));
     await assert.rejects(l.list(u, true));
@@ -51,18 +51,59 @@ test(
     assert.equal((await l.list(u, true)).assets.find((x) => x.id === a.id).price, 900);
     await settings.saveSettings({ renewalsEnabled: false });
     const booking = { action: 'book', id: a.id, starts: due, ends: due, purpose: 'Meeting' };
+    const personal = { ...booking, kind: 'employee', employeeId: e.id };
+    await assert.rejects(l.change({ ...personal, employeeId: null }, u));
+    await assert.rejects(l.change({ ...personal, employeeId: other.uid }, u));
+    await assert.rejects(l.change({ ...personal, kind: 'meeting' }, u));
+    await l.change(personal, u);
+    const slot = (await l.list(u)).slots[0];
+    assert.equal(slot.employee_id, e.id);
+    assert.notEqual(slot.purpose, booking.purpose);
+    await assert.rejects(l.change(booking, u));
+    await l.change({ action: 'release', id: slot.id }, u);
     await l.change(booking, u);
     await assert.rejects(l.change(booking, u));
     await assert.rejects(give(due));
     await l.change({ action: 'release', id: (await l.list(u)).slots[0].id }, u);
     await l.change({ action: 'policy', enabled: true }, u);
     await assert.rejects(query("UPDATE assets SET status='Sold' WHERE id=$1", [a.id]));
-    await l.change({ id: a.id, action: 'start', purpose: 'Scrap' }, u);
+    const mail = require(root + 'notificationService');
+    const sent = [];
+    t.mock.method(mail, 'getMailConfig', async () => ({ smtp: { host: 'example.invalid' }, notify: {appUrl:'https://test.example.org'} }));
+    t.mock.method(mail, 'sendMail', async m => sent.push(m));
+    const manager = (await query(
+      "INSERT INTO users(username,email,password_hash,role) VALUES('Manager','manager@example.org','unused','Admin') RETURNING id uid,email,role",
+    )).rows[0];
+    const start = reviewer => l.change({ id: a.id, action: 'start', purpose: 'Scrap', reviewer }, u);
+    await assert.rejects(start());
+    await assert.rejects(start(u.uid));
+    await assert.rejects(start(other.uid));
+    await start(manager.uid);
+    assert.equal(sent.length,1);
+    assert.equal(sent[0].to,manager.email);
     const w = (await l.list(u)).wipes[0];
     const act = (action, user, b = {}) => l.change({ id: w.id, action, ...b }, user);
     await assert.rejects(give(due));
     await assert.rejects(act('approve', u));
-    await act('approve', other);
+    await assert.rejects(act('approve', other));
+    assert.equal(w.reviewer_id,manager.uid);
+    assert.ok(sent[0].text.includes('#/assets?wipe='+w.id));
+    await act('approve', manager);
+    await assert.rejects(act('approve', manager));
+    assert.equal(sent.length,2);
+    assert.equal(sent[1].to,u.email);
+    assert.equal((await query("SELECT * FROM notifications WHERE link=$1",['#/assets?wipe='+w.id])).rowCount,2);
+    const legacy = await db.makeAsset({assetTag:'TEST-LEGACY'});
+    const {rows:[old]} = await query(
+      "INSERT INTO asset_wipes(asset_id,state,purpose,owner_id) VALUES($1,'pending','Sold',$2) RETURNING id",
+      [legacy.id, u.uid],
+    );
+    const route = actor => l.change({id:old.id,action:'routeWipe',reviewer:manager.uid}, actor);
+    await assert.rejects(route(other));
+    await route(u);
+    await assert.rejects(route(u));
+    assert.equal(sent.length,3);
+    await l.change({id:old.id,action:'cancel'}, u);
     await act('upload', u, {
       disk: 'A',
       method: 'wipe',
@@ -80,6 +121,6 @@ test(
     );
     await assert.rejects(query("UPDATE assets SET status='Sold' WHERE id=$1", [a.id]));
     await query("UPDATE assets SET status='Scrap' WHERE id=$1", [a.id]);
-    assert.equal((await l.list(u)).wipes[0].state, 'closed');
+    assert.equal((await l.list(u)).wipes.find(x => x.id === w.id).state, 'closed');
   },
 );

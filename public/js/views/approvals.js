@@ -59,6 +59,7 @@ Views.approvals = async function (el, params = {}) {
   const TYPE_LABEL = {
     license_assign: T('Software / license assignment', 'Yazılım / lisans zimmeti'),
     purchase_request: t('ws.purchase'), asset_sale: T('Asset sale', 'Cihaz satışı'),
+    loan_extension: t('lc.extension'),
     asset_scrap: T('Asset scrap', 'Cihaz hurdaya ayırma'),
     ticket_request: T('Service request', 'Servis talebi'),
   };
@@ -76,23 +77,35 @@ Views.approvals = async function (el, params = {}) {
   }[s] || badge(s));
   const when = (d) => (typeof fmtDateTime === 'function' ? fmtDateTime(d) : new Date(d).toLocaleString());
 
+  let loanRows = new Map();
   async function decide(id, decision) {
+    const loan = loanRows.get(id);
+    const submit = async note => {
+      if (!loan) return api(`/approvals/${encodeURIComponent(id)}/decide`, { method:'POST', body:{decision,note} });
+      try {
+        await api('/assets/lifecycle', {method:'POST',body:{
+          id:loan.loanId, action:decision==='approved'?'accept':'deny', version:loan.version, reason:note,
+        }});
+      } catch (err) {
+        throw new Error(lifecycleMessage(err.message));
+      }
+    };
     if (decision === 'rejected') {
       formModal({
         title: T('Reject request', 'Talebi reddet'),
-        fields: [{ name: 'note', label: t('v120.rejection.reason'), required:true, type: 'textarea', full: true, maxlength: 1000 }],
+        fields: [{ name: 'note', label: t('v120.rejection.reason'), required:true, type: 'textarea', full: true, maxlength: loan ? 500 : 1000 }],
         submitLabel: T('Reject', 'Reddet'),
         async onSubmit(d) {
-          await api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision: 'rejected', note: d.note } });
+          await submit(d.note);
           toast(T('Request rejected', 'Talep reddedildi'), 'success');
           await load();
         },
       });
       return;
     }
-    confirmModal(T('Approve this request? The related action will run once approved.', 'Bu talep onaylansın mı? Onaylanınca ilgili aksiyon çalıştırılacak.'), async () => {
+    confirmModal(loan ? t('ch.approve') + ' · ' + loan.summary + '?' : T('Approve this request? The related action will run once approved.', 'Bu talep onaylansın mı? Onaylanınca ilgili aksiyon çalıştırılacak.'), async () => {
       try {
-        await api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision: 'approved' } });
+        await submit();
         toast(T('Approved — action processed', 'Onaylandı — aksiyon işleme alındı'), 'success');
         await load();
       } catch (err) { toast(err.message, 'error'); }
@@ -124,6 +137,7 @@ Views.approvals = async function (el, params = {}) {
   }
 
   function render(pending, mine, config) {
+    loanRows = new Map(pending.filter(r=>r.type==='loan_extension').map(r=>[r.id,r]));
     el.innerHTML = `
       ${pageHead(T('Approvals', 'Onaylar'), T('Approve requests you manage; track requests you raised.', 'Yöneticisi olduğun talepleri onayla; açtığın talepleri izle.'))}
       ${config && !config.enabled && !pending.length && !mine.length ? `
@@ -188,7 +202,7 @@ Views.approvals = async function (el, params = {}) {
     const amount = r.payload && r.payload.amount;
     const pendingNow = r.status === 'pending';
     const canApprove = pendingNow && !mine && r.canDecide !== false;
-    const canWithdraw = pendingNow && mine;
+    const canWithdraw = pendingNow && mine && r.type !== 'loan_extension';
     const waiting = Array.isArray(r.stepState) && r.stepState.length
       ? r.stepState.filter((e) => e.status === 'pending').map((e) => e.name)
       : (r.approverName ? [r.approverName] : []);
@@ -205,6 +219,9 @@ Views.approvals = async function (el, params = {}) {
         </div>
         <div class="form-grid">
           ${field(T('Requester', 'Talep eden'), esc(r.requesterName || '—'))}
+          ${r.type==='loan_extension' ? field(t('lc.returnDue'),esc(r.payload.due))+
+            field(t('lc.newDate'),esc(r.payload.requested))+
+            field(t('live.reason'),esc(r.payload.reason || '—')) : ''}
           ${r.type==='asset_sale' ? ['buyer','price','date','note'].map(k=>r.payload?.sale?.[k]?field(t('hw.sale'+k[0].toUpperCase()+k.slice(1)),esc(r.payload.sale[k])):'').join(''):''}
           ${amount != null ? field(T('Amount', 'Tutar'), `<strong>${esc(fmtMoney(amount, r.payload.currency || 'TRY'))}</strong>`) : ''}
           ${field(T('Opened', 'Açılış'), `<span class="cell-sub">${esc(when(r.createdAt))}</span>`)}

@@ -18,8 +18,8 @@ function currency(value) {
   return code;
 }
 async function list() {
-  const { rows } = await query(`SELECT p.*,coalesce((SELECT json_agg(json_build_object('invoice',r.invoice,'units',r.units,'at',r.created_at)
-      ORDER BY r.created_at DESC) FROM purchase_receipts r WHERE r.draft_id=p.id),'[]'::json) AS receipts,a.status AS approval_status,e.full_name AS requester
+  const { rows } = await query(`SELECT p.*,extract(year FROM coalesce(p.ordered_at,now()))::int AS budget_year,coalesce((SELECT json_agg(json_build_object('invoice',r.invoice,'units',r.units,'at',r.created_at,'tag',x.asset_tag)
+      ORDER BY r.created_at DESC) FROM purchase_receipts r LEFT JOIN assets x ON x.id=r.asset_id WHERE r.draft_id=p.id),'[]'::json) AS receipts,a.status AS approval_status,a.approver_name,a.decision_note,e.full_name AS requester
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id LEFT JOIN employees e ON e.id=p.requester_id
     WHERE p.cancelled_at IS NULL ORDER BY p.received_at NULLS FIRST,p.created_at DESC`);
   const budgets = await query(`SELECT b.*,coalesce(sum((p.quotes->p.selected->>'total')::numeric)
@@ -54,6 +54,10 @@ async function prepareSubmission(input) {
   const levels=['manager',...new Set(policy.rules.filter(r=>r.currency===q.currency&&q.total>=r.amount&&(!r.department||emp.department===r.department)).map(r=>'emp:'+r.employee))];
   const preview=await approvals.previewChain(emp.id,levels);
   requireValue(preview.length===levels.length&&preview.every(s=>s.approvers.length),'The manager or a required approver is unavailable');
+  if (input.action === 'preview') {
+    requireValue((await approvals.getConfig()).enabled, 'Enable approvals and assign an active manager first');
+    return { department: emp.department, steps: preview.map(step => step.approvers) };
+  }
   const plan = await approvals.createRequest({
     type: 'purchase_request',
     requesterEmployeeId: emp.id,
@@ -71,11 +75,11 @@ async function prepareSubmission(input) {
 async function change(input, actor) {
   const { action, id } = input;
   if (action === 'create') {
-    const item = String(input.item || '').trim();
+    const item = typeof input.item === 'string' ? input.item.trim() : '';
     requireValue(
       item.length &&
         item.length <= 160 &&
-        Number.isInteger(+input.quantity) &&
+        /^\d+$/.test(String(input.quantity)) && Number.isInteger(+input.quantity) &&
         +input.quantity > 0 &&
         +input.quantity <= 1000000
     );
@@ -107,6 +111,7 @@ async function change(input, actor) {
     return { saved: true };
   }
   requireValue(isUuid(id));
+  if (action === 'preview') return prepareSubmission(input);
   const prepared = action === 'submit' ? await prepareSubmission(input) : null;
   let request;
   await withTransaction(async (c) => {
@@ -145,41 +150,54 @@ async function change(input, actor) {
       );
     } else if (action === 'order') {
       requireValue(p.status === 'approved' && !p.ordered_at, 'Manager approval is required');
+      if (input.approvalId) requireValue(input.approvalId===p.approval_id, 'Purchase changed. Revise and request approval again.');
       const s=p.payload?.snapshot, q=p.quotes[p.selected];
       if(s)requireValue(s.item===p.item&&s.quantity===p.quantity&&s.vendor===q?.vendor&&s.total===q.total&&s.currency===q.currency,'Purchase changed. Revise and request approval again.');
       if(input.expected)requireValue(require('./itCalendar').validDate(input.expected));
       await c.query('UPDATE purchase_drafts SET ordered_at=now(),expected_delivery=$2 WHERE id=$1', [id,input.expected||null]);
     } else if (action === 'receive') {
-      const invoice = String(input.invoice || '').trim();
+      const invoice = typeof input.invoice==='string' ? input.invoice.trim() : '';
       requireValue(p.status === 'approved' && p.ordered_at && invoice.length > 0 && invoice.length <= 160);
       const left=p.quantity-p.received_quantity;
-      const units=Number(input.units??left);
+      const serials=input.serials;
+      const units=Number(input.units??(serials?.length||left));
       requireValue(Number.isSafeInteger(units)&&units>0&&units<=left,'Invalid receipt quantity');
-      requireValue(!input.assetTag||units===1,'Receive tagged equipment one at a time');
-      if(input.requestId)requireValue(isUuid(input.requestId));
-      let asset = null;
-      if (p.consumable_id) {
-        await c.query('UPDATE consumables SET total_stock=total_stock+$2 WHERE id=$1', [
-          p.consumable_id,
-          units,
-        ]);
-      } else if (input.assetTag) {
-        asset = (await c.query('SELECT id FROM assets WHERE asset_tag=$1', [input.assetTag.trim()])).rows[0];
-        requireValue(asset, 'Unknown asset tag');
-        if (input.warranty)
-          await c.query('UPDATE assets SET warranty_end_date=coalesce(warranty_end_date,$2) WHERE id=$1', [
-            asset.id,
-            input.warranty,
-          ]);
+      if (input.warranty) requireValue(!p.consumable_id && require('./itCalendar').validDate(input.warranty));
+      if(input.requestId){
+        requireValue(isUuid(input.requestId));
+        if((await c.query('SELECT 1 FROM purchase_receipts WHERE request_id=$1',[input.requestId])).rowCount)
+          throw HttpError.conflict('Receipt already recorded');
       }
-      await c.query(
-        `INSERT INTO purchase_receipts(draft_id,units,invoice,asset_id,request_id) VALUES($1,$2,$3,$4,$5)`,
-        [id,units,invoice,asset?.id||null,input.requestId||null]
-      );
+      let assets=[];
+      if (p.consumable_id) {
+        requireValue(!serials && !input.assetTag);
+        await c.query('UPDATE consumables SET total_stock=total_stock+$2 WHERE id=$1',[p.consumable_id,units]);
+      } else if (serials!==undefined) {
+        requireValue(!input.assetTag && Array.isArray(serials) &&
+          serials.length===units && units<=100 && serials.every(s=>typeof s==='string' &&
+          s.trim().length>0 && !/^ITACPRO\|ASSET\|/i.test(s.trim()) && s.length<=128 && !/[\x00-\x1f\x7f]/.test(s)));
+        const clean=serials.map(s=>s.trim());
+        requireValue(new Set(clean.map(s=>s.toLowerCase())).size===units,'Duplicate serial');
+        assets=await require('./assetService').receiveHardware(c,{...input,serials:clean},actor,p);
+      } else {
+        requireValue(typeof input.assetTag==='string' && input.assetTag.trim() && units===1,'Asset required');
+        const asset=(await c.query('SELECT id,status,asset_tag,current_employee_id FROM assets WHERE asset_tag=$1 FOR UPDATE',[input.assetTag.trim()])).rows[0];
+        requireValue(asset,'Unknown asset tag');
+        requireValue(asset.status==='In Stock' && !asset.current_employee_id && asset.id!==p.renewal_asset_id &&
+          !(await c.query("SELECT 1 FROM asset_wipes WHERE asset_id=$1 AND state NOT IN ('cancelled','closed') UNION ALL SELECT 1 FROM loan_slots WHERE asset_id=$1 AND cancelled_by IS NULL AND ends>=current_date",[asset.id])).rowCount,'Asset unavailable');
+        requireValue(!(await c.query('SELECT 1 FROM purchase_receipts WHERE asset_id=$1',[asset.id])).rowCount,'Asset already received');
+        if(input.warranty) await c.query('UPDATE assets SET warranty_end_date=coalesce(warranty_end_date,$2) WHERE id=$1',[asset.id,input.warranty]);
+        assets=[{id:asset.id,assetTag:asset.asset_tag}];
+      }
+      // A unique request id on the first row protects the entire atomic batch.
+      for(const [i,asset] of (assets.length?assets:[null]).entries()){
+        await c.query(`INSERT INTO purchase_receipts(draft_id,units,invoice,asset_id,request_id) VALUES($1,$2,$3,$4,$5)`,
+          [id,asset?1:units,invoice,asset?.id||null,i===0?input.requestId||null:null]);
+      }
       await c.query(
         `UPDATE purchase_drafts SET received_quantity=received_quantity+$5,
           received_at=CASE WHEN quantity=received_quantity+$5 THEN now() END,invoice_ref=$2,asset_id=$3,warranty_end=$4 WHERE id=$1`,
-        [id,invoice,asset?.id||null,input.warranty||null,units]
+        [id,invoice,assets[0]?.id||null,input.warranty||null,units]
       );
     } else throw HttpError.badRequest('Unknown purchase action');
   });

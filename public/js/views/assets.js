@@ -62,6 +62,8 @@ function renderAssetsSkeletonShell(el) {
 }
 
 Views.assets = async function (el, params = {}) {
+  const canPurchase = Auth.canIam('dashboard','read') && Auth.canIam('procurement','manage');
+  if (params.purchases==='1' && canPurchase) return Views.purchases(el, params);
   if (isStaleView(el)) return;
   // First paint (page opened / arrived from another view): show a full skeleton
   // immediately so the load is visible rather than a blank gap. A re-render of
@@ -358,6 +360,7 @@ Views.assets = async function (el, params = {}) {
       scopeTitle,
       scopeSubtitle,
       `
+      ${canPurchase ? `<a href="#/assets?purchases=1" class="btn btn-outline"><span class="ms">shopping_cart</span> ${esc(t('po.title'))}</a>` : ''}
       ${lifeButton()}
       ${(Auth.canIam('asset', 'import'))
         ? `<button class="btn btn-outline" id="asset-import"><span class="ms">upload_file</span> ${esc(t('common.importExcel'))}</button>` : ''}
@@ -569,7 +572,8 @@ Views.assets = async function (el, params = {}) {
     location: (vals) => rerender({ location: vals.join(','), page: 1 }),
     companyId: (vals) => rerender({ companyId: vals.join(','), page: 1 }),
   });
-  if(params.loans==='1' && el.querySelector('[data-life-open]')) openLife(()=>rerender({loans:null}));
+  if(params.wipe && el.querySelector('[data-life-open]')) openLife(()=>rerender({wipe:null}), 'wipe', '', null, params.wipe);
+  else if(params.loans==='1' && el.querySelector('[data-life-open]')) openLife(()=>rerender({loans:null}));
   el.querySelector('[data-life-open]')?.addEventListener('click',()=>openLife(()=>rerender({})));
   cols.mountGear($('#asset-filters', el));
   if (canCreate) {
