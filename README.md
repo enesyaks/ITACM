@@ -72,6 +72,12 @@ ITACM runs a Node.js application and PostgreSQL database with Docker Compose. Em
 
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [MIT license](LICENSE)
 
+## Security
+
+ITACM is built with defense in depth. Authentication uses JWT with a pinned signing algorithm, bcrypt password hashing and mandatory TOTP MFA for the Owner account, with per-account brute-force lockout. Access is governed by role- and permission-based authorization, with no-privilege-escalation guards and path-confined Portal/HR accounts. Outbound requests (webhooks, SMTP, directory and AI integrations) are protected against SSRF, uploads are verified by content type and scanned by ClamAV, and the optional AI query feature runs inside a read-only, column-restricted sandbox. Secrets are encrypted at rest and responses carry a strict Content-Security-Policy and related hardening headers.
+
+To report a vulnerability, see the [Security policy](SECURITY.md).
+
 ## File scanning and service desk permissions
 
 Compose starts ClamAV with persistent signature storage. Allow extra memory for database reloads and verify updates with `docker compose logs clamav`. Standalone Node deployments need a running ClamD at `CLAMAV_HOST` and `CLAMAV_PORT` (default `127.0.0.1:3310`). Keep the [ClamD socket](https://docs.clamav.net/manual/Usage/ClamdProtocol.html) on a trusted private network.

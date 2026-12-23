@@ -14,6 +14,7 @@ const { HttpError } = require('../../utils/httpError');
 const { resolveAndAssertPublicHost, smtpAllowsPrivate } = require('../../utils/safeOutbound');
 const { parseBlocklist, isBlockedSender, bulkReason } = require('../../utils/mailFilter');
 const { stripQuotedReply } = require('../../utils/mailQuote');
+const { htmlToText } = require('../../utils/htmlToText');
 const { sniffType, safeFilename, MAX_BYTES } = require('../../utils/uploadGuard');
 
 const REF_RE = /\[((?:REQ|INC)-\d+)\]/i;
@@ -32,7 +33,9 @@ function mailKey(parsed, uid) {
   const from = (parsed && parsed.from && parsed.from.text) || '';
   const subj = (parsed && parsed.subject) || '';
   const date = (parsed && parsed.date && parsed.date.toISOString && parsed.date.toISOString()) || '';
-  const body = String((parsed && parsed.text) || '').slice(0, 400);
+  const body = String(
+    (parsed && parsed.text) || (parsed && parsed.html ? htmlToText(parsed.html) : ''),
+  ).slice(0, 400);
   const h = crypto.createHash('sha256').update(`${from}\n${subj}\n${date}\n${body}`).digest('hex');
   return `sha256:${h}:${uid == null ? '' : uid}`;
 }
@@ -525,7 +528,12 @@ async function createFromEmail(parsed, cfg, opts = {}) {
   // pastes the whole thread — our own footer included — back into the ticket on
   // every round. Keep the original when trimming would leave nothing: a reply
   // that is only a quote is still evidence, and a person can read it.
-  const rawBody = String((parsed && parsed.text) || '').trim();
+  // Prefer the real text/plain part. For HTML-only mail, derive readable text
+  // with our bounded, linear-time extractor rather than mailparser's
+  // html-to-text (disabled via skipHtmlToText to avoid its domutils DoS path).
+  const rawBody = String(
+    (parsed && parsed.text) || (parsed && parsed.html ? htmlToText(parsed.html) : ''),
+  ).trim();
   const bodyText = (stripQuotedReply(rawBody) || rawBody).slice(0, 8000)
     || (parsed && parsed.html ? '(HTML e-posta)' : '');
 
@@ -738,7 +746,11 @@ async function poll() {
         // it is for the next tick rather than stepping over it silently.
         let recorded = false;
         try {
-          const parsed = await simpleParser(msg.source);
+          // skipHtmlToText: do not run html-to-text on attacker-supplied email HTML.
+          // Its htmlparser2/domutils path is vulnerable to quadratic-time ReDoS and
+          // stack-overflow on deeply nested markup, which could stall the poller. We
+          // only read parsed.text; HTML-only mail falls back to the "(HTML e-posta)" body.
+          const parsed = await simpleParser(msg.source, { skipHtmlToText: true });
           const fromAddr = (parsed.from && parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || (parsed.from && parsed.from.text) || '';
           key = mailKey(parsed, uid);
           // Durable de-dup: claim the message first. If we do not win the claim it
@@ -843,7 +855,7 @@ async function release(messageId) {
       // fetchOne, not a fetch iterator: one message, and the command is finished
       // before anything else touches the connection.
       const msg = await client.fetchOne(String(row.imap_uid), { uid: true, source: true }, { uid: true });
-      if (msg && msg.source) parsed = await simpleParser(msg.source);
+      if (msg && msg.source) parsed = await simpleParser(msg.source, { skipHtmlToText: true });
     } finally { lock.release(); }
     await client.logout();
   } catch (err) {
