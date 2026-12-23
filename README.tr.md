@@ -72,6 +72,12 @@ ITACM, Docker Compose ile çalışan bir Node.js uygulaması ve PostgreSQL verit
 
 [Değişiklikler](CHANGELOG.md) · [Katkıda bulunma](CONTRIBUTING.md) · [Güvenlik politikası](SECURITY.md) · [MIT lisansı](LICENSE)
 
+## Güvenlik
+
+ITACM derinlemesine savunma ilkesiyle geliştirilmiştir. Kimlik doğrulama; imza algoritması sabitlenmiş JWT, bcrypt parola özeti ve Owner hesabı için zorunlu TOTP MFA kullanır ve hesap bazlı brute-force kilidi içerir. Erişim, rol ve izin tabanlı yetkilendirme ile yönetilir; yetki yükseltmeyi engelleyen korumalar ve yol kısıtlı Portal/İK hesapları vardır. Dışa giden istekler (webhook, SMTP, dizin ve yapay zeka entegrasyonları) SSRF'ye karşı korunur, yüklenen dosyalar içerik türüne göre doğrulanıp ClamAV ile taranır ve isteğe bağlı yapay zeka sorgu özelliği salt-okunur, sütunları kısıtlı bir sanal alanda çalışır. Sırlar disk üzerinde şifreli tutulur ve yanıtlar sıkı bir Content-Security-Policy ve ilgili sertleştirme başlıklarıyla döner.
+
+Bir güvenlik açığı bildirmek için [Güvenlik politikası](SECURITY.md) belgesine bakın.
+
 ## Dosya taraması ve Servis Masası izinleri
 
 Docker Compose, ClamAV hizmetini ve imza verileri için kalıcı diski otomatik kurar. Güncelleme sırasında ek bellek gerekir. Node doğrudan çalışıyorsa ClamD adresini `CLAMAV_HOST` ve `CLAMAV_PORT` ile ayarlayın (varsayılan `127.0.0.1:3310`). [ClamD bağlantısını](https://docs.clamav.net/manual/Usage/ClamdProtocol.html) yalnız güvenilir iç ağda tutun. Kurulum sonrası imza güncellemelerini ve hizmet durumunu `docker compose logs clamav` ile kontrol edin.
