@@ -738,7 +738,11 @@ async function poll() {
         // it is for the next tick rather than stepping over it silently.
         let recorded = false;
         try {
-          const parsed = await simpleParser(msg.source);
+          // skipHtmlToText: do not run html-to-text on attacker-supplied email HTML.
+          // Its htmlparser2/domutils path is vulnerable to quadratic-time ReDoS and
+          // stack-overflow on deeply nested markup, which could stall the poller. We
+          // only read parsed.text; HTML-only mail falls back to the "(HTML e-posta)" body.
+          const parsed = await simpleParser(msg.source, { skipHtmlToText: true });
           const fromAddr = (parsed.from && parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || (parsed.from && parsed.from.text) || '';
           key = mailKey(parsed, uid);
           // Durable de-dup: claim the message first. If we do not win the claim it
@@ -843,7 +847,7 @@ async function release(messageId) {
       // fetchOne, not a fetch iterator: one message, and the command is finished
       // before anything else touches the connection.
       const msg = await client.fetchOne(String(row.imap_uid), { uid: true, source: true }, { uid: true });
-      if (msg && msg.source) parsed = await simpleParser(msg.source);
+      if (msg && msg.source) parsed = await simpleParser(msg.source, { skipHtmlToText: true });
     } finally { lock.release(); }
     await client.logout();
   } catch (err) {
