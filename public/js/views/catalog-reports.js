@@ -157,7 +157,7 @@ Views.catalog = async function (el) {
       <aside class="cat-index">
         <nav class="cat-nav" id="cat-nav" aria-label="${esc(t('cat.pageTitle'))}"></nav>
         <p class="cat-legend">
-          <span class="cat-legend-key"><span class="cat-legend-track"><span class="cat-legend-span"></span><span class="cat-legend-tick"></span></span></span>
+          <span class="cat-legend-key"><span class="cat-legend-rail"><span class="cat-legend-span"></span><span class="cat-legend-tick"></span></span></span>
           ${esc(t('cat.legend').replace('{n}', SCALE))}
         </p>
       </aside>
@@ -655,7 +655,7 @@ Views.catalog = async function (el) {
           fields: [
             { type: 'html', full: true, html: `<p class="cell-sub">${esc((t('catalog.delDeptConfirm') || 'Delete department “{name}”?').replace('{name}', name))}</p>` },
             ...(empTotal > 0 ? [
-              { type: 'html', full: true, html: `<div class="banner banner-amber">${esc((t('catalog.delDeptEmp') || '{n} employee(s) are in this department — choose where to move them.').replace('{n}', empTotal))}</div>` },
+              { type: 'html', full: true, html: `<div class="notice notice-amber">${esc((t('catalog.delDeptEmp') || '{n} employee(s) are in this department — choose where to move them.').replace('{n}', empTotal))}</div>` },
               { name: 'reassignTo', label: t('catalog.delDeptMoveTo'), type: 'select', required: true, options: others.map((d) => ({ value: d, label: d })) },
             ] : []),
           ],
@@ -1761,15 +1761,15 @@ function showReportResult(slot, title, rep) {
       : AppConfig.companyLogo;
     $('#print-root').innerHTML = `
       <div class="receipt receipt-v2 receipt-report">
-        <header class="r-banner">
-          <div class="r-banner-left">
+        <header class="r-top">
+          <div class="r-top-left">
             <div class="r-logo">${brandLogo
               ? `<img src="${esc(brandLogo)}" alt="">`
               : esc((brandName || 'A')[0].toUpperCase())}</div>
             <div><h1>${esc(brandName.toUpperCase())}</h1>
               <small>${esc(title)}</small></div>
           </div>
-          <div class="r-banner-right">
+          <div class="r-top-right">
             <h2>${esc(title)}</h2>
             <h3>${esc(new Date().toLocaleString())}</h3>
           </div>

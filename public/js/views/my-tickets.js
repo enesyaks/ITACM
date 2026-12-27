@@ -555,7 +555,7 @@ Views.myTickets = async function (el, params) {
       steps.push({ state: 'no', title: t('mtk.jCancelled'), meta: '' });
     }
 
-    return `<div class="mtkd-track">${steps.map((st, i) => `
+    return `<div class="mtkd-rail">${steps.map((st, i) => `
       <div class="mtkd-step is-${st.state}${i === steps.length - 1 ? ' is-last' : ''}">
         <div class="mtkd-rail"><span class="mtkd-dot"></span><span class="mtkd-line"></span></div>
         <div class="mtkd-sbody">

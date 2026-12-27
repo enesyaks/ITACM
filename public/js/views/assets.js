@@ -1809,7 +1809,16 @@ async function showAssetDetail(id, onChange, stacked = false) {
       fetchCustomFields('asset', id),
     ]);
   } catch (err) {
-    toast((err && err.message) || t('hw.d.loadFail'), 'error');
+    openModal({
+      title: t('hw.d.loadFail'),
+      stack: stacked,
+      body: `<p role="alert" style="margin:0">${esc((err && err.message) || t('hw.d.loadFail'))}</p>`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+        <button class="btn btn-primary" data-retry>${esc(t('error.retry'))}</button>`,
+      onMount(overlay) {
+        $('[data-retry]', overlay).onclick = () => { closeModal(); showAssetDetail(id, onChange, stacked); };
+      },
+    });
     return;
   }
   if (!x) {
@@ -1846,7 +1855,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
 
   const kv = (label, valueHtml, { full = false, skipEmpty = true } = {}) => {
     if (skipEmpty && (valueHtml == null || valueHtml === '' || valueHtml === '—')) return '';
-    return `<div class="ad-kv${full ? ' full' : ''}"><span class="ad-k">${esc(label)}</span><div class="ad-v">${valueHtml}</div></div>`;
+    return `<div class="dv-kv${full ? ' full' : ''}"><span class="dv-k">${esc(label)}</span><div class="dv-v">${valueHtml}</div></div>`;
   };
   const kvText = (label, text, opts = {}) => {
     const t0 = text == null ? '' : String(text).trim();
@@ -1855,31 +1864,31 @@ async function showAssetDetail(id, onChange, stacked = false) {
   };
   const sec = (title, sub, inner) => {
     if (!inner || !String(inner).trim()) return '';
-    return `<section class="ad-sec">
-      <div class="ad-sec-head"><strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}</div>
-      <div class="ad-kv-grid">${inner}</div>
+    return `<section class="dv-sec">
+      <div class="dv-sec-head"><strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}</div>
+      <div class="dv-kv-grid">${inner}</div>
     </section>`;
   };
 
   const lifeHtml = (() => {
     if (life.excluded) {
-      return `<div class="ad-life muted"><span class="ms">timelapse</span> ${esc(t('hw.d.eolOff'))}</div>`;
+      return `<div class="dv-life muted"><span class="ms">timelapse</span> ${esc(t('hw.d.eolOff'))}</div>`;
     }
     if (!life.eol) {
-      return `<div class="ad-life muted"><span class="ms">timelapse</span> ${esc((t('hw.d.monthsNoPurchase') || '{n} months · no purchase date').replace('{n}', String(life.months)))}</div>`;
+      return `<div class="dv-life muted"><span class="ms">timelapse</span> ${esc((t('hw.d.monthsNoPurchase') || '{n} months · no purchase date').replace('{n}', String(life.months)))}</div>`;
     }
     const pct = Math.min(Math.max(life.pct || 0, 0), 100);
     const tone = life.overdue ? 'overdue' : (pct >= 80 ? 'warn' : 'ok');
-    return `<div class="ad-life ${tone}">
-      <div class="ad-life-top">
+    return `<div class="dv-life ${tone}">
+      <div class="dv-life-top">
         <span><span class="ms">timelapse</span> ${esc((t('hw.d.lifecycle') || 'Lifecycle · {n} mo').replace('{n}', String(life.months)))}</span>
         <span>${life.overdue ? esc(t('hw.d.replaceDue')) : `EOL ${esc(fmtDate(life.eol))}`} · ${pct}%</span>
       </div>
-      <div class="ad-life-bar"><i style="width:${pct}%"></i></div>
+      <div class="dv-life-bar"><i style="width:${pct}%"></i></div>
     </div>`;
   })();
 
-  const serialCopyBtn = (val) => `<button type="button" class="ad-copy" data-copy="${esc(val)}" title="${esc(t('common.copy'))}" aria-label="${esc(t('common.copy'))}"><span class="ms ms-sm">content_copy</span></button>`;
+  const serialCopyBtn = (val) => `<button type="button" class="dv-copy" data-copy="${esc(val)}" title="${esc(t('common.copy'))}" aria-label="${esc(t('common.copy'))}"><span class="ms ms-sm">content_copy</span></button>`;
   const overviewHtml = [
     (x.serialNumber && String(x.serialNumber).trim() && String(x.serialNumber).trim() !== '—')
       ? kv(t('hw.d.serial'), `<span class="mono">${esc(String(x.serialNumber).trim())}</span>${serialCopyBtn(String(x.serialNumber).trim())}`)
@@ -1904,7 +1913,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
 
   const specsHtml = [
     specBits.length
-      ? kv(t('hw.d.hardware'), `<div class="ad-chips">${specBits.map((b) => `<span class="ad-chip">${esc(b)}</span>`).join('')}</div>`, { full: true, skipEmpty: false })
+      ? kv(t('hw.d.hardware'), `<div class="dv-chips">${specBits.map((b) => `<span class="dv-chip">${esc(b)}</span>`).join('')}</div>`, { full: true, skipEmpty: false })
       : '',
     kvText('MAC Ethernet', x.macEthernet, { mono: true }),
     kvText('MAC Wi-Fi', x.macWifi, { mono: true }),
@@ -1933,7 +1942,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
 
   const licenseHtml = licenses.length
     ? licenses.map((l) =>
-      `<div class="ad-lic"><strong>${esc(l.softwareName)}</strong>
+      `<div class="dv-lic"><strong>${esc(l.softwareName)}</strong>
         <span class="cell-sub">${esc((t('hw.d.expires') || 'expires {date}').replace('{date}', fmtDate(l.expirationDate)))}</span></div>`).join('')
     : '';
 
@@ -1949,10 +1958,10 @@ async function showAssetDetail(id, onChange, stacked = false) {
     ...repairs.flatMap(m=>[{date:m.sentDate,label:t('hw.d.secRepair'),detail:m.vendor},
       {date:m.returnDate,label:t('hw.d.resolution'),detail:m.resolutionNote}])
   ].filter(e=>e.date).sort((a,b)=>new Date(b.date)-new Date(a.date));
-  const timeline = events.map(e=>`<div class="ad-timeline-item"><div class="ad-timeline-when">${esc(fmtDate(e.date))}</div>
-    <div class="ad-timeline-body"><strong>${esc(e.label)}</strong> ${esc(e.detail||'')}</div></div>`).join('');
+  const timeline = events.map(e=>`<div class="dv-timeline-item"><div class="dv-timeline-when">${esc(fmtDate(e.date))}</div>
+    <div class="dv-timeline-body"><strong>${esc(e.label)}</strong> ${esc(e.detail||'')}</div></div>`).join('');
   const historyHtml = !(x.history || []).length
-    ? `<div class="ad-empty-block">${esc(t('hw.d.noHistory'))}</div>`
+    ? `<div class="dv-empty-block">${esc(t('hw.d.noHistory'))}</div>`
     : x.history.map((h) => {
       const who = h.employeeName
         ? (h.actionType === 'returned' ? `${esc(t('hw.d.from'))} <strong>${esc(h.employeeName)}</strong>`
@@ -1962,32 +1971,32 @@ async function showAssetDetail(id, onChange, stacked = false) {
           : `${esc(t('hw.d.whileAt'))} <strong>${esc(h.employeeName)}</strong>`)
         : '';
       return `
-        <div class="ad-timeline-item">
-          <div class="ad-timeline-when">${esc(fmtDateTime(h.timestamp))}</div>
-          <div class="ad-timeline-body">
+        <div class="dv-timeline-item">
+          <div class="dv-timeline-when">${esc(fmtDateTime(h.timestamp))}</div>
+          <div class="dv-timeline-body">
             ${Profile360.event(h.actionType)}
             <span>${who}</span>
             <span class="cell-sub">${esc(t('common.by'))} ${esc(h.changedByName || h.changedBy || '—')}</span>
-            ${h.notes ? `<div class="cell-sub ad-timeline-note">${esc(h.notes)}</div>` : ''}
+            ${h.notes ? `<div class="cell-sub dv-timeline-note">${esc(h.notes)}</div>` : ''}
           </div>
         </div>`;
     }).join('');
 
   const repairHtml = !repairs.length
-    ? `<div class="ad-empty-block">${esc(t('hw.d.noRepairs'))}</div>`
+    ? `<div class="dv-empty-block">${esc(t('hw.d.noRepairs'))}</div>`
     : repairs.map((m) => {
       const notes = (m.progressNotes || []).map((n) => (typeof n === 'string' ? n : n.note)).filter(Boolean);
       return `
-        <div class="ad-timeline-item">
-          <div class="ad-timeline-when">${esc(fmtDate(m.sentDate))}${m.returnDate ? ' → ' + esc(fmtDate(m.returnDate)) : ''}</div>
-          <div class="ad-timeline-body">
+        <div class="dv-timeline-item">
+          <div class="dv-timeline-when">${esc(fmtDate(m.sentDate))}${m.returnDate ? ' → ' + esc(fmtDate(m.returnDate)) : ''}</div>
+          <div class="dv-timeline-body">
             <span class="pill ${m.returnDate ? 'pill-emerald' : 'pill-amber'}">${m.returnDate ? esc(t('hw.d.repaired')) : esc(t('hw.d.inRepair'))}</span>
             <strong>${esc(m.serviceCompany)}</strong>
             <span class="cell-sub">${esc(m.issueDescription)}</span>
             ${m.cost == null ? '' : `<span class="cell-sub" style="margin-left:auto">${esc(t('hw.d.cost'))}: <strong>${esc(fmtMoney(m.cost))}</strong></span>`}
-            ${m.resolutionNote ? `<div class="cell-sub ad-timeline-note">${esc(t('hw.d.resolution'))}: ${esc(m.resolutionNote)}</div>` : ''}
-            ${notes.length ? `<div class="cell-sub ad-timeline-note">${esc(t('hw.d.notesLbl'))}: ${notes.map((n) => esc(n)).join(' · ')}</div>` : ''}
-            ${(docsByLog[m.id] || []).length ? `<div class="cell-sub ad-timeline-note">
+            ${m.resolutionNote ? `<div class="cell-sub dv-timeline-note">${esc(t('hw.d.resolution'))}: ${esc(m.resolutionNote)}</div>` : ''}
+            ${notes.length ? `<div class="cell-sub dv-timeline-note">${esc(t('hw.d.notesLbl'))}: ${notes.map((n) => esc(n)).join(' · ')}</div>` : ''}
+            ${(docsByLog[m.id] || []).length ? `<div class="cell-sub dv-timeline-note">
               <span class="ms ms-sm">attach_file</span> ${docInlineLinks(docsByLog[m.id], { canDownload: canDownloadDocs, viewAttr: 'data-mdoc-dl' })}</div>` : ''}
           </div>
         </div>`;
@@ -2011,10 +2020,10 @@ async function showAssetDetail(id, onChange, stacked = false) {
       tone:!Number.isFinite(days)?'':days<0?'late':days<=30?'soon':'good'},
     x.bookValue!=null && {symbol:'account_balance_wallet',label:t('hw.d.bookValue'),value:fmtMoney(x.bookValue),
       hint:x.depreciationPct!=null? t('hw.d.deprSuffix').replace('{pct}',x.depreciationPct):''},
-    canReadRepairs && {symbol:'build',label:t('hw.d.secRepair'),value:repairError?'—':repairs.length,action:'ad-repairs'}
+    canReadRepairs && {symbol:'build',label:t('hw.d.secRepair'),value:repairError?'—':repairs.length,action:'dv-repairs'}
   ]);
   const technical = sec(t('hw.d.secSpecs'), null, specsHtml) + sec(t('asset.f.secInfra'), null, infraHtml)
-    + (licenseHtml ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secLicenses'))}</strong></div><div class="ad-lic-list">${licenseHtml}</div></section>` : '')
+    + (licenseHtml ? `<section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('hw.d.secLicenses'))}</strong></div><div class="dv-lic-list">${licenseHtml}</div></section>` : '')
     + (cfHtml ? sec(t('hw.d.secCustom'), null, cfHtml) : '');
   openModal({
     title: `${t('emp.colDevice')} 360° · ${x.assetTag}`,
@@ -2032,44 +2041,44 @@ async function showAssetDetail(id, onChange, stacked = false) {
           tickets && ['tickets','support_agent',t('nav.tickets')],
           hasService && ['service','build',t('nav.maintenance')]
         ])}
-        <div id="ad-tab-overview">
+        <div id="dv-tab-overview">
           ${lifeHtml}
           ${sec(t('hw.d.secOverview'), null, overviewHtml)}
-          ${String(x.notes || '').trim() ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('hw.d.secNote'))}</strong></div>
-            <div class="ad-note">${esc(String(x.notes).trim())}</div></section>` : ''}
-          ${events.length ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('ws.timeline'))}</strong></div><div class="ad-timeline">${timeline}</div></section>` : ''}
+          ${String(x.notes || '').trim() ? `<section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('hw.d.secNote'))}</strong></div>
+            <div class="dv-note">${esc(String(x.notes).trim())}</div></section>` : ''}
+          ${events.length ? `<section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('ws.timeline'))}</strong></div><div class="dv-timeline">${timeline}</div></section>` : ''}
         </div>
-        ${technical ? `<div id="ad-tab-specs">${technical}</div>` : ''}
-        <div id="ad-tab-history">
-          <section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('common.history'))}</strong><span>${esc(t('hw.d.historySub'))}</span></div>
-          <div class="ad-timeline">${historyHtml}</div></section>
+        ${technical ? `<div id="dv-tab-specs">${technical}</div>` : ''}
+        <div id="dv-tab-history">
+          <section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('common.history'))}</strong><span>${esc(t('hw.d.historySub'))}</span></div>
+          <div class="dv-timeline">${historyHtml}</div></section>
         </div>
-          ${tickets ? `<div id="ad-tab-tickets"><section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('tk.relatedTickets'))}</strong></div><div id="ad-tickets"></div></section></div>` : ''}
-        ${hasService ? `<div id="ad-tab-service">
-          ${canReadRepairs ? `<section class="ad-sec" id="ad-repairs"><div class="ad-sec-head"><strong>${esc(t('hw.d.secRepair'))}</strong></div>
-            <div class="ad-timeline">${repairError?esc(t('common.error')):repairHtml}</div></section>` : ''}
-          ${repairDocs.length || fileError ? `<section class="ad-sec"><div class="ad-sec-head"><strong>${esc(t('common.documents'))}</strong></div>
+          ${tickets ? `<div id="dv-tab-tickets"><section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('tk.relatedTickets'))}</strong></div><div id="dv-tickets"></div></section></div>` : ''}
+        ${hasService ? `<div id="dv-tab-service">
+          ${canReadRepairs ? `<section class="dv-sec" id="dv-repairs"><div class="dv-sec-head"><strong>${esc(t('hw.d.secRepair'))}</strong></div>
+            <div class="dv-timeline">${repairError?esc(t('common.error')):repairHtml}</div></section>` : ''}
+          ${repairDocs.length || fileError ? `<section class="dv-sec"><div class="dv-sec-head"><strong>${esc(t('common.documents'))}</strong></div>
             ${fileError?esc(t('common.error')):docInlineLinks(repairDocs,{canDownload:canDownloadDocs,viewAttr:'data-mdoc-dl'})}</section>` : ''}
         </div>` : ''}
       </div>`,
     foot: `
       <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
-      <button class="btn btn-outline" id="ad-qr"><span class="ms">qr_code_2</span> QR</button>
-      <button class="btn btn-outline" id="ad-label"><span class="ms">barcode</span> ${esc(t('hw.d.label'))}</button>
-      ${canUpdate ? `<button class="btn btn-outline" id="ad-edit"><span class="ms">edit</span> ${esc(t('common.edit'))}</button>` : ''}
-      ${canCreate ? `<button class="btn btn-outline" id="ad-duplicate"><span class="ms">content_copy</span> ${esc(t('common.duplicate'))}</button>` : ''}
-      ${canUnassign && !isInfra && x.status === 'Assigned' ? `<button class="btn btn-outline" id="ad-return"><span class="ms">undo</span> ${esc(t('common.return'))}</button>` : ''}
-      ${canSell && !isInfra && (x.status === 'In Stock' || x.status === 'Assigned') ? `<button class="btn btn-outline" id="ad-sell"><span class="ms">sell</span> ${esc(t('hw.d.sell'))}</button>` : ''}
-      ${canRepair && (x.status === 'In Stock' || x.status === 'Assigned') ? `<button class="btn btn-primary" id="ad-repair"><span class="ms">build</span> ${esc(t('common.repair'))}</button>` : ''}
+      <button class="btn btn-outline" id="dv-qr"><span class="ms">qr_code_2</span> QR</button>
+      <button class="btn btn-outline" id="dv-label"><span class="ms">barcode</span> ${esc(t('hw.d.label'))}</button>
+      ${canUpdate ? `<button class="btn btn-outline" id="dv-edit"><span class="ms">edit</span> ${esc(t('common.edit'))}</button>` : ''}
+      ${canCreate ? `<button class="btn btn-outline" id="dv-duplicate"><span class="ms">content_copy</span> ${esc(t('common.duplicate'))}</button>` : ''}
+      ${canUnassign && !isInfra && x.status === 'Assigned' ? `<button class="btn btn-outline" id="dv-return"><span class="ms">undo</span> ${esc(t('common.return'))}</button>` : ''}
+      ${canSell && !isInfra && (x.status === 'In Stock' || x.status === 'Assigned') ? `<button class="btn btn-outline" id="dv-sell"><span class="ms">sell</span> ${esc(t('hw.d.sell'))}</button>` : ''}
+      ${canRepair && (x.status === 'In Stock' || x.status === 'Assigned') ? `<button class="btn btn-primary" id="dv-repair"><span class="ms">build</span> ${esc(t('common.repair'))}</button>` : ''}
       ${canUpdate && isInfra
-        ? `<button class="btn btn-primary" id="ad-responsible"><span class="ms">person_search</span> ${esc(t('network.setResponsible') || 'Set responsible')}</button>`
+        ? `<button class="btn btn-primary" id="dv-responsible"><span class="ms">person_search</span> ${esc(t('network.setResponsible') || 'Set responsible')}</button>`
         : ''}
       ${Auth.canIam('handover', 'create') && !isInfra && x.status === 'In Stock'
-        ? `<button class="btn btn-primary" id="ad-handover"><span class="ms">assignment_turned_in</span> ${esc(t('hw.d.handover'))}</button>`
+        ? `<button class="btn btn-primary" id="dv-handover"><span class="ms">assignment_turned_in</span> ${esc(t('hw.d.handover'))}</button>`
         : ''}`,
     onMount(overlay) {
       // Small copy buttons (e.g. next to the serial number) → copy to clipboard.
-      overlay.querySelectorAll('.ad-copy[data-copy]').forEach((btn) => btn.addEventListener('click', async (ev) => {
+      overlay.querySelectorAll('.dv-copy[data-copy]').forEach((btn) => btn.addEventListener('click', async (ev) => {
         ev.stopPropagation();
         const val = btn.getAttribute('data-copy') || '';
         try {
@@ -2081,19 +2090,19 @@ async function showAssetDetail(id, onChange, stacked = false) {
           setTimeout(() => { btn.innerHTML = prev; btn.classList.remove('ok'); }, 1200);
         } catch { toast(t('common.copy') + ' ✗', 'error'); }
       }));
-      $('#ad-qr', overlay).addEventListener('click', () => showQrModal(x));
-      $('#ad-label', overlay).addEventListener('click', () => printAssetLabels([x]));
+      $('#dv-qr', overlay).addEventListener('click', () => showQrModal(x));
+      $('#dv-label', overlay).addEventListener('click', () => printAssetLabels([x]));
       Profile360.mount(overlay);
-      Profile360.tickets($('#ad-tickets',overlay),'assetId='+encodeURIComponent(x.id),'tk.noneForAsset');
+      Profile360.tickets($('#dv-tickets',overlay),'assetId='+encodeURIComponent(x.id),'tk.noneForAsset');
       $('[data-target="asset-person"]',overlay)?.addEventListener('click',()=>showEmployeeDetail(person,true));
       // Attached repair paperwork: click → view inline in a new tab.
       overlay.querySelectorAll('[data-mdoc-dl]').forEach((a) => a.addEventListener('click', (e) => {
         e.preventDefault();
         viewAuthed(`/api/maintenance/documents/${a.dataset.mdocDl}/download`);
       }));
-      const adHo = $('#ad-handover', overlay);
+      const adHo = $('#dv-handover', overlay);
       if (adHo) adHo.addEventListener('click', () => { closeModal(); location.hash = '#/handover'; });
-      const adResp = $('#ad-responsible', overlay);
+      const adResp = $('#dv-responsible', overlay);
       if (adResp) adResp.addEventListener('click', () => formModal({
         title: `${t('network.setResponsible') || 'Set responsible'} — ${x.assetTag}`,
         fields: [{
@@ -2119,11 +2128,11 @@ async function showAssetDetail(id, onChange, stacked = false) {
           showAssetDetail(id, onChange);
         },
       }));
-      const adEdit = $('#ad-edit', overlay);
+      const adEdit = $('#dv-edit', overlay);
       if (adEdit) adEdit.addEventListener('click', () => assetForm(x, () => { refresh(); showAssetDetail(id, onChange); }));
-      const adDup = $('#ad-duplicate', overlay);
+      const adDup = $('#dv-duplicate', overlay);
       if (adDup) adDup.addEventListener('click', () => assetForm(duplicateAssetSeed(x), () => refresh()));
-      const adReturn = $('#ad-return', overlay);
+      const adReturn = $('#dv-return', overlay);
       if (adReturn) adReturn.addEventListener('click', () => formModal({
         title: (t('hw.d.returnTitle') || 'Return {tag} to stock').replace('{tag}', x.assetTag),
         fields: [{ name: 'conditionNote', label: t('hw.d.conditionNote'), type: 'textarea', full: true }],
@@ -2135,7 +2144,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
           showAssetDetail(id, onChange);
         },
       }));
-      const adRepair = $('#ad-repair', overlay);
+      const adRepair = $('#dv-repair', overlay);
       if (adRepair) adRepair.addEventListener('click', () => formModal({
         title: `Send ${x.assetTag} to repair`,
         // Cost is entered later when the repair is closed (it isn't known yet).
@@ -2153,7 +2162,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
       }));
       // Sell → status Sold (+ sale note). Backend clears an existing assignment
       // and routes through the approval workflow when the sale policy requires it.
-      const adSell = $('#ad-sell', overlay);
+      const adSell = $('#dv-sell', overlay);
       if(adSell)adSell.onclick=async()=>{
         adSell.disabled=true;
         try{

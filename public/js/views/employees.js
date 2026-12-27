@@ -379,7 +379,7 @@ function reportPortalGrantResult(r) {
       openModal({
         title: t('emp.portalCreated'),
         stack: true,
-        body: `<div class="banner banner-emerald" style="margin-bottom:14px"><span class="ms">domain</span> ${esc(t('emp.grantDirectory'))}</div>
+        body: `<div class="notice notice-emerald" style="margin-bottom:14px"><span class="ms">domain</span> ${esc(t('emp.grantDirectory'))}</div>
           <p class="cell-sub" style="margin:0">${esc((r.user && r.user.email) || '')}</p>`,
         foot: `<button class="btn btn-primary" data-close>${esc(t('common.ok'))}</button>`,
       });
@@ -413,7 +413,7 @@ function showPortalCredentials({ why, email, password, title }) {
     title: title || t('emp.portalCreated'),
     stack: true,
     body: `
-      ${why ? `<div class="banner banner-amber" style="margin-bottom:14px"><span class="ms">warning</span> ${esc(why)}</div>` : ''}
+      ${why ? `<div class="notice notice-amber" style="margin-bottom:14px"><span class="ms">warning</span> ${esc(why)}</div>` : ''}
       <p class="cell-sub" style="margin:0 0 10px">${esc(t('emp.credShareOnce'))}</p>
       <div class="table-wrap" style="border:1px solid var(--outline-variant);border-radius:var(--radius-lg)">
         <table class="data"><tbody>
@@ -1269,7 +1269,7 @@ async function openOffboardWizard(emp) {
           <div class="metric-value" style="font-size:22px">${c.infra || 0}</div></div>
       </div>
       ${(c.total || 0) === 0
-        ? `<div class="banner banner-amber" style="margin-bottom:12px">${esc(t('emp.offboardEmpty'))}</div>`
+        ? `<div class="notice notice-amber" style="margin-bottom:12px">${esc(t('emp.offboardEmpty'))}</div>`
         : ''}
       ${section(t('emp.offboardAssets'), c.assets, `
         <button type="button" class="btn btn-outline btn-sm" data-preset="asset:return">${esc(t('emp.offboardPresetReturn'))}</button>

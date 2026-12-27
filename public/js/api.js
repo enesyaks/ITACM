@@ -211,7 +211,12 @@ async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
-  }, () => token === Auth.token);
+  }, () => token === Auth.token).catch((err) => {
+    // No response at all: offline, server down, or an ad blocker dropped the
+    // request. The browser only says "Failed to fetch"; the type stays as it is.
+    if (err.name === 'TypeError') err.message = t('error.unreachable');
+    throw err;
+  });
 
   let json = {};
   try { json = await res.json(); } catch { /* non-JSON */ }

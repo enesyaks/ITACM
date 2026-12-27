@@ -63,16 +63,16 @@ button.p360-card:hover, .p360-ticket:hover { border-color:var(--primary); backgr
 .p360-ticket { display:grid; align-items:center; grid-template-columns:auto 1fr auto; gap:12px; padding:14px 10px; color:inherit; text-decoration:none; border-bottom:1px solid var(--outline-variant); }
 .p360-ticket .mono { color:var(--primary); font-weight:700; }
 .p360 [role=tabpanel] { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; }
-.p360 .ad-sec,.p360-person [role=tabpanel] { background:var(--surface); padding:17px; border:1px solid var(--outline-variant); border-radius:16px; }
-.p360 .ad-sec,.p360 .ad-life { margin:0; }
+.p360 .dv-sec,.p360-person [role=tabpanel] { background:var(--surface); padding:17px; border:1px solid var(--outline-variant); border-radius:16px; }
+.p360 .dv-sec,.p360 .dv-life { margin:0; }
 .p360-person [role=tabpanel] { display:block; }
 .p360-person .history-item { display:flex; align-items:center; gap:9px; flex-wrap:wrap; padding-block:12px; }
-.p360 .ad-life { padding:14px 16px; }
-.p360 .ad-life-top { flex-wrap:wrap; gap:5px; }
-.p360 .ad-kv-grid { gap:15px; }
-.p360 .ad-k { font-size:12px; }
-.p360 .ad-v { font-size:14px; }
-.p360 .ad-sec-head strong,.p360-person [role=tabpanel] h3 { font-size:14px !important; text-transform:none !important; letter-spacing:normal !important; color:var(--on-surface) !important; }
+.p360 .dv-life { padding:14px 16px; }
+.p360 .dv-life-top { flex-wrap:wrap; gap:5px; }
+.p360 .dv-kv-grid { gap:15px; }
+.p360 .dv-k { font-size:12px; }
+.p360 .dv-v { font-size:14px; }
+.p360 .dv-sec-head strong,.p360-person [role=tabpanel] h3 { font-size:14px !important; text-transform:none !important; letter-spacing:normal !important; color:var(--on-surface) !important; }
 .p360-person .table-wrap { overflow:auto; }
 .p360 :focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
 @container (max-width:680px){
@@ -91,7 +91,7 @@ button.p360-card:hover, .p360-ticket:hover { border-color:var(--primary); backgr
   .p360 .ws-profile { gap:10px; }
   .p360 .ws-profile>div+div { border:0; }
   .p360 .ws-profile>div { flex:1 1 110px; padding:2px; }
-  .p360 .ad-sec,.p360-person [role=tabpanel] { padding:12px; }
+  .p360 .dv-sec,.p360-person [role=tabpanel] { padding:12px; }
   .p360-person [role=tabpanel] div:has(>h3){flex-wrap:wrap;gap:6px}
 }
 @media(max-width:680px){

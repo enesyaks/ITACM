@@ -121,7 +121,7 @@ Views.purchases = async function (el, params = {}) {
       const sorted = p.quotes
         .map((q, i) => ({ ...q, i }))
         .sort((a, b) => a.currency.localeCompare(b.currency) || a.total - b.total);
-      return `<details class="ad-sec" data-po="${esc(p.id)}" ${focusId===p.id?'open':''}><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}</summary>
+      return `<details class="dv-sec" data-po="${esc(p.id)}" ${focusId===p.id?'open':''}><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}</summary>
         ${progress(p.receivedAt?5:p.orderedAt?4:p.approvalStatus==='approved'?3:editable?1:2)}
         ${p.approvalStatus==='pending' ? `<p class="po-hint">${esc(t('ch.status.pending_approval'))} · ${esc(p.approverName || '—')}</p>` : ''}
         ${p.approvalStatus==='rejected' && p.decisionNote ? `<p class="po-hint">${esc(p.decisionNote)}</p>` : ''}

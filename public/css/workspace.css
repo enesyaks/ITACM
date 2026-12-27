@@ -325,8 +325,8 @@
       .auth-card,
       .login-card,
       .filter-bar,
-      .ad-hero,
-      .ad-sec,
+      .dv-hero,
+      .dv-sec,
       .form-section,
       .tk-comment,
       .tkd-prop,
@@ -437,29 +437,29 @@
   [data-theme='dark'] .attn-item.rose {
     border-color: #773a54;
   }
-  [data-theme='dark'] .ad-hero {
+  [data-theme='dark'] .dv-hero {
     background: linear-gradient(120deg, #293962, #162640);
   }
-  [data-theme='dark'] :is(.ad-note, .ad-life, .page-tip, .banner-amber) {
+  [data-theme='dark'] :is(.dv-note, .dv-life, .page-tip, .notice-amber) {
     color: #ffda92;
     background: #382e21;
     border-color: #644b25;
   }
-  [data-theme='dark'] .ad-life.ok {
+  [data-theme='dark'] .dv-life.ok {
     background: #123b38;
     color: #aaf3db;
     border-color: #276358;
   }
-  [data-theme='dark'] .ad-life.overdue {
+  [data-theme='dark'] .dv-life.overdue {
     background: var(--rose-50);
     color: var(--rose-800);
     border-color: #73384b;
   }
-  .ad-sec summary {
+  .dv-sec summary {
     cursor: pointer;
     font-weight: 600;
   }
-  .ad-sec[open] summary {
+  .dv-sec[open] summary {
     margin-bottom: 12px;
   }
   .ops-select#tk-f-queue {
