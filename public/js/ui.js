@@ -192,6 +192,10 @@ function fmtDate(v) {
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);
   return isNaN(d) ? '—' : d.toLocaleDateString(i18nLang(), typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? {timeZone:'UTC'} : undefined);
 }
+/** Today as YYYY-MM-DD where the reader is; toISOString() would give the UTC day. */
+function localDay(d = new Date()) {
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+}
 function fmtDateTime(v) {
   if (!v) return '—';
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);

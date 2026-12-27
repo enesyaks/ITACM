@@ -240,6 +240,10 @@ async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {
     const key = json.details.code === 'upload_blocked' ? 'error.uploadBlocked' : 'error.scanUnavailable';
     throw new ApiError(res.status, t(key), json.details);
   }
+  const refused = { phone_invalid: 'error.phoneInvalid', phone_taken: 'error.phoneTaken', purchase_future: 'error.purchaseFuture' }[json.details?.code];
+  if (refused) {
+    throw new ApiError(res.status, t(refused).replace('{value}', json.details.value || ''), json.details);
+  }
   if (res.status === 409 && json.details?.code === 'stale_edit') {
     throw new ApiError(409, t('error.staleEdit'), json.details);
   }

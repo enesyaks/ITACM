@@ -57,7 +57,7 @@ async function listEmployees({ status, department, search, companyId, sort, orde
     } else {
       const real = ids.filter((id) => isUuid(id));
       if (!real.length) {
-        return { items: [], total: 0, summary: { withAssets: 0, inactive: 0, active: 0 } };
+        return { items: [], total: 0, summary: { withAssets: 0, inactive: 0, inactiveWithAssets: 0, active: 0 } };
       }
       params.push(real);
       where.push(`company_id = ANY($${params.length}::uuid[])`);
@@ -92,7 +92,8 @@ async function listEmployees({ status, department, search, companyId, sort, orde
   const summaryRes = await query(
     `SELECT
        COUNT(*) FILTER (WHERE active_asset_count > 0)::int AS with_assets,
-       COUNT(*) FILTER (WHERE status = 'Inactive')::int AS inactive
+       COUNT(*) FILTER (WHERE status = 'Inactive')::int AS inactive,
+       COUNT(*) FILTER (WHERE status = 'Inactive' AND active_asset_count > 0)::int AS inactive_with_assets
      FROM employees ${whereSql}`,
     params.slice(0, params.length - 2)
   );
@@ -104,6 +105,7 @@ async function listEmployees({ status, department, search, companyId, sort, orde
     summary: {
       withAssets: summary.with_assets,
       inactive: summary.inactive,
+      inactiveWithAssets: summary.inactive_with_assets,
       active: totalRes.rows[0].n - summary.inactive,
     },
   };

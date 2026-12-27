@@ -144,11 +144,11 @@ Views.assets = async function (el, params = {}) {
     q.set('limit', String(PAGE_SIZE));
     q.set('offset', String((page - 1) * PAGE_SIZE));
   }
-  let [{ items, total }, stats] = await Promise.all([
+  let [{ items, total }, counts] = await Promise.all([
     loadHardware(q),
     scopedView
-      ? Promise.resolve({ assets: { total: 0, inStock: 0, inRepair: 0, assigned: 0 } })
-      : api('/dashboard/stats').catch(() => ({ assets: { total: 0, inStock: 0, inRepair: 0, assigned: 0 } })),
+      ? null
+      : api('/assets/summary?categories=' + encodeURIComponent(HW_CATS.join(','))).catch(() => null),
   ]);
   const scopeTitle = unassignScopeOnly
     ? 'In Stock — Unassign scope'
@@ -173,7 +173,7 @@ Views.assets = async function (el, params = {}) {
     ? `<span class="pill pill-emerald">${esc(t('common.status'))}: ${esc(forcedStatuses.map(statusLabel).join(' / '))}</span>`
     : null;
   if (el.dataset.navGen !== viewGeneration || isStaleView(el)) return;
-  const a = stats.assets;
+  const a = counts || { total: 0, inStock: 0, inRepair: 0, assigned: 0 };
 
   if (useLifecycle) {
     if (params.lifecycle === 'overdue') {
@@ -940,7 +940,7 @@ async function assetForm(asset, done) {
         <section class="af-sec">
           <div class="af-sec-head"><strong>${esc(t('po.title'))}</strong><span>${esc(appCurrency())}</span></div>
           <div class="form-field"><label>${esc(t('asset.f.purchaseDate'))}</label>
-            <input type="date" name="purchaseDate" value="${asset && asset.purchaseDate ? String(asset.purchaseDate).slice(0, 10) : ''}"></div>
+            <input type="date" name="purchaseDate" max="${localDay()}" value="${asset && asset.purchaseDate ? String(asset.purchaseDate).slice(0, 10) : ''}"></div>
           <div class="form-field"><label>${esc(t('asset.f.purchaseCost'))} <span class="ob-hint">${esc(appCurrency())}</span></label>
             <input type="number" name="cost" min="0" step="0.01" placeholder="0.00"
               value="${asset && Number(asset.cost) > 0 ? esc(asset.cost) : ''}"></div>
