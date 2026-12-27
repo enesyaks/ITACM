@@ -14,6 +14,7 @@ function generateRawKey() {
 async function listKeys() {
   const { rows } = await query(
     `SELECT id, name, key_prefix AS "keyPrefix", role, scopes, created_by AS "createdBy",
+            EXISTS(SELECT 1 FROM users u WHERE u.id = created_by_id AND u.status = 'Active') AS "creatorActive",
             last_used_at AS "lastUsedAt", revoked_at AS "revokedAt", created_at AS "createdAt"
      FROM api_keys ORDER BY created_at DESC`
   );
@@ -32,6 +33,12 @@ async function createKey({ name, role = 'Helpdesk', scopes = ['*'] }, actor) {
   if ((role === 'Owner' || role === 'Admin') && actor?.role !== 'Owner') {
     throw HttpError.forbidden('Only Owner can create Owner/Admin-scoped API keys');
   }
+  // The key acts with its own role, so a creator held back by a permission group
+  // must not be able to mint one that reaches further than they do.
+  await require('./permissionService').assertActorCoversRole(actor, role);
+  // A key made with a key belongs to the person behind the first one.
+  const creatorId = actor?.apiKeyId ? actor.apiKeyCreatorId : actor?.uid;
+  if (!isUuid(creatorId)) throw HttpError.badRequest('An API key must be created by a user account');
   const raw = generateRawKey();
   const prefix = raw.slice(0, 14);
   const hash = await bcrypt.hash(raw, 12);
@@ -47,10 +54,10 @@ async function createKey({ name, role = 'Helpdesk', scopes = ['*'] }, actor) {
     : ['*'];
   if (!scopeArr.length) scopeArr.push('*');
   const { rows } = await query(
-    `INSERT INTO api_keys (name, key_prefix, key_hash, role, scopes, created_by)
-     VALUES ($1,$2,$3,$4,$5,$6)
+    `INSERT INTO api_keys (name, key_prefix, key_hash, role, scopes, created_by, created_by_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
      RETURNING id, name, key_prefix AS "keyPrefix", role, scopes, created_at AS "createdAt"`,
-    [nm, prefix, hash, role, scopeArr, actor?.email || actor?.username || null]
+    [nm, prefix, hash, role, scopeArr, actor?.email || actor?.username || null, creatorId]
   );
   return { ...rows[0], apiKey: raw, warning: 'Copy this key now — it will not be shown again.' };
 }
@@ -71,19 +78,17 @@ async function verifyRawKey(raw) {
   if (!raw || !String(raw).startsWith('itacm_')) return null;
   const prefix = String(raw).slice(0, 14);
   const { rows } = await query(
-    `SELECT ak.*,
-            u.status AS linked_user_status,
-            u.permission_group_id AS linked_permission_group_id,
-            u.custom_constraints AS linked_custom_constraints
+    `SELECT ak.*, u.status AS creator_status
      FROM api_keys ak
-     LEFT JOIN users u ON u.email = ak.created_by
+     LEFT JOIN users u ON u.id = ak.created_by_id
      WHERE ak.key_prefix = $1 AND ak.revoked_at IS NULL`,
     [prefix]
   );
   for (const row of rows) {
     if (await bcrypt.compare(raw, row.key_hash)) {
-      // Disabled kullanıcıya bağlı API key çalışmasın
-      if (row.linked_user_status === 'Disabled') return null;
+      // A key lives only as long as its creator's account: disabled or deleted
+      // (no linked row) both stop it.
+      if (row.creator_status !== 'Active') return null;
       // Defence in depth: reject any pre-existing row that still carries the
       // Portal role (createKey now refuses it, older rows may not have).
       if (row.role === 'Portal') return null;
@@ -100,8 +105,11 @@ async function verifyRawKey(raw) {
         actorType: 'service',
         scopes: row.scopes || ['*'],
         apiKeyId: row.id,
-        permissionGroupId: row.linked_permission_group_id || null,
-        customConstraints: row.linked_custom_constraints || null,
+        apiKeyCreatorId: row.created_by_id,
+        // The key's own role decides. Its creator's group must not leak in: the
+        // built-in Owner group would turn a Viewer key into an Owner.
+        permissionGroupId: null,
+        customConstraints: null,
       };
     }
   }

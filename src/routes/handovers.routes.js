@@ -1,7 +1,13 @@
 const router = require('express').Router();
 const { authenticate, requireCapability, requirePermission } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
-const { handoverService } = require('../services');
+const { handoverService, permissionService } = require('../services');
+
+/** Department scope for routes that name one receipt. Runs after the permission gate. */
+const receiptInScope = asyncHandler(async (req, res, next) => {
+  await handoverService.assertReceiptScope(req.params.id, await permissionService.getReceiptScope(req.user));
+  next();
+});
 
 router.use(authenticate);
 
@@ -90,11 +96,13 @@ router.post('/', requirePermission('handover', 'create'), asyncHandler(async (re
 
 /** GET /api/handovers — recent receipts. İzin: handover:read */
 router.get('/', requirePermission('handover', 'read'), asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await handoverService.listHandovers(req.query) });
+  res.json({ success: true, data: await handoverService.listHandovers({
+    ...req.query, departments: await permissionService.getReceiptScope(req.user),
+  }) });
 }));
 
 /** GET /api/handovers/:id/ack-link — staff-only token for employee acknowledgement URL. */
-router.get('/:id/ack-link', requirePermission('handover', 'update'), asyncHandler(async (req, res) => {
+router.get('/:id/ack-link', requirePermission('handover', 'update'), receiptInScope, asyncHandler(async (req, res) => {
   res.json({ success: true, data: await handoverService.getAckLink(req.params.id) });
 }));
 
@@ -105,7 +113,7 @@ router.get('/:id/evidence',requirePermission('handover','read'),requireCapabilit
 }));
 
 /** GET /api/handovers/:id/pdf — download the receipt as a real PDF file. İzin: handover:read */
-router.get('/:id/pdf', requirePermission('handover', 'read'), asyncHandler(async (req, res) => {
+router.get('/:id/pdf', requirePermission('handover', 'read'), receiptInScope, asyncHandler(async (req, res) => {
   const { buildReceiptPdf } = require('../utils/handoverArchive');
   const lang = String(req.query.lang || '').slice(0, 5);
   const templateId = req.query.templateId ? String(req.query.templateId).slice(0, 64) : undefined;
@@ -121,7 +129,7 @@ router.get('/:id/pdf', requirePermission('handover', 'read'), asyncHandler(async
 }));
 
 /** GET /api/handovers/:id — one receipt, feeds the Print Preview. İzin: handover:read */
-router.get('/:id', requirePermission('handover', 'read'), asyncHandler(async (req, res) => {
+router.get('/:id', requirePermission('handover', 'read'), receiptInScope, asyncHandler(async (req, res) => {
   res.json({ success: true, data: await handoverService.getHandover(req.params.id) });
 }));
 
