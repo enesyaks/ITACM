@@ -1209,6 +1209,16 @@ async function stats() {
  */
 const { reportRange } = require('./analyticsService');
 
+// Nobody answered in time: the target passed while the ticket was still open. One
+// solved before an answer was due, or cancelled, has nothing to be measured.
+const unanswered = `first_response_at IS NULL AND status <> 'cancelled'
+  AND response_due_at < COALESCE(resolved_at, closed_at, now())`;
+// A first response is counted when its outcome is settled: at the answer, or at
+// the target once that has passed. A late answer therefore does not move a miss
+// out of a period that was already reported.
+const responseSettled = `response_due_at IS NOT NULL
+  AND LEAST(first_response_at, response_due_at) BETWEEN $1 AND $2 AND (first_response_at IS NOT NULL OR (${unanswered}))`;
+
 /**
  * Per-ticket SLA rows for the range — the raw material an SLA review needs.
  *
@@ -1249,7 +1259,8 @@ async function slaDetail({ from, to } = {}) {
            THEN ROUND(EXTRACT(EPOCH FROM (t.first_response_at - t.response_due_at))/60) END AS "responseOverMinutes",
       CASE WHEN t.resolve_due_at IS NOT NULL AND t.resolved_at IS NOT NULL
            THEN ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60) END AS "resolutionOverMinutes",
-      CASE WHEN t.response_due_at IS NULL OR t.first_response_at IS NULL THEN NULL
+      CASE WHEN ${unanswered.replace(/\b(first_response_at|status|response_due_at|resolved_at|closed_at)\b/g, 't.$1')} THEN false
+           WHEN t.response_due_at IS NULL OR t.first_response_at IS NULL THEN NULL
            ELSE t.first_response_at <= t.response_due_at END AS "responseMet",
       CASE WHEN t.resolve_due_at IS NULL OR t.resolved_at IS NULL THEN NULL
            ELSE t.resolved_at <= t.resolve_due_at END AS "resolutionMet",
@@ -1284,8 +1295,8 @@ async function report({ from, to } = {}) {
       COUNT(*) FILTER (WHERE closed_at BETWEEN $1 AND $2) AS closed,
       COUNT(*) FILTER (WHERE ${inRes} AND resolve_due_at IS NOT NULL) AS res_measurable,
       COUNT(*) FILTER (WHERE ${inRes} AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS res_met,
-      COUNT(*) FILTER (WHERE first_response_at BETWEEN $1 AND $2 AND response_due_at IS NOT NULL) AS resp_measurable,
-      COUNT(*) FILTER (WHERE first_response_at BETWEEN $1 AND $2 AND response_due_at IS NOT NULL AND first_response_at <= response_due_at) AS resp_met,
+      COUNT(*) FILTER (WHERE ${responseSettled}) AS resp_measurable,
+      COUNT(*) FILTER (WHERE ${responseSettled} AND first_response_at <= response_due_at) AS resp_met,
       ROUND(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at))/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
       ROUND(AVG(EXTRACT(EPOCH FROM (first_response_at - created_at))/3600) FILTER (WHERE first_response_at BETWEEN $1 AND $2), 1) AS avg_response_h,
       ROUND(AVG(csat_rating) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}), 2) AS csat_avg,
