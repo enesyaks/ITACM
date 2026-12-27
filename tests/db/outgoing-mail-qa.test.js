@@ -174,8 +174,8 @@ test('outgoing mail: replies, access and manual retry', db.skipReason ? { skip: 
   });
 
   await t.test('an assignee who lost ticket access gets no requester replies', async () => {
-    const { rows: [agent] } = await query(`INSERT INTO users (username, email, password_hash, role, permission_group_id)
-      SELECT 'agent', 'agent@test.local', 'x', 'Helpdesk', id FROM permission_groups WHERE name = 'Helpdesk' RETURNING id`);
+    const { rows: [agent] } = await query(`INSERT INTO users (username, email, password_hash, role)
+      VALUES ('agent', 'agent@test.local', 'x', 'Helpdesk') RETURNING id`);
     const tk = await open(113, 'Reassigned access');
     await query('UPDATE tickets SET assignee_user_id = $2 WHERE id = $1', [tk.id, agent.id]);
     await poll(message(114, `Re: [${tk.number}] x`, { body: 'first reply' }));
