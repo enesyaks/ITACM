@@ -1207,7 +1207,8 @@ async function stats() {
  * rating distribution, and a per-agent breakdown (workload, SLA, CSAT).
  * Period metrics key off resolved_at (throughput) and created_at (intake).
  */
-const { reportRange } = require('./analyticsService');
+const { reportRange, ticketRows } = require('./analyticsService');
+const reported = ticketRows();
 
 // Nobody answered in time: the target passed while the ticket was still open. One
 // solved before an answer was due, or cancelled, has nothing to be measured.
@@ -1239,7 +1240,7 @@ async function slaDetail({ from, to } = {}) {
   const { rows } = await query(`
     SELECT
       t.number, t.type, t.subject, t.category, t.priority, t.impact, t.urgency, t.status,
-      CASE WHEN t.resolved_at BETWEEN $1 AND $2 THEN 'resolved' ELSE 'open_breached' END AS state,
+      t.state,
       re.full_name  AS "requesterName",
       re.department AS "requesterDepartment",
       COALESCE(re.vip, false) AS "requesterVip",
@@ -1267,16 +1268,20 @@ async function slaDetail({ from, to } = {}) {
       t.response_breached_at AS "responseBreachedAt",
       t.resolve_breached_at  AS "resolveBreachedAt",
       t.resolution_code AS "resolutionCode", t.csat_rating AS "csatRating"
-    FROM tickets t
+    FROM (
+      SELECT 'resolved' AS state, r.* FROM ${reported} r WHERE r.resolved_at BETWEEN $1 AND $2
+      UNION ALL
+      -- A reopened ticket can be in both: resolved then, late again now.
+      SELECT 'open_breached', o.* FROM ${ticketRows(true)} o
+       WHERE o.status NOT IN ('resolved','closed','cancelled')
+         AND (o.resolve_breached_at IS NOT NULL OR o.response_breached_at IS NOT NULL
+           OR o.resolve_due_at < COALESCE(o.sla_paused_at, now())
+           OR (o.first_response_at IS NULL AND o.response_due_at < now()))
+         AND o.created_at <= $2
+    ) t
     LEFT JOIN employees re ON re.id = t.requester_employee_id
     LEFT JOIN companies co ON co.id = re.company_id
     LEFT JOIN users     au ON au.id = t.assignee_user_id
-    WHERE t.resolved_at BETWEEN $1 AND $2
-       OR (t.status NOT IN ('resolved','closed','cancelled')
-           AND (t.resolve_breached_at IS NOT NULL OR t.response_breached_at IS NOT NULL
-             OR t.resolve_due_at < COALESCE(t.sla_paused_at, now())
-             OR (t.first_response_at IS NULL AND t.response_due_at < now()))
-           AND t.created_at <= $2)
     ORDER BY t.resolve_breached_at IS NULL, t.resolved_at DESC NULLS FIRST, t.created_at DESC
     LIMIT 5000`, params);
 
@@ -1301,19 +1306,19 @@ async function report({ from, to } = {}) {
       ROUND(AVG(EXTRACT(EPOCH FROM (first_response_at - created_at))/3600) FILTER (WHERE first_response_at BETWEEN $1 AND $2), 1) AS avg_response_h,
       ROUND(AVG(csat_rating) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}), 2) AS csat_avg,
       COUNT(*) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}) AS csat_count
-    FROM tickets`, params);
+    FROM ${reported} t`, params);
   const s = sumRows[0] || {};
   const pct = (met, meas) => (Number(meas) ? Math.round((Number(met) || 0) / Number(meas) * 100) : null);
 
   const { rows: csatDist } = await query(
-    `SELECT csat_rating AS rating, COUNT(*)::int AS n FROM tickets
+    `SELECT csat_rating AS rating, COUNT(*)::int AS n FROM ${reported} t
       WHERE csat_rating IS NOT NULL AND ${inRes} GROUP BY csat_rating ORDER BY csat_rating`, params);
 
   const { rows: agents } = await query(`
     WITH activity AS (
       SELECT assignee_user_id, resolved_at, created_at, resolve_due_at, csat_rating,
              resolved_at BETWEEN $1 AND $2 AS solved, closed_at BETWEEN $1 AND $2 AS closed
-      FROM tickets WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
+      FROM ${reported} t WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
     )
     SELECT au.id AS user_id, au.username AS agent,
       COUNT(*) FILTER (WHERE t.solved)::int AS resolved,
@@ -1334,7 +1339,7 @@ async function report({ from, to } = {}) {
       COALESCE(o.n,0)::int AS opened, COALESCE(r.n,0)::int AS resolved
     FROM generate_series($1::date, $2::date, '1 day') gs
     LEFT JOIN (SELECT created_at::date d, COUNT(*) n FROM tickets WHERE created_at::date BETWEEN $1 AND $2 GROUP BY 1) o ON o.d = gs::date
-    LEFT JOIN (SELECT resolved_at::date d, COUNT(*) n FROM tickets WHERE resolved_at::date BETWEEN $1 AND $2 GROUP BY 1) r ON r.d = gs::date
+    LEFT JOIN (SELECT resolved_at::date d, COUNT(*) n FROM ${reported} t WHERE resolved_at::date BETWEEN $1 AND $2 GROUP BY 1) r ON r.d = gs::date
     ORDER BY gs`, dParams);
 
   const { rows: byPriority } = await query(
@@ -1396,11 +1401,11 @@ async function agentReport({ userId, from, to } = {}) {
     (t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at) AS "slaMet"`;
   const { rows: agentRow } = await query('SELECT username FROM users WHERE id = $1', [userId]);
   const { rows: resolved } = await query(
-    `SELECT ${cols} FROM tickets t WHERE t.assignee_user_id = $1 AND t.resolved_at BETWEEN $2 AND $3
+    `SELECT ${cols} FROM ${reported} t WHERE t.assignee_user_id = $1 AND t.resolved_at BETWEEN $2 AND $3
       ORDER BY t.resolved_at DESC LIMIT 300`, params);
   const { rows: closed } = await query(
     `SELECT t.id, t.number, t.subject, t.closed_at AS "closedAt"
-     FROM tickets t WHERE t.assignee_user_id = $1 AND t.closed_at BETWEEN $2 AND $3
+     FROM ${reported} t WHERE t.assignee_user_id = $1 AND t.closed_at BETWEEN $2 AND $3
      ORDER BY t.closed_at DESC LIMIT 300`, params);
   const { rows: open } = await query(
     `SELECT t.id, t.number, t.subject, t.type, t.priority, t.status, t.category,
@@ -1576,6 +1581,14 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
         if (patch.status === 'resolved') { set('resolved_at', new Date()); set('closed_at', null); }
         else if (patch.status === 'closed') set('closed_at', new Date());
         else if (reopening) {
+          // What the reports counted stays on record; only the first time is kept.
+          set('reopened_count', cur.reopened_count + 1);
+          if (cur.resolved_at && !cur.first_resolved_at) {
+            set('first_resolved_at', cur.resolved_at);
+            set('first_resolve_due_at', cur.resolve_due_at);
+            set('first_sla_pause_ms', cur.sla_pause_ms);
+          }
+          if (cur.closed_at && !cur.first_closed_at) set('first_closed_at', cur.closed_at);
           set('resolved_at', null); set('closed_at', null);
           // Reopening voids the resolution, and with it the rating link that was
           // mailed out for it: there is nothing to rate any more, and the link's

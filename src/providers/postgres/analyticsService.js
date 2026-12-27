@@ -28,6 +28,24 @@ const pct = (met, measurable) => (Number(measurable)
   ? Math.round((Number(met) || 0) / Number(measurable) * 100)
   : null);
 
+/**
+ * Tickets as the reports count them. A period reports the FIRST time a ticket was
+ * resolved, against the target it had then: reopening it later must not change a
+ * month that was already read out. `current` gives today's values instead.
+ */
+const ticketRows = (current = false) => {
+  const first = (col, live) => (current ? live : `CASE WHEN first_resolved_at IS NULL THEN ${live} ELSE ${col} END`);
+  return `(SELECT id, number, type, subject, category, priority, impact, urgency, status,
+      requester_employee_id, assignee_user_id, created_at, first_response_at, response_due_at,
+      response_breached_at, resolve_breached_at, sla_paused_at, resolution_code, csat_rating, csat_comment, reopened_count,
+      ${first('first_resolved_at', 'resolved_at')} AS resolved_at,
+      ${current ? 'closed_at' : 'COALESCE(first_closed_at, closed_at)'} AS closed_at,
+      ${first('first_resolve_due_at', 'resolve_due_at')} AS resolve_due_at,
+      ${first('first_sla_pause_ms', 'sla_pause_ms')} AS sla_pause_ms
+    FROM tickets)`;
+};
+const reported = ticketRows();
+
 /* ------------------------------- SLA depth ------------------------------- */
 
 /**
@@ -52,7 +70,7 @@ async function slaBreakdown(params) {
   const sel = (groupCol, joinSql = '') => `
     SELECT ${groupCol} AS k, COUNT(*)::int AS resolved, ${meas} AS measurable,
            ${met} AS met, ${over} AS avg_over_minutes
-      FROM tickets t ${joinSql}
+      FROM ${reported} t ${joinSql}
      WHERE t.resolved_at BETWEEN $1 AND $2
      GROUP BY 1 ORDER BY resolved DESC`;
 
@@ -69,7 +87,7 @@ async function slaBreakdown(params) {
            re.full_name AS requester, COALESCE(au.username,'—') AS assignee,
            ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)::int AS over_minutes,
            ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600, 1) AS resolution_hours
-      FROM tickets t
+      FROM ${reported} t
       LEFT JOIN employees re ON re.id = t.requester_employee_id
       LEFT JOIN users au ON au.id = t.assignee_user_id
      WHERE t.resolved_at BETWEEN $1 AND $2
@@ -104,7 +122,7 @@ async function workload({ fromD, toD, params }) {
            COUNT(t2.*) FILTER (WHERE t2.resolved_at::date = gs::date)::int AS resolved
       FROM generate_series($1::date, $2::date, '1 day') gs
       LEFT JOIN tickets t  ON t.created_at::date = gs::date
-      LEFT JOIN tickets t2 ON t2.resolved_at::date = gs::date
+      LEFT JOIN ${reported} t2 ON t2.resolved_at::date = gs::date
      GROUP BY gs::date ORDER BY gs::date`, [fromD, toD]);
 
   let running = 0;
@@ -145,21 +163,21 @@ async function satisfaction(params) {
     SELECT ${groupCol} AS k, COUNT(*)::int AS votes,
            ROUND(AVG(t.csat_rating), 2) AS avg,
            COUNT(*) FILTER (WHERE t.csat_rating <= 2)::int AS low
-      FROM tickets t ${joinSql}
+      FROM ${reported} t ${joinSql}
      WHERE t.csat_rating IS NOT NULL AND t.resolved_at BETWEEN $1 AND $2
      GROUP BY 1 ORDER BY votes DESC`;
 
   const [byAgent, byCategory, dist, lows] = await Promise.all([
     query(sel('COALESCE(au.username, \'—\')', 'LEFT JOIN users au ON au.id = t.assignee_user_id'), params),
     query(sel("COALESCE(t.category, '—')"), params),
-    query(`SELECT csat_rating AS rating, COUNT(*)::int AS n FROM tickets
+    query(`SELECT csat_rating AS rating, COUNT(*)::int AS n FROM ${reported} t
             WHERE csat_rating IS NOT NULL AND resolved_at BETWEEN $1 AND $2
             GROUP BY 1 ORDER BY 1`, params),
     // The comment is the report: a 1-star with a sentence attached is the only
     // CSAT row anyone acts on.
     query(`SELECT t.number, t.subject, t.csat_rating AS rating, t.csat_comment AS comment,
                   COALESCE(au.username,'—') AS assignee, COALESCE(t.category,'—') AS category
-             FROM tickets t LEFT JOIN users au ON au.id = t.assignee_user_id
+             FROM ${reported} t LEFT JOIN users au ON au.id = t.assignee_user_id
             WHERE t.csat_rating IS NOT NULL AND t.csat_rating <= 2
               AND t.resolved_at BETWEEN $1 AND $2
             ORDER BY t.csat_rating, t.resolved_at DESC LIMIT 20`, params),
@@ -235,4 +253,4 @@ async function advancedReport({ from, to, sections = {} } = {}) {
   return out;
 }
 
-module.exports = { advancedReport, reportRange: range };
+module.exports = { advancedReport, reportRange: range, ticketRows };
