@@ -460,7 +460,7 @@ async function applyRules(ticket, ctx, a) {
   return outcome;
 }
 
-async function createTicket(body, user, { asEmployee = null, source = 'staff', senderEmail = '', junk = null, operationId = null } = {}) {
+async function createTicket(body, user, { asEmployee = null, source = 'staff', senderEmail = '', junk = null, operationId = null, acknowledge = true } = {}) {
   // Optional request template: forces type=request and carries a category + an
   // approval chain that must clear before the desk fulfils the request.
   let template = null;
@@ -591,7 +591,7 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
     id, number, subject, newAssigneeId: final.assigneeUserId, actorName: a.name, actorEmail: a.email,
     receiptEmail: requester?.email || senderEmail,
   });
-  ackRequester(final, { requesterEmail: (requester && requester.email) || '', senderEmail });
+  if (acknowledge) ackRequester(final, { requesterEmail: (requester && requester.email) || '', senderEmail, byEmail: !!fromAddr });
   return final;
 }
 
@@ -614,8 +614,20 @@ function ackTarget({ requesterEmail, senderEmail, ackUnknown }) {
   return { to: raw, known: false };
 }
 
+// One address gets at most this many receipts an hour for mail it sent in. A robot
+// that does not say it is one would otherwise be answered for as long as it answers.
+const MAX_RECEIPTS_PER_HOUR = 10;
+
+async function receiptsUsedUp(address) {
+  const { rows } = await query(
+    `SELECT count(*)::int AS n FROM tickets
+      WHERE lower(requester_email) = lower($1) AND created_at > now() - interval '1 hour'`, [address]
+  );
+  return rows[0].n > MAX_RECEIPTS_PER_HOUR;
+}
+
 // Fire-and-forget receipt: a mail problem must never fail the ticket write.
-function ackRequester(ticket, { requesterEmail, senderEmail }) {
+function ackRequester(ticket, { requesterEmail, senderEmail, byEmail }) {
   (async () => {
     const svc = require('./notificationService');
     const cfg = await svc.getMailConfig();
@@ -623,7 +635,7 @@ function ackRequester(ticket, { requesterEmail, senderEmail }) {
       requesterEmail, senderEmail,
       ackUnknown: !!(cfg.notify && cfg.notify.ackUnknownSenders),
     });
-    if (!target) return;
+    if (!target || (byEmail && await receiptsUsedUp(senderEmail))) return;
     await svc.sendTicketAck({
       to: target.to,
       ticketId: ticket.id,

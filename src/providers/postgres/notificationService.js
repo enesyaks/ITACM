@@ -15,6 +15,7 @@ const {
   DEFAULT_ACCESS,
 } = require('../../utils/emailTemplates');
 const { shouldRunDigest, ymd } = require('../../utils/digestSchedule');
+const { storedAllowPlain, requestedAllowPlain, canReuseSecret } = require('../../utils/mailTls');
 
 /**
  * Where links in templated mail point. Prefers the admin-set public URL
@@ -170,8 +171,11 @@ function materializeSmtp(smtp) {
   const rawOauth = smtp.oauthClientSecret || '';
   let oauthClientSecret = '';
   try { oauthClientSecret = rawOauth ? decryptSecret(rawOauth) : ''; } catch { oauthClientSecret = ''; }
+  const { host, port, secure } = normalizeSmtpTransport(smtp);
   return {
     ...smtp,
+    // Port 587 has always required STARTTLS; any other port could run in the clear.
+    allowPlain: storedAllowPlain(smtp, { secure, legacy: !!host && port !== 587 }),
     pass,
     passCorrupt,
     passConfigured,
@@ -303,9 +307,9 @@ async function prepareSmtp(smtp) {
     user: String(smtp.user || '').slice(0, 200),
     from: String(smtp.from || '').slice(0, 200),
   });
-  if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) &&
-      (normalized.host !== cur.smtp.host || normalized.user !== cur.smtp.user)) {
-    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account');
+  normalized.allowPlain = requestedAllowPlain(smtp, normalized, cur.smtp || {});
+  if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) && !canReuseSecret(normalized, cur.smtp)) {
+    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account, or when allowing an unencrypted connection');
   }
   if (normalized.host) await assertSmtpHostSafe(normalized.host);
   // Keep the stored client secret when the field is blank/masked.
@@ -327,6 +331,7 @@ async function prepareSmtp(smtp) {
     host: normalized.host,
     port: normalized.port,
     secure: normalized.secure,
+    allowPlain: normalized.allowPlain,
     user: normalized.user,
     pass: encryptSecret(nextPassPlain),
     from: normalized.from,
@@ -413,8 +418,8 @@ function buildTransport(smtp, accessToken) {
     host: n.host,
     port,
     secure,
-    // STARTTLS on 587 when not using implicit TLS
-    requireTLS: !secure && port === 587,
+    // Without implicit TLS, STARTTLS is required unless plain was chosen.
+    requireTLS: !secure && !smtp.allowPlain,
     auth,
     // Kept short so an unreachable/misconfigured server fails fast on the
     // interactive paths (grant portal access, test email) instead of leaving
@@ -432,6 +437,12 @@ function mapSmtpError(err, smtp = {}) {
   const code = err?.code || err?.responseCode;
   const response = String(err?.response || '');
   const port = Number(smtp.port) || 0;
+  if (code === 'ETLS') {
+    return HttpError.badRequest(
+      'The SMTP server did not start an encrypted connection (STARTTLS), so nothing was sent. '
+      + 'Use a port that offers TLS, or explicitly allow an unencrypted connection.'
+    );
+  }
   if (/Invalid login|authentication failed|535/i.test(msg + response)
     || code === 535) {
     return HttpError.badRequest(
@@ -466,7 +477,7 @@ async function sendMail(message,config=null){
 async function retryMail(id,topic,uid,recipient){
   return require('./mailHistory').retry(id,topic,uid,transmit,recipient);
 }
-async function transmit({ to, subject, text, html, attachments, replyTo, blindCopy = false }, config = null) {
+async function transmit({ topic, to, subject, text, html, attachments, replyTo, blindCopy = false }, config = null) {
   const { smtp, companyName } = config || await getMailConfig();
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
@@ -479,7 +490,7 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
     // mail-OAuth connection.
     const tok = await require('./mailOAuthService').getDelegatedToken();
     accessToken = tok.accessToken;
-    txSmtp = { ...smtp, authMethod: 'oauth2_delegated', host: tok.smtpHost, port: tok.smtpPort, secure: false, user: tok.user };
+    txSmtp = { ...smtp, allowPlain: false, authMethod: 'oauth2_delegated', host: tok.smtpHost, port: tok.smtpPort, secure: false, user: tok.user };
   } else if (oauth) {
     if (!smtp.oauthTenant || !smtp.oauthClientId || !smtp.oauthClientSecret) {
       throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret — set them in Integrations → Email and Save');
@@ -507,6 +518,10 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
       from,
       ...(replyTo && replyTo !== from ? { replyTo } : {}),
       ...(blindCopy ? { bcc: recipients } : { to: recipients.join(', ') }),
+      // Says a machine wrote this, so other machines do not answer it. A reply on a
+      // ticket is written by a person.
+      headers: topic === 'reply' ? undefined
+        : { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'OOF, AutoReply' },
       subject: String(subject || '').slice(0, 200),
       text: text || '',
       html: html || undefined,

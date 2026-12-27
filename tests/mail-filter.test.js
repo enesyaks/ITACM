@@ -117,3 +117,14 @@ test('nothing at all blocks nothing', () => {
   assert.equal(blockableAddress(null), '');
   assert.equal(blockableAddress('not an address'), '');
 });
+
+test('mail written by a machine is recognised, whatever the settings say', () => {
+  const { isAutomatic } = require('../src/utils/mailFilter');
+  const mail = (...lines) => ({ headerLines: lines.map((line) => ({ key: line.split(':')[0].toLowerCase(), line })) });
+  for (const line of ['Auto-Submitted: auto-replied', 'Auto-Submitted: auto-generated; x=1', 'Precedence: bulk',
+    'X-Auto-Response-Suppress: DR, OOF, AutoReply', 'Return-Path: <>', 'X-Autoreply: yes',
+    'Content-Type: multipart/report; report-type=delivery-status']) assert.equal(isAutomatic(mail(line)), true, line);
+  // A support address that is a group adds list headers to a colleague's request.
+  for (const line of ['Auto-Submitted: no', 'List-Id: <destek.example.com>', 'Precedence: list', 'Return-Path: <a@b.com>',
+    'Content-Type: multipart/mixed']) assert.equal(isAutomatic(mail(line)), false, line);
+});

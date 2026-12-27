@@ -71,7 +71,7 @@ test('smtp delivery', db.skipReason ? { skip: db.skipReason } : {}, async (t) =>
 
   const svc = require('../../src/providers/postgres/notificationService');
   await svc.saveMailConfig({
-    smtp: { host: '127.0.0.1', port, secure: false, user: 'desk', pass: 'secret', from: 'desk@itacm.test' },
+    smtp: { host: '127.0.0.1', port, secure: false, allowPlain: true, user: 'desk', pass: 'secret', from: 'desk@itacm.test' },
     notify: { enabled: true, to: ['ops@itacm.test'] },
   });
 
