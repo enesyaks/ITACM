@@ -245,4 +245,31 @@ test('inbound mail poll', db.skipReason ? { skip: db.skipReason } : {}, async (t
       assert.deepEqual(await logRows(), [], 'the new folder\'s history is history too');
     } finally { undo.forEach((f) => f()); }
   });
+
+  /** One HTML-only mail through the real parser; returns the ticket it opened. */
+  const ticketFrom = async (uid, html) => {
+    await query('DELETE FROM inbound_mail_log');
+    await watchAt(uid - 1);
+    const source = `From: a@x.test\r\nMessage-ID: <html-${uid}@x.test>\r\nSubject: HTML ${uid}\r\n`
+      + `Content-Type: text/html; charset=utf-8\r\n\r\n${html}`;
+    const imap = fakeImap([msg(uid, source)], { exists: uid, uidNext: uid + 1 });
+    const undo = [stub('imapflow', imap)];
+    try {
+      assert.equal((await inbound.poll()).created, 1);
+      return (await query('SELECT description FROM tickets WHERE subject=$1', [`HTML ${uid}`])).rows[0].description;
+    } finally { undo.forEach((f) => f()); }
+  };
+
+  await t.test('an HTML-only mail keeps its text and link addresses', async () => {
+    const text = await ticketFrom(60001, `<title>x</title>${`${' '.repeat(60)}<br>\r\n`.repeat(400)}`
+      + '<p>Şüpheli: <a href="https://kotu.test/x">tıkla</a></p>');
+    assert.match(text, /^Şüpheli: tıkla \[https:\/\/kotu\.test\/x\]\n/);
+  });
+
+  await t.test('a long mail says it was cut and keeps the unverified-sender warning', async () => {
+    const text = await ticketFrom(60002, `<p>${'uzun '.repeat(3000)}</p>`);
+    assert.ok(text.length <= 8000);
+    assert.match(text, /metin burada kesildi/);
+    assert.match(text, /Gönderen kimliği doğrulanamadı \(a@x\.test\)/);
+  });
 });

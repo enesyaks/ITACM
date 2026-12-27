@@ -1,21 +1,21 @@
 /**
- * Inbound mail no longer runs mailparser's html-to-text conversion: that path
- * (html-to-text -> htmlparser2 -> domutils) has quadratic-time ReDoS and
- * stack-overflow advisories, and the poller parses unauthenticated, attacker-
- * supplied email. These tests pin the replacement extractor's two jobs:
+ * Inbound mail does not run mailparser's own HTML-to-text conversion: its time
+ * still grows with the square of very wide markup, and the poller parses
+ * unauthenticated, attacker-supplied email. These tests pin the extractor's jobs:
  *   1. an HTML-only message still yields readable body text (no content loss), and
  *   2. deeply nested / oversized hostile markup is handled in bounded time.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { htmlToText } = require('../src/utils/htmlToText');
+const { simpleParser } = require('mailparser');
+const { htmlToText, MAIL_PARSE_OPTIONS, TRUNCATED_NOTE } = require('../src/utils/htmlToText');
 
 test('HTML-only email keeps readable body text', () => {
   const html = '<html><body><p>Merhaba <b>d&uuml;nya</b>, bu bir '
     + '<a href="https://x">bağlantı</a>.</p><p>İkinci paragraf.</p></body></html>';
   const text = htmlToText(html);
-  assert.match(text, /Merhaba dünya, bu bir bağlantı\./);
+  assert.match(text, /Merhaba dünya, bu bir bağlantı \[https:\/\/x\]\./);
   assert.match(text, /İkinci paragraf\./);
   // Paragraphs become line breaks, not a single run-on line.
   assert.ok(text.includes('\n'), 'block tags should produce line breaks');
@@ -97,7 +97,7 @@ test('a > inside a quoted attribute does not end the tag', () => {
     '<p title = "a>b" class=x>Metin</p>',
     '<p title="it\'s > 1">Metin</p>',
     '<img alt="1 > 0"/>Metin',
-    '<a href="https://x/?a=1&b=>">Metin</a>',
+    '<a name="b=>">Metin</a>',
   ]) assert.equal(htmlToText(html), 'Metin', html);
 });
 
@@ -128,8 +128,7 @@ test('unterminated comment, quote or script drops the rest and keeps what came b
 });
 
 test('cost grows with the input, not with its shape', () => {
-  // A quadratic scan of 200k characters takes tens of seconds; a linear one a few
-  // milliseconds. Two seconds tells them apart even on a slow, busy machine.
+  // A quadratic scan of 2M characters takes minutes; a linear one milliseconds. Two seconds tells them apart even on a slow, busy machine.
   const shapes = {
     'deep nesting': '<div>',
     'nested inline tags (no output)': '<b><i>',
@@ -152,14 +151,111 @@ test('cost grows with the input, not with its shape', () => {
     ampersands: '&amp',
     'numeric references': '&#1',
     whitespace: ' \n',
+    'open links': '<a href="https://x.test">',
+    'links with text': '<a href=https://x.test>x</a>',
+    'title openers': '<title>',
+    'invisible characters': '&zwnj;',
   };
   for (const [name, unit] of Object.entries(shapes)) {
     for (const prefix of ['', '<b>', 'x']) {
       const start = process.hrtime.bigint();
-      const text = htmlToText(prefix + unit.repeat(Math.ceil(400000 / unit.length)));
+      const text = htmlToText(prefix + unit.repeat(Math.ceil(2000000 / unit.length)));
       const ms = Number(process.hrtime.bigint() - start) / 1e6;
       assert.ok(ms < 2000, `${name}: ${Math.round(ms)} ms`);
       assert.ok(text.length <= 20000, `${name}: output must be bounded`);
     }
+  }
+});
+
+test('whitespace does not use up the output limit', () => {
+  const indented = `${' '.repeat(60)}<tr>\n`.repeat(340);
+  assert.equal(htmlToText(`<table>${indented}</table>ASIL METIN`), 'ASIL METIN');
+  assert.equal(htmlToText(`${'&nbsp;'.repeat(9000)}ASIL METIN`), 'ASIL METIN');
+  assert.equal(htmlToText(`${'&nbsp;&zwnj;'.repeat(9000)}ASIL METIN`), 'ASIL METIN');
+  assert.equal(htmlToText(`${'<br>'.repeat(30000)}ASIL METIN`), 'ASIL METIN');
+  assert.equal(htmlToText('می&zwnj;خواهم'), 'می\u200cخواهم', 'a joiner inside a word stays');
+});
+
+test('an embedded image, stylesheet or comment does not cut the text after it', () => {
+  const big = 'A'.repeat(600000);
+  for (const html of [
+    `<p>Merhaba</p><img src="data:image/png;base64,${big}"><p>Asıl sorun</p>`,
+    `<p>Merhaba</p><img src=data:image/png;base64,${big}><p>Asıl sorun</p>`,
+    `<p>Merhaba</p><td style="background:url('data:image/png;base64,${big}')"><p>Asıl sorun</p>`,
+    `<p>Merhaba</p><style>${big}</style><p>Asıl sorun</p>`,
+    `<p>Merhaba</p><!--[if mso]>${big}<![endif]--><p>Asıl sorun</p>`,
+  ]) assert.match(htmlToText(html), /^Merhaba\n+Asıl sorun$/, html.slice(0, 60));
+});
+
+test('text that is cut says so, and only then', () => {
+  for (const html of [`<p>${'söz '.repeat(20000)}</p>son`, `${'<b></b>'.repeat(60000)}son`]) {
+    const text = htmlToText(html);
+    assert.ok(text.endsWith(TRUNCATED_NOTE), 'marks the cut');
+    assert.ok(text.length <= 20000, 'note included in the limit');
+  }
+  assert.ok(!htmlToText(`<p>${'söz '.repeat(3000)}</p>`).includes(TRUNCATED_NOTE));
+  assert.ok(!htmlToText('<p>önce</p><!-- açık').includes(TRUNCATED_NOTE));
+});
+
+test('a link keeps its address next to its text', () => {
+  for (const [html, want] of [
+    ['<a href="https://kotu.test/giris?a=1&amp;b=2">tıkla</a> dedi', 'tıkla [https://kotu.test/giris?a=1&b=2] dedi'],
+    ["<a class=x HREF = 'http://kotu.test'>https://banka.test</a>", 'https://banka.test [http://kotu.test]'],
+    ['<a href=https://x.test/y>tıkla</a>', 'tıkla [https://x.test/y]'],
+    ['<a href="https://x.test"><div>tıkla</div></a>son', 'tıkla [https://x.test]\nson'],
+    ['<a href="https://x.test"><img src="cid:a"></a>', '[https://x.test]'],
+    ['<a href="mailto:a@x.test">yaz</a>', 'yaz [mailto:a@x.test]'],
+    // the text already is the address
+    ['<a href="https://x.test/">https://x.test</a>', 'https://x.test'],
+    ['<a href="https://x.test/?a=1&amp;b=2">https://x.test/?a=1&amp;b=2</a>', 'https://x.test/?a=1&b=2'],
+    ['<a href="mailto:a@x.test">a@x.test</a>', 'a@x.test'],
+    // schemes that are not an address to show
+    ['<a href="javascript:alert(1)">tıkla</a>', 'tıkla'],
+    ['<a href="data:text/html,x">tıkla</a>', 'tıkla'],
+    ['<a href="#ust">tıkla</a> <a name="x">y</a>', 'tıkla y'],
+    // left open, or opened twice
+    ['<a href="https://x.test">tıkla', 'tıkla [https://x.test]'],
+    ['<a href="https://x.test">bir<a href="https://y.test">iki</a>', 'bir [https://x.test]iki [https://y.test]'],
+    ['<abbr href="https://x.test">kısa</abbr>', 'kısa'],
+  ]) assert.equal(htmlToText(html), want, html);
+});
+
+test('a link address cannot smuggle layout into the text', () => {
+  assert.equal(htmlToText('<a href="https://x.test/a\n\nb c&#8238;d">t</a>'), 't [https://x.test/ab%20c%E2%80%AEd]');
+  const text = htmlToText(`<a href="https://x.test/${'a'.repeat(50000)}">t</a> son`);
+  assert.ok(text.length < 3000 && text.endsWith('…] son'), 'a huge address is shortened');
+});
+
+test('the document title is not part of the message', () => {
+  assert.equal(htmlToText('<head><title>Haftalık bülten</title></head><p>Merhaba</p>'), 'Merhaba');
+});
+
+/* ---- through the real mailparser, with the options the poller uses ---- */
+
+const mime = (html, image) => [
+  'From: a@x.test', 'Subject: t', 'MIME-Version: 1.0', 'Content-Type: multipart/related; boundary=B', '',
+  '--B', 'Content-Type: text/html; charset=utf-8', '', html,
+  ...(image ? ['--B', 'Content-Type: image/png', 'Content-Transfer-Encoding: base64', 'Content-ID: <a>',
+    'Content-Disposition: inline; filename=a.png', '', image.toString('base64').replace(/.{76}/g, '$&\n')] : []),
+  '--B--', '',
+].join('\r\n');
+
+test('a mail with an inline image yields all of its text', async () => {
+  const parsed = await simpleParser(mime('<p>Merhaba</p><img src="cid:a"><p>Asıl sorun</p>', Buffer.alloc(300000, 7)), MAIL_PARSE_OPTIONS);
+  assert.match(htmlToText(parsed.html), /^Merhaba\n+Asıl sorun$/);
+  assert.equal(parsed.attachments.length, 1);
+  assert.equal(parsed.attachments[0].related, true, 'still recognised as an embedded image');
+});
+
+test('a very wide mail is parsed in time that grows with its size', async () => {
+  // mailparser's own conversion needs about 4 s for 1.6 MB of the first shape and
+  // four times that for 3.2 MB; without it both take well under 0.2 s.
+  for (const unit of ['<img src="cid:a">', '<li>', '<a href="https://x.test">x</a>', '<p>x</p>']) {
+    const source = mime(unit.repeat(Math.ceil(3200000 / unit.length)), Buffer.alloc(100, 7));
+    const start = process.hrtime.bigint();
+    const parsed = await simpleParser(source, MAIL_PARSE_OPTIONS);
+    htmlToText(parsed.html);
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    assert.ok(ms < 4000, `${unit}: ${Math.round(ms)} ms`);
   }
 });
