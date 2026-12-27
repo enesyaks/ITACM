@@ -2217,7 +2217,7 @@ function renderObMigrate() {
         </label>
       </div>
       <p class="onb-hint">${esc(t('ob.migrateJwtHint'))}</p>
-      <div id="ob-migrate-error" class="banner banner-rose hidden" style="margin:12px 0"></div>
+      <div id="ob-migrate-error" class="notice notice-rose hidden" style="margin:12px 0"></div>
       <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
         <button type="button" class="btn btn-outline" id="ob-migrate-back">${esc(t('ob.back'))}</button>
         <button type="button" class="btn btn-primary" id="ob-migrate-go">

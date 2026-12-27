@@ -238,7 +238,7 @@ Views.licenses = async function (el,params={}) {
         fields: [
           ...(assigned > 0 ? [
             { type: 'html', full: true, html:
-              `<div class="banner banner-amber">${esc((t('lic.cancelAssignedWarn') || '{n} user(s) currently hold this license.').replace('{n}', assigned))}</div>` },
+              `<div class="notice notice-amber">${esc((t('lic.cancelAssignedWarn') || '{n} user(s) currently hold this license.').replace('{n}', assigned))}</div>` },
             { name: 'revokeFirst', type: 'checkbox', full: true, value: true, label: 'lic.cancelRevokeFirst' },
           ] : []),
           { name: 'note', label: t('lic.cancelReason'), full: true,

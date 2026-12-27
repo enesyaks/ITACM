@@ -1272,7 +1272,7 @@ Views.tickets = async function (el, params = {}) {
     let summaryVersion=0, advancedVersion=0;
     const loadAdvanced = async (ov, key) => {
       const request=++advancedVersion;
-      const box = $('#tkr-adv', ov);
+      const box = $('#tkr-more', ov);
       const [from, to] = key.split('_');
       box.innerHTML = `<p class="cell-sub">${esc(t('common.loading') || '…')}</p>`;
       const d = await api(`/tickets/report/advanced?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`)
@@ -1321,7 +1321,7 @@ Views.tickets = async function (el, params = {}) {
           <button type="button" class="rep-tab" data-rtab="advanced" role="tab">${esc(t('tk.repTabAdvanced'))}</button>
         </div>
         <div id="tkr-body"></div>
-        <div id="tkr-adv" class="hidden"></div>`,
+        <div id="tkr-more" class="hidden"></div>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
         $('#tkr-from', ov).value = new Date(Date.parse(localDay())-29*86400000).toISOString().slice(0,10);
@@ -1333,7 +1333,7 @@ Views.tickets = async function (el, params = {}) {
         let advLoadedFor = null;   // the range the advanced tab currently shows
         const paint = () => {
           $('#tkr-body', ov).classList.toggle('hidden', tab !== 'summary');
-          $('#tkr-adv', ov).classList.toggle('hidden', tab !== 'advanced');
+          $('#tkr-more', ov).classList.toggle('hidden', tab !== 'advanced');
           ov.querySelectorAll('[data-rtab]').forEach((b) => b.classList.toggle('on', b.dataset.rtab === tab));
         };
         // The advanced tab is several extra queries, so it is fetched when it is
@@ -2280,7 +2280,7 @@ Views.tickets = async function (el, params = {}) {
               <span class="ms ms-sm">person_add</span> ${esc(t('tk.assignMe'))}</button>` : ''}
           </div>
           <div id="tk-approval-summary">${ticketApprovalSummary(tk)}</div>
-          ${tk.linkedToId ? `<div class="tkd-linked-banner">
+          ${tk.linkedToId ? `<div class="tkd-linked-note">
             <span class="ms ms-sm">merge</span>
             <span>${esc(t('tk.linkedBanner').replace('{n}', tk.linkedToNumber || ''))}</span>
             <button type="button" class="btn-link" data-open="${esc(tk.linkedToId)}">${esc(t('tk.linkOpenMaster'))}</button>
@@ -2293,7 +2293,7 @@ Views.tickets = async function (el, params = {}) {
           </nav>
           <div class="tkd-grid">
             <div class="tkd-main">
-              <details class="ad-sec" id="tk-work">
+              <details class="dv-sec" id="tk-work">
                 <summary>${esc(t('tk.subtasks'))} · ${(tk.tasks||[]).filter(x=>x.completedAt).length}/${(tk.tasks||[]).length}</summary>
                 <div data-task-list></div>
                 ${canUpdate?`<form class="ws-task" ${['closed','resolved','cancelled'].includes(tk.status)?'hidden':''}>
@@ -2538,7 +2538,7 @@ Views.tickets = async function (el, params = {}) {
         });
         // Duplicates: open one, link the ones that are the same problem, detach
         // one that turned out not to be.
-        ov.querySelectorAll('.tkd-linked-banner [data-open], .tkd-lnk [data-open]').forEach((el) =>
+        ov.querySelectorAll('.tkd-linked-note [data-open], .tkd-lnk [data-open]').forEach((el) =>
           el.addEventListener('click', () => { closeModal(); openTicket(el.dataset.open, opts); }));
         const picks = () => [...ov.querySelectorAll('.tkd-lnk-pick:checked')].map((c) => c.value);
         const goBtn = $('#tk-link-go', ov);

@@ -5,12 +5,12 @@
   --r-header-soft: var(--r-body);
   --r-header-muted: var(--r-body);
 }
-.handover-sheet .r-banner {
+.handover-sheet .r-top {
   background: white;
   border-bottom: 1px solid var(--r-border);
   align-items: center;
 }
-.receipt-v2.handover-sheet .r-banner { padding: 10px 0 14px !important; flex-direction: row; }
+.receipt-v2.handover-sheet .r-top { padding: 10px 0 14px !important; flex-direction: row; }
 .handover-sheet .r-address { text-align: right; max-width: 39%; }
 .handover-sheet .r-logo:not(:has(img)) { background: var(--r-header-from); color: white; }
 .handover-sheet .sheet-title {

@@ -192,7 +192,7 @@ async function openOnboardWizard(existingEmp) {
         const lLabels = freeLines.filter((l) => pickedLines.has(l.id))
           .map((l) => l.phoneNumber);
         $('#obn-step-3', overlay).innerHTML = `
-          <div class="banner banner-amber" style="margin-bottom:12px">${esc(t('emp.onboardHint'))}</div>
+          <div class="notice notice-amber" style="margin-bottom:12px">${esc(t('emp.onboardHint'))}</div>
           <div class="grid grid-2" style="gap:12px">
             <div><span class="cell-sub">${esc(t('onb.employee'))}</span><div class="cell-title">${esc(empLabel)}</div>
               ${mode === 'new' ? `<div class="cell-sub">${esc(stash.email)}</div>` : ''}</div>
@@ -442,7 +442,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
       <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">
         ${esc(t('onb.reservedTitle'))} (${items.length})</h3>
       ${items.length === 0
-        ? `<div class="banner banner-amber" style="margin-bottom:10px">${esc(t('emp.onboardNoItems'))}</div>`
+        ? `<div class="notice notice-amber" style="margin-bottom:10px">${esc(t('emp.onboardNoItems'))}</div>`
         : `<div class="table-wrap" style="margin-bottom:12px"><table class="data">
             <thead><tr><th>${esc(t('onb.colItem'))}</th><th>${esc(t('onb.colNote'))}</th><th></th></tr></thead>
             <tbody>

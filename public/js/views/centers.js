@@ -1,7 +1,7 @@
 'use strict';
 const icon20=name=>`<span class="ms" aria-hidden="true">${name}</span>`;
 function head20(icon,title,sub,buttons=''){
-  return `<header class="banner20"><div>${icon20(icon)}<div><h2>${esc(title)}</h2><small>${esc(sub)}</small></div></div>${buttons}</header>`;
+  return `<header class="pagehead20"><div>${icon20(icon)}<div><h2>${esc(title)}</h2><small>${esc(sub)}</small></div></div>${buttons}</header>`;
 }
 function save20(file,blob){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file;a.click();

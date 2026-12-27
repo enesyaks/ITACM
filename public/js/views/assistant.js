@@ -541,7 +541,7 @@
         const width = Math.max(4, Math.round((val / max) * 100));
         return `<div class="ai-chart-bar-row">
           <span class="ai-chart-bar-label" title="${esc(it.label)}">${esc(it.label)}</span>
-          <span class="ai-chart-bar-track"><span class="ai-chart-bar-fill" style="width:${width}%;background:${colors[i % colors.length]}"></span></span>
+          <span class="ai-chart-bar-rail"><span class="ai-chart-bar-fill" style="width:${width}%;background:${colors[i % colors.length]}"></span></span>
           <span class="ai-chart-bar-val">${esc(String(val))}${pct != null && !Number.isNaN(pct) ? ` <small>${esc(String(pct))}%</small>` : ''}</span>
         </div>`;
       }).join('')}

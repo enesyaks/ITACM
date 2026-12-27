@@ -34,7 +34,7 @@ const Profile360 = (() => {
   function mount(overlay) {
     const root = overlay.querySelector('.p360');
     const buttons = [...root.querySelectorAll('[role=tab]')];
-    const panels = buttons.map(button => root.querySelector((root.classList.contains('p360-device') ? '#ad-tab-' : '#tab-') + button.dataset.tab));
+    const panels = buttons.map(button => root.querySelector((root.classList.contains('p360-device') ? '#dv-tab-' : '#tab-') + button.dataset.tab));
     function select(button, focus = false) {
       buttons.forEach((tab, i) => {
         const active = tab === button;
@@ -86,7 +86,7 @@ const Profile360 = (() => {
           `<a class="p360-ticket" href="#/tickets?open=${encodeURIComponent(ticket.id)}">
             <span class="mono">${esc(ticket.number)}</span><strong>${esc(ticket.subject)}</strong>
             <span class="pill ${TK_STATUS_PILL[ticket.status] || 'pill-slate'}">${esc(tkStatusLabel(ticket.status))}</span>
-          </a>`).join('') : `<div class="ad-empty-block">${esc(t(emptyLabel))}</div>`;
+          </a>`).join('') : `<div class="dv-empty-block">${esc(t(emptyLabel))}</div>`;
       } catch {
         node.innerHTML=`<button type="button" class="btn btn-outline">${esc(t('ops.retry'))}</button>`;
         node.querySelector('button').onclick=load;

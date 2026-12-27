@@ -819,8 +819,8 @@ function handoverReceiptHTML(ctx, tpl) {
 
   return `
     <div class="receipt receipt-v2 design-${design} handover-sheet${ctx.tagColumn ? ' sheet-list' : ''}" lang="${esc(lang)}">
-      <header class="r-banner">
-        <div class="r-banner-left">
+      <header class="r-top">
+        <div class="r-top-left">
           ${tpl.showLogo ? `<div class="r-logo">${ctx.companyLogo
             ? `<img src="${esc(ctx.companyLogo)}" alt="logo">`
             : esc((ctx.companyName || 'A')[0].toUpperCase())}</div>` : ''}

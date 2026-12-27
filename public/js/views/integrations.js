@@ -85,7 +85,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           Multi-provider ask-and-get assistant (Ollama local-first, then DeepSeek / OpenAI / Anthropic / Groq…).
           Tools are read-only and respect IAM. Open with the sparkles button or <kbd>Cmd/Ctrl+J</kbd>.
         </p>
-        ${aiCfg.apiKeyCorrupt ? `<p class="banner banner-rose" style="margin-bottom:12px">Saved AI API key could not be read — enter it again and Save.</p>` : ''}
+        ${aiCfg.apiKeyCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">Saved AI API key could not be read — enter it again and Save.</p>` : ''}
         <div class="form-grid">
           <div class="form-field"><label>Enabled</label>
             <label class="chk" style="margin-top:8px"><input type="checkbox" id="int-ai-enabled" ${aiCfg.enabled ? 'checked' : ''}${chkDis}> On</label>
@@ -105,7 +105,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
               : `<input id="int-ai-key" type="password" value="" placeholder="${aiCfg.apiKeyConfigured ? '••••••••  leave blank to keep' : 'sk-…'}" autocomplete="new-password"${inputDis}>`}
           </div>
         </div>
-        ${aiCfg.enabled ? `<p class="banner" style="margin:12px 0 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        ${aiCfg.enabled ? `<p class="notice" style="margin:12px 0 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
           <span>${esc(t('ai.launcherHintOn'))}</span>
           <button type="button" class="btn btn-primary btn-sm" id="int-ai-open">${esc(t('ai.openChat'))}</button>
         </p>` : `<p class="cell-sub" style="margin:12px 0 0">${esc(t('ai.launcherHintOff'))}</p>`}
@@ -119,7 +119,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       <section class="card card-pad int-pane" data-int="smtp" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">SMTP &amp; alert digest</h3>
         <p class="cell-sub" style="margin:0 0 12px">${t('int.smtp.hint')}</p>
-        ${smtp.passCorrupt ? `<p class="banner banner-rose" style="margin-bottom:12px">${esc(t('int.smtp.passCorrupt'))}</p>` : ''}
+        ${smtp.passCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">${esc(t('int.smtp.passCorrupt'))}</p>` : ''}
         <div class="form-grid">
           <div class="form-field full"><label>${esc(t('int.mail.authMethod'))}</label>
             <select id="int-smtp-authmethod" ${inputDis}>
@@ -205,7 +205,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       <section class="card card-pad int-pane" data-int="sso" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('int.sso.title') || 'Single sign-on (SSO)')}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('int.sso.hint') || 'Invite-only OpenID Connect. Signs in users who already exist in ITACM (by verified email); it never creates accounts.')}</p>
-        ${sso.source === 'env' && (sso.issuer || sso.ready) ? `<p class="banner banner-amber" style="margin-bottom:12px">${esc(t('int.sso.envNote') || 'Currently configured via SSO_* environment variables. Saving here moves configuration to the database.')}</p>` : ''}
+        ${sso.source === 'env' && (sso.issuer || sso.ready) ? `<p class="notice notice-amber" style="margin-bottom:12px">${esc(t('int.sso.envNote') || 'Currently configured via SSO_* environment variables. Saving here moves configuration to the database.')}</p>` : ''}
         <div class="form-grid">
           <div class="form-field full"><label>${esc(t('int.sso.redirect') || 'Redirect URI — register this verbatim at your provider')}</label>
             <div class="int-uri"><input value="${esc(sso.redirectUri || '')}" placeholder="https://itacm.company.com/api/auth/sso/callback" id="int-sso-redirect"${inputDis}>
@@ -328,7 +328,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
         <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">link</span> ${esc(t('int.mo.title'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('int.mo.hint'))}</p>
         ${moStatus.connected
-    ? `<p class="banner banner-emerald" style="margin:0 0 12px">${esc(t('int.mo.connectedAs'))} <strong>${esc(moStatus.email || '')}</strong> · ${esc(moStatus.provider || '')}</p>
+    ? `<p class="notice notice-emerald" style="margin:0 0 12px">${esc(t('int.mo.connectedAs'))} <strong>${esc(moStatus.email || '')}</strong> · ${esc(moStatus.provider || '')}</p>
            ${canManage ? `<button class="btn btn-outline" id="int-mo-disconnect">${esc(t('int.mo.disconnect'))}</button>` : ''}`
     : `<p class="cell-sub" style="margin:0 0 8px">${esc(t('int.mo.notConnected'))}</p>
            ${canManage ? `<div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -417,7 +417,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       <section class="card card-pad int-pane" data-int="templates" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('integration.emailTemplates') || 'Email templates')}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('integration.emailTemplatesHint') || 'Edit the onboarding welcome and web-access emails. Placeholders are replaced when sending.')}</p>
-        ${!smtp.host ? '<p class="banner banner-amber" style="margin-bottom:12px">SMTP host is not configured — save SMTP before sending.</p>' : ''}
+        ${!smtp.host ? '<p class="notice notice-amber" style="margin-bottom:12px">SMTP host is not configured — save SMTP before sending.</p>' : ''}
         <div class="form-grid">
           <div class="form-field"><label>Template</label>
             <select id="int-tpl-key" ${inputDis}>
@@ -525,7 +525,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       ${canExport ? `<section class="card card-pad int-pane" data-int="migration" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('integration.migrationTitle') || 'System migration')}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('integration.migrationHint') || '')}</p>
-        <p class="banner banner-amber" style="margin:0 0 12px">${esc(t('integration.migrationSmtpWarn') || '')}</p>
+        <p class="notice notice-amber" style="margin:0 0 12px">${esc(t('integration.migrationSmtpWarn') || '')}</p>
         <button type="button" class="btn btn-primary" id="int-migrate-export">
           <span class="ms">download</span> ${esc(t('integration.migrationExport') || 'Export full backup')}
         </button>
@@ -1004,7 +1004,7 @@ GET /api/integrations/licenses/:id/sam
         ${r.users && r.users.portalDisabled ? line(t('int.ldap.portalDisabled'), r.users.portalDisabled) : ''}
       </ul>
       ${r.skipped && r.skippedReasons ? `<p class="cell-sub" style="margin:8px 0 0">${esc(t('int.ldap.skippedWhy'))}: ${Object.entries(r.skippedReasons).map(([k, v]) => `${esc(t('int.ldap.skip.' + k) || k)} — <strong>${esc(String(v))}</strong>`).join(' · ')}</p>` : ''}
-      ${(r.warnings || []).map((w) => `<p class="banner banner-amber" style="margin:8px 0 0">${esc(w)}</p>`).join('')}
+      ${(r.warnings || []).map((w) => `<p class="notice notice-amber" style="margin:8px 0 0">${esc(w)}</p>`).join('')}
       ${(r.samples || []).length ? `<ul class="int-ldap-samples">${r.samples.map((sm) => `<li><span class="pill pill-slate">${esc(t('int.ldap.act.' + sm.action) || sm.action)}</span> ${esc(sm.name)} <span class="cell-sub">${esc(sm.email || '')}${sm.changes ? ' · ' + esc(sm.changes.join(', ')) : ''}</span></li>`).join('')}</ul>` : ''}`;
   };
 
@@ -1015,7 +1015,7 @@ GET /api/integrations/licenses/:id/sam
     if (!btn) return;
     const label = btn.textContent;
     btn.disabled = true; btn.textContent = t('common.loading') || 'Loading…';
-    try { await fn(); } catch (err) { ldapOut(`<p class="banner banner-rose">${esc(err.message)}</p>`); toast(err.message, 'error'); }
+    try { await fn(); } catch (err) { ldapOut(`<p class="notice notice-rose">${esc(err.message)}</p>`); toast(err.message, 'error'); }
     finally { btn.disabled = false; btn.textContent = label; }
   };
 
@@ -1040,21 +1040,21 @@ GET /api/integrations/licenses/:id/sam
 
   $('#int-ldap-test', el)?.addEventListener('click', () => ldapRun('#int-ldap-test', async () => {
     const r = await api('/integrations/ldap/test', { method: 'POST', body: ldapBody() });
-    ldapOut(`<p class="banner banner-emerald">${esc(t('int.ldap.testOk'))} — ${esc(String(r.sampleCount))} ${esc(t('int.ldap.peopleFound'))}</p>
-      ${(r.warnings || []).map((w) => `<p class="banner banner-amber" style="margin-top:8px">${esc(w)}</p>`).join('')}
+    ldapOut(`<p class="notice notice-emerald">${esc(t('int.ldap.testOk'))} — ${esc(String(r.sampleCount))} ${esc(t('int.ldap.peopleFound'))}</p>
+      ${(r.warnings || []).map((w) => `<p class="notice notice-amber" style="margin-top:8px">${esc(w)}</p>`).join('')}
       <ul class="int-ldap-samples">${(r.sample || []).map((p2) => `<li>${esc(p2.name || '—')} <span class="cell-sub">${esc(p2.email || t('int.ldap.noEmail'))}</span></li>`).join('')}</ul>`);
     toast(t('int.ldap.testOk'), 'success');
   }));
 
   $('#int-ldap-preview', el)?.addEventListener('click', () => ldapRun('#int-ldap-preview', async () => {
     const r = await api('/integrations/ldap/preview', { method: 'POST', body: ldapBody() });
-    ldapOut(`<p class="banner banner-amber">${esc(t('int.ldap.previewNote'))}</p>${ldapSummary(r)}`);
+    ldapOut(`<p class="notice notice-amber">${esc(t('int.ldap.previewNote'))}</p>${ldapSummary(r)}`);
   }));
 
   $('#int-ldap-sync', el)?.addEventListener('click', () => ldapRun('#int-ldap-sync', async () => {
     await api('/integrations/ldap', { method: 'PUT', body: ldapBody() });
     const r = await api('/integrations/ldap/sync', { method: 'POST' });
-    ldapOut(`<p class="banner banner-emerald">${esc(t('int.ldap.syncDone'))}</p>${ldapSummary(r)}`);
+    ldapOut(`<p class="notice notice-emerald">${esc(t('int.ldap.syncDone'))}</p>${ldapSummary(r)}`);
     toast(t('int.ldap.syncDone'), 'success');
   }));
 
