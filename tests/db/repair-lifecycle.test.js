@@ -176,6 +176,36 @@ test('repair, offboarding and sync together', db.skipReason ? { skip: db.skipRea
     await policy(true);
   });
 
+  await t.test('sync cannot sell around the approval policy', async () => {
+    const only = (type) => settings.saveSettings({ approvals: { enabled: true, policy: { [type]: ['manager'] } } });
+    const asset = await db.makeAsset();
+    const feed = [{ assetTag: asset.asset_tag, status: 'Sold', location: 'Depo 3' }];
+    await only('asset_sale');
+    const held = await sync.syncAssets(feed, actor);
+    assert.deepEqual([held.updated, held.errors], [1, []]);
+    assert.deepEqual(held.statusKept, [{ index: 0, assetTag: asset.asset_tag, status: 'In Stock' }]);
+    const { rows: [now] } = await query('SELECT status, location FROM assets WHERE id=$1', [asset.id]);
+    assert.deepEqual(now, { status: 'In Stock', location: 'Depo 3' });
+
+    // Each status answers to its own policy.
+    const other = await db.makeAsset();
+    await sync.syncAssets([{ assetTag: other.asset_tag, status: 'Scrap' }], actor);
+    assert.equal((await row(other.id)).status, 'Scrap');
+    await only('asset_scrap');
+    const applied = await sync.syncAssets(feed, actor);
+    assert.deepEqual([applied.statusKept, applied.errors, (await row(asset.id)).status], [[], [], 'Sold']);
+  });
+
+  await t.test('a device sync adds for the first time may already be scrapped or sold', async () => {
+    await settings.saveSettings({ approvals: { enabled: true, policy: { asset_sale: ['manager'], asset_scrap: ['manager'] } } });
+    const result = await sync.syncAssets(['Scrap', 'Sold'].map((status) => (
+      { assetTag: `FIRST-${status}`, serialNumber: `FIRST-SN-${status}`, status })), actor);
+    assert.deepEqual([result.created, result.statusKept, result.errors], [2, [], []]);
+    const { rows } = await query("SELECT status FROM assets WHERE asset_tag LIKE 'FIRST-%' ORDER BY status");
+    assert.deepEqual(rows.map((r) => r.status), ['Scrap', 'Sold']);
+    await policy(true);
+  });
+
   await t.test('the device screen cannot open a scrap request for a device in repair', async () => {
     const { asset } = await inRepair();
     assert.equal((await call(desk, 'PUT', `/api/assets/${asset.id}`, { status: 'Scrap' })).status, 409);

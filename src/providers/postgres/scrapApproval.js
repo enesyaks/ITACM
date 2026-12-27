@@ -72,10 +72,11 @@ async function requestScrap(asset, user, { note, sale, repair } = {}) {
   return { pendingApproval: true, request };
 }
 
-/** Does the scrap policy ask for sign-off at all? */
-async function scrapNeedsApproval() {
+/** The disposal statuses ('Scrap', 'Sold') that need sign-off under the current policy. */
+async function statusesNeedingApproval() {
   const { enabled, policy } = await approvalService.getConfig();
-  return !!(enabled && Array.isArray(policy.asset_scrap) && policy.asset_scrap.length);
+  const required = (type) => enabled && Array.isArray(policy[type]) && policy[type].length > 0;
+  return [required('asset_scrap') && 'Scrap', required('asset_sale') && 'Sold'].filter(Boolean);
 }
 
 /**
@@ -97,4 +98,4 @@ async function requestRepairScrap(logId, { cost, resolutionNote } = {}, user) {
   });
 }
 
-module.exports = { requestScrap, requestRepairScrap, scrapNeedsApproval };
+module.exports = { requestScrap, requestRepairScrap, statusesNeedingApproval };
