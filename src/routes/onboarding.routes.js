@@ -1,9 +1,16 @@
 const router = require('express').Router();
 const { authenticate, requireRole, requirePermission } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
-const { onboardingService, notificationService } = require('../services');
+const { onboardingService, notificationService, handoverService, permissionService } = require('../services');
 
 router.use(authenticate);
+
+/** Every route that names one onboarding follows the caller's employee department scope. */
+router.param('id', (req, res, next, id) => {
+  permissionService.getPeopleScope(req.user)
+    .then((departments) => handoverService.assertOnboardingScope(id, departments))
+    .then(() => next(), next);
+});
 
 const invites = require('../providers/postgres/portalInviteService');
 const canInvite = [requirePermission('onboarding', 'update'), requirePermission('user_management', 'create')];
@@ -20,6 +27,7 @@ router.get('/', requirePermission('onboarding', 'read'), asyncHandler(async (req
   const due = req.query.due === '1' || req.query.due === 'true';
   const data = await onboardingService.listOnboardings({
     due,
+    departments: await permissionService.getPeopleScope(req.user),
     status: req.query.status,
     employeeId: req.query.employeeId,
     limit: req.query.limit, offset:req.query.offset,

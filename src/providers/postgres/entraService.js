@@ -4,6 +4,7 @@ const { query, withTransaction } = require('./pool');
 const graph = require('../../utils/entraGraph');
 const { encryptSecret, decryptSecret } = require('../../utils/secretCrypto');
 const { HttpError } = require('../../utils/httpError');
+const { GROUP_AFTER_ROLE_CHANGE } = require('./permissionService');
 const roles = ['Admin', 'Helpdesk', 'HR', 'Viewer', 'Portal'];
 const bad = (s) => {
   throw HttpError.badRequest(s);
@@ -395,8 +396,9 @@ async function run({ preview = false, actor = 'scheduler', scheduled = false } =
           result.roles++;
           if (!preview)
             await db.query(
-              "UPDATE users SET role=$1,permission_group_id=NULL,sessions_revoked_at=now() WHERE id=$2 AND role!='Owner' AND ldap_guid IS NULL",
-              [role, u.id],
+              `UPDATE users SET role=$2,permission_group_id=${GROUP_AFTER_ROLE_CHANGE},sessions_revoked_at=now()
+               WHERE id=$1 AND role!='Owner' AND ldap_guid IS NULL`,
+              [u.id, role],
             );
         }
         if (!preview)

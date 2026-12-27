@@ -3,6 +3,7 @@
  * Reader merges system_audit_log with legacy domain history tables.
  */
 const { query } = require('./pool');
+const { isUuid } = require('./rowMapper');
 const { rateLimitIp } = require('../../utils/setupAccess');
 
 const SENSITIVE_KEYS = new Set([
@@ -189,6 +190,13 @@ async function logEvent({
   meta = null, ip = null, userAgent = null,
 } = {}) {
   if (!action) return null;
+  // actor_id is a uuid column. An API key acts as "apikey:<id>", which made the
+  // whole insert fail and the change vanish from the trail: keep that reference
+  // in meta instead.
+  if (actorId && !isUuid(actorId)) {
+    meta = { ...(meta || {}), actorRef: String(actorId) };
+    actorId = null;
+  }
   try {
     const { rows } = await query(
       `INSERT INTO system_audit_log
@@ -230,7 +238,9 @@ async function logFromRequest(req, res) {
   const described = req.audit || describeRequest(req);
   const user = req.user || {};
   const actorEmail = user.email || (req.body && req.body.email) || null;
-  const actorName = user.username || user.name || actorEmail || null;
+  const name = user.username || user.name || actorEmail || null;
+  // A key's name is free text; the suffix keeps it from passing for a person.
+  const actorName = user.actorType === 'service' ? `${name} (API key)` : name;
 
   await logEvent({
     action: described.action,

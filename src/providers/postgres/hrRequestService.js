@@ -223,9 +223,9 @@ async function notifyRequest(data) {
     if (!notificationService.sendHrRequestNotice) return;
     const team = await notifyHrTeam(data);
     const res = await notificationService.sendHrRequestNotice(data, team);
-    if (res && res.skipped) {
+    if (res && (res.skipped || res.queued)) {
       await query('UPDATE hr_requests SET notify_error = $2 WHERE id = $1',
-        [data.id, String(res.reason || 'skipped').slice(0, 500)]);
+        [data.id, ((res.queued ? 'Will be retried automatically: ' : '') + String(res.reason || 'skipped')).slice(0, 500)]);
     } else {
       await query('UPDATE hr_requests SET notified_at = now(), notify_error = NULL WHERE id = $1', [data.id]);
     }

@@ -39,6 +39,7 @@ function start() {
     notificationService.runScheduledDigest().catch((err) => {
       console.warn('[scheduler] digest tick failed:', err.message);
     });
+    notificationService.drainMail().catch(err=>console.warn('[mail] retry failed:',err.message));
     if(ticks%1440===0)require('../providers/postgres/storageHealth').scan().catch(err=>console.warn('[storage] scan',err.message));
     if(ticks%5===0)require('../providers/postgres/storageHealth').sample().catch(err=>console.warn('[storage]',err.message));
     backupService.runIfDue().catch((err) => {

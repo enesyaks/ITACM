@@ -368,7 +368,7 @@ async function scheduledDetails(ob, itUser) {
   return data;
 }
 
-async function listOnboardings({ due = false, status, employeeId, limit = 50, offset = 0 } = {}) {
+async function listOnboardings({ due = false, status, employeeId, departments, limit = 50, offset = 0 } = {}) {
   const where = [];
   const params = [];
   if (due) {
@@ -382,6 +382,10 @@ async function listOnboardings({ due = false, status, employeeId, limit = 50, of
     if (!isUuid(employeeId)) return [];
     params.push(employeeId);
     where.push(`o.employee_id = $${params.length}`);
+  }
+  if (departments) {
+    params.push(await require('./permissionService').scopeDepartments(departments));
+    where.push(`e.department = ANY($${params.length}::text[])`);
   }
   params.push(Math.min(Number(limit) || 50, 200), Math.max(0,Math.trunc(Number(offset)||0)));
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
