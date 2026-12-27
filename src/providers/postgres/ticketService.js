@@ -106,7 +106,8 @@ function slaDueDates(targets, priority, from) {
 
 // Live SLA state for one leg. `doneAt` is when that leg completed
 // (first_response_at / resolved_at); once set it fixes met-vs-breached.
-// `pausedAt` (resolution leg only) freezes the countdown while 'pending'.
+// `pausedAt` (resolution leg only) freezes the countdown while the desk waits for
+// the requester or for an approval.
 function legState(dueAt, doneAt, open, pausedAt) {
   if (!dueAt) return { state: 'none' };
   const due = new Date(dueAt).getTime();
@@ -125,10 +126,9 @@ const SLA_RAW = ['responseDueAt', 'resolveDueAt', 'responseBreachedAt', 'resolve
 // Attach a compact `sla` object for staff views; drop the raw columns either way.
 function decorateSla(row) {
   const open = !TERMINAL.has(row.status);
-  const paused = row.status === 'pending' ? row.slaPausedAt : null;
   row.sla = {
     response: legState(row.responseDueAt, row.firstResponseAt, open),
-    resolve: legState(row.resolveDueAt, row.resolvedAt, open, paused),
+    resolve: legState(row.resolveDueAt, row.resolvedAt, open, row.slaPausedAt),
   };
   for (const k of SLA_RAW) delete row[k];
   return row;
@@ -236,6 +236,7 @@ async function saveWorkflow(input) {
  * Automation: close 'resolved' tickets that have sat untouched past the
  * configured number of days (Workflow → auto-close). 0 = off. Records an
  * activity line and cascades nothing (they're already resolved). Never throws.
+ * A ticket the requester wrote on after it was resolved is left for a person.
  */
 async function sweepAutoCloseResolved() {
   try {
@@ -246,6 +247,12 @@ async function sweepAutoCloseResolved() {
       `UPDATE tickets t SET status='closed', closed_at=now(), updated_at=now()
         WHERE status='resolved' AND ${cleared}
           AND impact IS NOT NULL AND NULLIF(trim(category),'') IS NOT NULL AND assignee_user_id IS NOT NULL AND resolved_at IS NOT NULL AND resolved_at < now() - ($1 || ' days')::interval
+          AND NOT EXISTS (
+            SELECT 1 FROM ticket_comments c LEFT JOIN users u ON u.id = c.author_user_id
+             WHERE c.ticket_id = t.id AND NOT c.internal AND c.created_at > t.resolved_at
+               -- A reply by mail has no app user; one from the portal is the requester's own.
+               AND (c.author_user_id IS NULL OR EXISTS (SELECT 1 FROM employees e
+                     WHERE e.id = t.requester_employee_id AND lower(e.email) = lower(u.email))))
         RETURNING id`,
       [String(days)]
     );
@@ -358,6 +365,28 @@ async function requireApproval(run, approvalId) {
   if (!approvalId) return;
   const result = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='approved'", [approvalId]);
   if (!result.rowCount) throw HttpError.badRequest('Approval required before resolution', { code: 'ticket_approval_required' });
+}
+
+async function approvalPending(run, approvalId) {
+  if (!approvalId) return false;
+  return (await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='pending'", [approvalId])).rowCount > 0;
+}
+
+/**
+ * Start the resolution clock again on tickets whose approval is over, crediting
+ * the wait up to the decision. Run right after a decision, and by the SLA sweep
+ * for any that ended without one reaching the ticket.
+ */
+async function releaseApprovalWaits(approvalId = null) {
+  const wait = `GREATEST(COALESCE(ar.decided_at, now()) - t.sla_paused_at, interval '0')`;
+  await query(
+    `UPDATE tickets t SET sla_paused_at = NULL, resolve_due_at = t.resolve_due_at + ${wait},
+            sla_pause_ms = t.sla_pause_ms + round(extract(epoch FROM ${wait}) * 1000)::bigint
+       FROM approval_requests ar
+      WHERE ar.id = t.approval_request_id AND ar.status <> 'pending' AND t.sla_paused_at IS NOT NULL
+        AND t.status NOT IN ('pending','resolved','closed','cancelled') AND ($1::uuid IS NULL OR ar.id = $1)`,
+    [approvalId]
+  );
 }
 
 /**
@@ -535,8 +564,9 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
     `INSERT INTO tickets (id, approval_request_id, number, type, subject, description, priority, category,
         requester_employee_id, requester_user_id, asset_id, created_by, created_by_name, status,
         response_due_at, resolve_due_at, impact, urgency, requester_email,
-        closed_at, resolution_code, resolution_note)
-     VALUES ($21,$22,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17, $12, $13, $14, $15, $16, $18, $19, $20)
+        closed_at, resolution_code, resolution_note, sla_paused_at)
+     VALUES ($21,$22,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17, $12, $13, $14, $15, $16, $18, $19, $20,
+        CASE WHEN $22::uuid IS NOT NULL THEN now() END)
      RETURNING id`,
     [number, type, subject, description || null, junk ? 'low' : priority, category,
       requesterEmployeeId, asEmployee ? null : a.id, assetId, a.id, a.name,
@@ -1375,7 +1405,13 @@ async function agentReport({ userId, from, to } = {}) {
   };
 }
 
-async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
+/** Where a requester's answer takes a ticket, or null when it stays where it is. */
+function statusAfterReply(status, transitions) {
+  if (status !== 'pending' && status !== 'resolved') return null;
+  return ['in_progress', 'open'].find((next) => (transitions[status] || []).includes(next)) || null;
+}
+
+async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=false}={}) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
   const a = actor(user);
   // `assign` is a distinct IAM action from `update`; the PATCH route only gates
@@ -1398,6 +1434,11 @@ async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
     const { rows } = await t.query('SELECT * FROM tickets WHERE id = $1 FOR UPDATE', [id]);
     const cur = rows[0];
     if (!cur) throw HttpError.notFound('Ticket not found');
+    if (afterReply) {
+      const next = statusAfterReply(cur.status, workflow.transitions);
+      if (!next) return;
+      patch = { status: next };
+    }
 
     if(confirmedUnit){
       if(cur.status!=='pending'||cur.linked_to_id||patch.status!=='resolved')throw HttpError.conflict('Manual review required');
@@ -1532,19 +1573,23 @@ async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
           set('csat_token', null);
         }
 
-        // SLA clock-stop: pause the resolution clock while 'pending' (waiting on
-        // the requester). On ANY non-cancelled exit (resume to open/in_progress,
-        // or pending→resolved) credit the paused span back — onto the priority-
-        // re-targeted due date if one was computed this same PATCH.
-        if (patch.status === 'pending' && (!cur.resolved_at || reopening) && !cur.sla_paused_at) {
-          set('sla_paused_at', new Date());
-        } else if (cur.status === 'pending' && cur.sla_paused_at) {
-          if (patch.status !== 'cancelled' && cur.resolve_due_at && !cur.resolved_at) {
-            const base = resolveDueNext !== undefined ? resolveDueNext : new Date(cur.resolve_due_at);
-            const pausedMs = Math.max(0, Date.now() - new Date(cur.sla_paused_at).getTime());
-            set('sla_pause_ms', Number(cur.sla_pause_ms) + pausedMs);
-            resolveDueNext = new Date(new Date(base).getTime() + pausedMs);
-          }
+        // The resolution clock stands still while the desk cannot work: the ticket
+        // is over, waits for the requester ('pending'), or waits for an approval.
+        // Each stretch is credited back when it ends, onto the priority-re-targeted
+        // due date if one was computed in this same PATCH.
+        const credit = (since) => {
+          if (!since || !cur.resolve_due_at) return;
+          const ms = Math.max(0, Date.now() - new Date(since).getTime());
+          set('sla_pause_ms', Number(cur.sla_pause_ms) + ms);
+          resolveDueNext = new Date(new Date(resolveDueNext ?? cur.resolve_due_at).getTime() + ms);
+        };
+        if (reopening) credit(cur.resolved_at || cur.closed_at);
+        const waiting = !TERMINAL.has(patch.status)
+          && (patch.status === 'pending' || await approvalPending(t.query.bind(t), cur.approval_request_id));
+        if (waiting) {
+          if (!cur.sla_paused_at) set('sla_paused_at', new Date());
+        } else if (cur.sla_paused_at) {
+          if (patch.status !== 'cancelled' && !cur.resolved_at) credit(cur.sla_paused_at);
           set('sla_paused_at', null); // cleared on resume and on terminal exits
         }
       }
@@ -1636,6 +1681,32 @@ async function closeLinked(masterId, { status, number }, a) {
   }
 }
 
+/**
+ * What a requester's answer does to the ticket itself: it ends a wait for them,
+ * and reopens a resolved ticket with the time that was left. A closed ticket
+ * stays closed; the desk is told, and a problem that persists is a new ticket.
+ *
+ * `user` is whoever wrote it, by account or by address alone. Other people's
+ * messages change nothing. The answer is already stored, so this never throws.
+ */
+async function continueAfterReply(id, user) {
+  try {
+    const { rows: [tk] } = await query(
+      `SELECT t.status FROM tickets t LEFT JOIN employees e ON e.id = t.requester_employee_id
+        WHERE t.id = $1 AND lower($2) IN (lower(e.email), lower(t.requester_email))`,
+      [id, String((user && user.email) || '').trim()]
+    );
+    if (!tk) return;
+    if (tk.status === 'closed') {
+      await logActivity(id, actor(user), 'reply_after_close', 'Requester replied — ticket stays closed');
+    } else if (tk.status === 'pending' || tk.status === 'resolved') {
+      await updateTicket(id, {}, user, { afterReply: true });
+    }
+  } catch (err) {
+    console.error('[tickets] reply did not move the ticket:', id, err && err.message);
+  }
+}
+
 async function addComment(id, body, user, { ownEmployeeId = null } = {}) {
   if (!isUuid(id)) throw HttpError.notFound('Ticket not found');
   const text = String((body && body.body) || '').trim().slice(0, 8000);
@@ -1656,6 +1727,7 @@ async function addComment(id, body, user, { ownEmployeeId = null } = {}) {
   if (!ownEmployeeId && !internal) {
     await query('UPDATE tickets SET first_response_at = COALESCE(first_response_at, now()), updated_at = now() WHERE id = $1', [id]);
   }
+  if (ownEmployeeId) await continueAfterReply(id, user);
   notifyComment({
     id, commentId, requesterReply: !!ownEmployeeId, internal, snippet: text.slice(0, 200), body: text,
     actorName: a.name, actorEmail: a.email,
@@ -1738,7 +1810,8 @@ async function sendToApproval(ticketId, { level = 'manager' } = {}, user) {
   if (!plan.insert) throw HttpError.badRequest('Could not start approval — workflow off or no approver');
   const request = await withTransaction(async (c) => {
     const req = await plan.insert(c.query.bind(c));
-    const result = await c.query(`UPDATE tickets t SET approval_request_id=$1, updated_at=now()
+    const result = await c.query(`UPDATE tickets t SET approval_request_id=$1, updated_at=now(),
+        sla_paused_at=COALESCE(sla_paused_at, now())
       WHERE id=$2 AND status NOT IN ('resolved','closed','cancelled') AND ${cleared}`, [req.id, ticketId]);
     if (!result.rowCount) throw HttpError.conflict('Ticket approval changed');
     return req;
@@ -1759,7 +1832,7 @@ async function onRequestApproved({ ticketId }, actor) {
 /** Called by approvalService on rejection — cancel the held request ticket. */
 async function onRequestRejected({ ticketId }, actor) {
   if (!isUuid(ticketId)) return;
-  await query("UPDATE tickets SET status='cancelled', updated_at=now() WHERE id = $1 AND status NOT IN ('resolved','closed','cancelled')", [ticketId]);
+  await query("UPDATE tickets t SET status='cancelled', updated_at=now(), " + finishWaitSql + " WHERE id = $1 AND status NOT IN ('resolved','closed','cancelled')", [ticketId]);
   await logActivity(ticketId, { name: (actor && actor.name) || 'Approval' }, 'request_rejected', 'Rejected — request cancelled').catch(() => {});
 }
 /**
@@ -1783,7 +1856,7 @@ async function closeForProblem(problemId, actorName) {
 /** Called by approvalService when the requester withdraws — cancel the ticket. */
 async function onRequestWithdrawn({ ticketId }, actor) {
   if (!isUuid(ticketId)) return;
-  await query("UPDATE tickets SET status='cancelled', updated_at=now() WHERE id = $1 AND status NOT IN ('resolved','closed','cancelled')", [ticketId]);
+  await query("UPDATE tickets t SET status='cancelled', updated_at=now(), " + finishWaitSql + " WHERE id = $1 AND status NOT IN ('resolved','closed','cancelled')", [ticketId]);
   await logActivity(ticketId, { name: (actor && actor.name) || 'Requester' }, 'request_withdrawn', 'Withdrawn by requester').catch(() => {});
 }
 
@@ -1926,6 +1999,7 @@ async function submitCsatByToken(token, body = {}) {
  * across overlapping ticks. Safe to run when the module is off (matches nothing).
  */
 async function sweepSlaBreaches() {
+  await releaseApprovalWaits();
   const legs = [
     { col: 'response_breached_at', done: 'first_response_at', due: 'response_due_at', action: 'sla_response', detail: 'First-response SLA breached', label: 'First response', extra: '' },
     // A wait cannot erase a deadline already missed before the pause.
@@ -2220,7 +2294,7 @@ function audit(action, summary, a, entityId, label) {
 }
 
 module.exports = {
-  notifyInboundReply, taskCalendar, changeTask, recordRoutedStep, createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
+  notifyInboundReply, continueAfterReply, releaseApprovalWaits, taskCalendar, changeTask, recordRoutedStep, createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
   createMyTicket, listMyTickets, getMyTicket, addMyComment, submitMyCsat,
   onRequestApproved, onRequestRejected, onRequestWithdrawn, closeForProblem,
   sweepSlaBreaches, SLA_TARGETS, stats, report, agentReport, slaDetail, getSlaConfig, saveSlaConfig, categories,

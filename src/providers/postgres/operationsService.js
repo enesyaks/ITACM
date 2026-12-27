@@ -63,7 +63,7 @@ const due = `
     WHERE status='active' AND expiration_date>=current_date AND expiration_date<current_date+($2::int+1)
   UNION ALL SELECT 'stock',id,item_name,total_stock::text FROM consumables WHERE total_stock<$3
   UNION ALL SELECT 'sla',id,number,resolve_due_at::text FROM tickets
-    WHERE status IN ('open','new','in_progress') AND resolve_due_at>now()
+    WHERE status IN ('open','new','in_progress') AND sla_paused_at IS NULL AND resolve_due_at>now()
       AND NOT EXISTS(SELECT 1 FROM operation_jobs j WHERE j.id=tickets.id AND j.action='ticket')
       AND now()>=created_at + sla_pause_ms * interval '1 millisecond' + (resolve_due_at-created_at-sla_pause_ms * interval '1 millisecond')*($4::float/100)
       AND (SELECT ticketing_enabled FROM app_settings WHERE id=1)

@@ -448,8 +448,16 @@ async function finalize(req, { claim, entry, deciderName, note }) {
     [req.id, claim, deciderName || null, note, entry]
   );
   if (!rows[0]) throw HttpError.conflict(STEP_CHANGED);
+  await releaseTicketClock(req);
   notifyRequesterDecision(req, 'approved', deciderName).catch(() => {});
   return mapRow(rows[0]);
+}
+
+/** The ticket's resolution clock waited for this request. The SLA sweep retries a failure. */
+async function releaseTicketClock(req) {
+  if (req.type !== 'ticket_request') return;
+  await require('./ticketService').releaseApprovalWaits(req.id)
+    .catch((e) => console.warn('[approval] resuming the ticket clock:', e.message));
 }
 
 /** Close a pending request as cancelled, unless a decision got there first. */
@@ -464,6 +472,7 @@ async function cancel(id) {
   if (req.hrRequestId) throw HttpError.conflict("Withdraw through HR requests");
   if (req.status !== 'pending') throw HttpError.badRequest('Only pending requests can be cancelled');
   await markCancelled(id);
+  await releaseTicketClock(req);
   return getRequest(id);
 }
 
