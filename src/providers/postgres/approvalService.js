@@ -11,7 +11,7 @@
  * resolved (org chart not filled in), the request is NOT created and the action
  * proceeds for non-ticket operations. Mandatory ticket steps wait for assignment.
  */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 const orgService = require('./orgService');
@@ -155,27 +155,23 @@ async function resolveStepApprovers(requesterEmployeeId, element, strict = false
 }
 
 /**
- * Point an existing request at step `index`: a single approver goes to
- * approver_employee_id (step_state cleared), multiple to step_state/step_mode.
- * Returns false when the step can't be resolved (advance should finalize).
+ * The step that follows the current one, or null when the chain ends there.
+ *
+ * An unresolvable step (e.g. 'department' with no department manager on file) is
+ * SKIPPED, not treated as the end of the chain — otherwise a later, possibly
+ * mandatory step (a fixed finance approver) would be silently bypassed and the
+ * action auto-approved. Ticket requests keep such a step and wait on it (no
+ * approvers); purchases refuse the decision.
  */
-async function setupStep(requestId, requesterEmployeeId, levels, index, strict = false) {
-  if (index >= levels.length) return false;
-  const { approvers, mode } = await resolveStepApprovers(requesterEmployeeId, levels[index], strict);
-  if (!approvers.length) return false;
-  if (approvers.length === 1) {
-    await query(
-      `UPDATE approval_requests SET current_level=$2, approver_employee_id=$3, approver_name=$4, step_state=NULL, step_mode=NULL WHERE id=$1`,
-      [requestId, index, approvers[0].id, approvers[0].fullName]
-    );
-  } else {
-    const state = approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' }));
-    await query(
-      `UPDATE approval_requests SET current_level=$2, approver_employee_id=NULL, approver_name=NULL, step_state=$3::jsonb, step_mode=$4 WHERE id=$1`,
-      [requestId, index, JSON.stringify(state), mode]
-    );
+async function planNextStep(req) {
+  const levels = Array.isArray(req.levels) ? req.levels : [];
+  const ticket = req.type === 'ticket_request';
+  for (let index = req.currentLevel + 1; index < levels.length; index += 1) {
+    const { approvers, mode } = await resolveStepApprovers(req.requesterEmployeeId, levels[index], ticket);
+    if (approvers.length || ticket) return { index, approvers, mode };
+    if (req.type === 'purchase_request' && req.payload?.snapshot) throw HttpError.conflict('Required approver unavailable');
   }
-  return true;
+  return null;
 }
 
 /** Preview who a chain would route to for one requester (no side effects). */
@@ -321,17 +317,23 @@ async function listAllPending() {
   return mapRows(rows);
 }
 
-/** Append one decision to the request's audit trail (best-effort, never throws). */
-async function appendHistory(id, entry) {
-  const row = { at: new Date().toISOString(), ...entry };
-  await query('UPDATE approval_requests SET history = COALESCE(history, \'[]\'::jsonb) || $2::jsonb WHERE id=$1',
-    [id, JSON.stringify([row])]).catch(() => {});
-}
+/** One audit-trail entry, ready to be concatenated to approval_requests.history. */
+const historyRow = (entry) => JSON.stringify([{ at: new Date().toISOString(), ...entry }]);
+
+// True while a final approval is being carried out. A stamp older than this was
+// left by a process that died half-way; the request may then be decided again.
+const DECIDING = "COALESCE(deciding_at > now() - interval '5 minutes', false)";
+
+const STEP_CHANGED = 'This request has changed in the meantime. Reload it and check the current step.';
 
 /**
  * Decide a pending request. On the final approval level the underlying action is
  * replayed via dispatch(). Multi-level policies advance to the next approver.
  * Every individual approve/reject is appended to history for the audit trail.
+ *
+ * The decision counts for the step the caller was authorised on: it is written
+ * under a row lock and refused with 409 if that step is no longer the current one
+ * (a double submit, a colleague who was faster, an escalation).
  */
 async function decide(id, { decision, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
   if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
@@ -368,74 +370,100 @@ async function decide(id, { decision, deciderUserId, note = '', deciderName = ''
     if (!authorized) throw HttpError.forbidden('You are not the approver for this request');
   }
 
+  // The slot this decision fills; an admin without one fills the first pending.
+  const slot = parallel ? (myEntry || req.stepState.find((e) => e.status === 'pending')) : null;
+  const trimmedNote = String(note || '').slice(0, 1000);
+  const entry = historyRow({
+    level: req.currentLevel, decision, deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null,
+    approverName: (slot ? slot.name : req.approverName) || null, note: trimmedNote || null,
+  });
+  // Resolved before the lock: it reads the org chart on other connections.
+  const next = decision === 'approved' ? await planNextStep(req) : null;
+
+  const { result, claim } = await withTransaction(async (t) => {
+    const { rows: [row] } = await t.query(
+      `SELECT *, ${DECIDING} AS deciding FROM approval_requests WHERE id=$1 FOR UPDATE`, [id]);
+    const cur = mapRow(row);
+    const sameStep = cur && cur.status === 'pending' && !cur.deciding && cur.currentLevel === req.currentLevel
+      && (slot
+        ? (cur.stepState || []).some((e) => e.employeeId === slot.employeeId && e.status === 'pending')
+        : !cur.stepState?.length && cur.approverEmployeeId === req.approverEmployeeId);
+    if (!sameStep) throw HttpError.conflict(STEP_CHANGED);
+
+    const save = async (sets, params) => {
+      const { rows } = await t.query(
+        `UPDATE approval_requests SET ${sets}, history=COALESCE(history, '[]'::jsonb) || $2::jsonb WHERE id=$1 RETURNING *`,
+        [id, entry, ...params]);
+      return { result: mapRow(rows[0]) };
+    };
+    if (decision === 'rejected') {
+      // Any single rejection rejects the whole request (both step modes).
+      return save("status='rejected', decided_by=$3, decided_at=now(), decision_note=$4", [deciderName || null, trimmedNote]);
+    }
+    if (slot && cur.stepMode === 'all') {
+      const state = cur.stepState.map((e) => (e.employeeId === slot.employeeId ? { ...e, status: 'approved' } : e));
+      // Still waiting on the other approver(s) at this step.
+      if (state.some((e) => e.status !== 'approved')) return save('step_state=$3::jsonb', [JSON.stringify(state)]);
+    }
+    if (next) {
+      const single = next.approvers.length === 1 ? next.approvers[0] : null;
+      const state = next.approvers.length > 1
+        ? JSON.stringify(next.approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' }))) : null;
+      // A new step starts its own reminder and escalation clock.
+      return save(`current_level=$3, approver_employee_id=$4, approver_name=$5, step_state=$6::jsonb, step_mode=$7,
+        step_started_at=now(), last_reminded_at=NULL, escalated_at=NULL`,
+      [next.index, single?.id || null, single?.fullName || null, state, state ? next.mode : null]);
+    }
+    // Last step. The action runs on its own connections, so it must not run under
+    // this lock: claim the request, carry the action out, then close it.
+    const { rows: [claimed] } = await t.query(
+      'UPDATE approval_requests SET deciding_at=clock_timestamp() WHERE id=$1 RETURNING deciding_at::text AS at', [id]);
+    return { claim: claimed.at };
+  });
+
+  if (claim) return finalize(req, { claim, entry, deciderName, note: trimmedNote });
   if (decision === 'rejected') {
-    const rejSlot = parallel ? (myEntry || req.stepState.find((e) => e.status === 'pending')) : null;
-    await appendHistory(id, { level: req.currentLevel, decision: 'rejected', deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null, approverName: (rejSlot ? rejSlot.name : req.approverName) || null, note: String(note || '').slice(0, 1000) || null });
-    // Any single rejection rejects the whole request (both step modes).
-    await query(
-      `UPDATE approval_requests SET status='rejected', decided_by=$2, decided_at=now(), decision_note=$3 WHERE id=$1`,
-      [id, deciderName || null, String(note || '').slice(0, 1000)]
-    );
     await dispatchReject(req, { deciderName });
     notifyRequesterDecision(req, 'rejected', deciderName).catch(() => {});
-    return getRequest(id);
+  } else if (result.currentLevel !== req.currentLevel) {
+    await announceStep(result);
   }
-  if (decision !== 'approved') throw HttpError.badRequest("decision must be 'approved' or 'rejected'");
-
-  if (parallel) {
-    const target = myEntry || req.stepState.find((e) => e.status === 'pending'); // admin approves the first pending
-    await appendHistory(id, { level: req.currentLevel, decision: 'approved', deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null, approverName: (target ? target.name : null), note: String(note || '').slice(0, 1000) || null });
-    const newState = req.stepState.map((e) => (target && e.employeeId === target.employeeId ? { ...e, status: 'approved' } : e));
-    const stepDone = req.stepMode === 'all' ? newState.every((e) => e.status === 'approved') : newState.some((e) => e.status === 'approved');
-    if (!stepDone) {
-      await query(`UPDATE approval_requests SET step_state=$2::jsonb WHERE id=$1`, [id, JSON.stringify(newState)]);
-      return getRequest(id); // still waiting on the other approver(s) at this step
-    }
-    // step complete → advance below
-  } else {
-    await appendHistory(id, { level: req.currentLevel, decision: 'approved', deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null, approverName: req.approverName || null, note: String(note || '').slice(0, 1000) || null });
-  }
-  return advance(await getRequest(id), { note, deciderName });
+  return result;
 }
 
-/** Move a request to its next step, or finalize (dispatch + approved) if none. */
-async function advance(req, { note = '', deciderName = '' } = {}) {
-  const levels = Array.isArray(req.levels) ? req.levels : [];
-  // Walk forward to the next step that actually resolves to an approver. An
-  // unresolvable step (e.g. 'department' with no department manager on file) is
-  // SKIPPED, not treated as the end of the chain — otherwise a later, possibly
-  // mandatory step (a fixed finance approver) would be silently bypassed and the
-  // action auto-approved. Only when no remaining step resolves do we finalize.
-  for (let nextIndex = req.currentLevel + 1; nextIndex < levels.length; nextIndex += 1) {
-    const ok = await setupStep(req.id, req.requesterEmployeeId, levels, nextIndex, req.type === 'ticket_request');
-    if (!ok && req.type==='purchase_request' && req.payload?.snapshot) throw HttpError.conflict('Required approver unavailable');
-    if (!ok && req.type === 'ticket_request') {
-      await query(`UPDATE approval_requests SET current_level=$2, approver_employee_id=NULL,
-        approver_name=NULL, step_state=NULL, step_mode=NULL WHERE id=$1 AND status='pending'`, [req.id, nextIndex]);
-      const waiting = await getRequest(req.id);
-      await announceStep(waiting);
-      return waiting;
-    }
-    if (ok) {
-      const advanced = await getRequest(req.id);
-      notify(advanced).catch(() => {});
-      return advanced;
-    }
+/** Carry out a fully approved request that decide() has claimed, then close it. */
+async function finalize(req, { claim, entry, deciderName, note }) {
+  try {
+    await dispatch(req, { deciderName });
+  } catch (err) {
+    // Nothing was done: leave the request pending so it can be decided again.
+    await query('UPDATE approval_requests SET deciding_at=NULL WHERE id=$1 AND deciding_at=$2::timestamptz', [req.id, claim])
+      .catch((e) => console.warn('[approval] releasing claim:', e.message));
+    throw err;
   }
-  await dispatch(req, { deciderName });
-  await query(
-    `UPDATE approval_requests SET status='approved', decided_by=$2, decided_at=now(), decision_note=$3, step_state=NULL WHERE id=$1`,
-    [req.id, deciderName || null, String(note || '').slice(0, 1000)]
+  const { rows } = await query(
+    `UPDATE approval_requests SET status='approved', decided_by=$3, decided_at=now(), decision_note=$4, step_state=NULL,
+       deciding_at=NULL, history=COALESCE(history, '[]'::jsonb) || $5::jsonb
+      WHERE id=$1 AND status='pending' AND deciding_at=$2::timestamptz RETURNING *`,
+    [req.id, claim, deciderName || null, note, entry]
   );
+  if (!rows[0]) throw HttpError.conflict(STEP_CHANGED);
   notifyRequesterDecision(req, 'approved', deciderName).catch(() => {});
-  return getRequest(req.id);
+  return mapRow(rows[0]);
+}
+
+/** Close a pending request as cancelled, unless a decision got there first. */
+async function markCancelled(id) {
+  const { rowCount } = await query(
+    `UPDATE approval_requests SET status='cancelled', decided_at=now() WHERE id=$1 AND status='pending' AND NOT ${DECIDING}`, [id]);
+  if (!rowCount) throw HttpError.conflict(STEP_CHANGED);
 }
 
 async function cancel(id) {
   const req = await getRequest(id);
   if (req.hrRequestId) throw HttpError.conflict("Withdraw through HR requests");
   if (req.status !== 'pending') throw HttpError.badRequest('Only pending requests can be cancelled');
-  await query(`UPDATE approval_requests SET status='cancelled', decided_at=now() WHERE id=$1`, [id]);
+  await markCancelled(id);
   return getRequest(id);
 }
 
@@ -450,7 +478,7 @@ async function cancelByRequester(id, { requesterEmployeeId, isAdmin = false } = 
   if (!isAdmin && req.requesterEmployeeId !== requesterEmployeeId) {
     throw HttpError.forbidden('You can only withdraw your own requests');
   }
-  await query(`UPDATE approval_requests SET status='cancelled', decided_at=now() WHERE id=$1`, [id]);
+  await markCancelled(id);
   await dispatchWithdraw(req);
   return getRequest(id);
 }
@@ -466,7 +494,7 @@ async function dispatchWithdraw(req) {
 }
 
 /**
- * Re-notify approvers of requests that have sat pending past reminderDays. Called
+ * Re-notify approvers whose step has sat pending past reminderDays. Called
  * by the scheduler. Each nudge stamps last_reminded_at so the next only fires
  * after another full interval. Returns how many reminders were sent.
  */
@@ -476,13 +504,16 @@ async function sweepReminders() {
   const { rows } = await query(
     `SELECT * FROM approval_requests
       WHERE status = 'pending' AND (approver_employee_id IS NOT NULL OR step_state IS NOT NULL)
-        AND now() - COALESCE(last_reminded_at, created_at) >= ($1 || ' days')::interval`,
+        AND now() - COALESCE(GREATEST(last_reminded_at, step_started_at), created_at) >= ($1 || ' days')::interval`,
     [String(config.reminderDays)]
   );
   let sent = 0;
   for (const row of rows) {
     const request = mapRow(row);
-    await query('UPDATE approval_requests SET last_reminded_at = now() WHERE id = $1', [request.id]);
+    const { rowCount } = await query(
+      `UPDATE approval_requests SET last_reminded_at = now()
+        WHERE id = $1 AND status = 'pending' AND current_level = $2`, [request.id, request.currentLevel]);
+    if (!rowCount) continue; // decided since it was listed
     try {
       const providers = require('./index');
       if (providers.notificationService && providers.notificationService.sendApprovalNotice) {
@@ -506,7 +537,7 @@ async function sweepEscalations() {
   const { rows } = await query(
     `SELECT * FROM approval_requests
       WHERE status = 'pending' AND hr_request_id IS NULL AND approver_employee_id IS NOT NULL AND step_state IS NULL
-        AND now() - COALESCE(escalated_at, created_at) >= ($1 || ' days')::interval`,
+        AND now() - COALESCE(GREATEST(escalated_at, step_started_at), created_at) >= ($1 || ' days')::interval`,
     [String(config.escalateDays)]
   );
   let escalated = 0;
@@ -518,17 +549,20 @@ async function sweepEscalations() {
       await query('UPDATE approval_requests SET escalated_at = now() WHERE id = $1', [request.id]);
       continue;
     }
-    await appendHistory(request.id, {
-      level: request.currentLevel, decision: 'escalated',
-      deciderName: null, deciderEmployeeId: null,
-      approverName: `${request.approverName || '—'} → ${mgr.fullName}`,
-      note: 'Auto-escalated — no response in time',
-    });
-    await query(
-      'UPDATE approval_requests SET approver_employee_id = $2, approver_name = $3, escalated_at = now() WHERE id = $1',
-      [request.id, mgr.id, mgr.fullName]
+    const { rows: [moved] } = await query(
+      `UPDATE approval_requests SET approver_employee_id = $2, approver_name = $3, escalated_at = now(),
+              history = COALESCE(history, '[]'::jsonb) || $4::jsonb
+        WHERE id = $1 AND status = 'pending' AND NOT ${DECIDING}
+          AND current_level = $5 AND approver_employee_id = $6 RETURNING *`,
+      [request.id, mgr.id, mgr.fullName, historyRow({
+        level: request.currentLevel, decision: 'escalated',
+        deciderName: null, deciderEmployeeId: null,
+        approverName: `${request.approverName || '—'} → ${mgr.fullName}`,
+        note: 'Auto-escalated — no response in time',
+      }), request.currentLevel, request.approverEmployeeId]
     );
-    notify(await getRequest(request.id)).catch(() => {});
+    if (!moved) continue; // decided since it was listed
+    notify(mapRow(moved)).catch(() => {});
     escalated += 1;
   }
   return escalated;
@@ -620,7 +654,7 @@ async function routeWaitingTicket(ticketId, override = null, exclude = null) {
   const single = approvers.length === 1 ? approvers[0] : null;
   const parallel = single ? null : JSON.stringify(approvers.map(a => ({employeeId:a.id,name:a.fullName,status:'pending'})));
   const updated = await query(`UPDATE approval_requests ar SET approver_employee_id=$2, approver_name=$3,
-    step_state=$4, step_mode=$5, last_reminded_at=now(), escalated_at=now()
+    step_state=$4, step_mode=$5, step_started_at=now(), last_reminded_at=NULL, escalated_at=NULL
     WHERE id=$1 AND current_level=$6 AND status='pending' AND approver_employee_id IS NULL AND step_state IS NULL
       AND EXISTS (SELECT 1 FROM tickets WHERE approval_request_id=ar.id AND status NOT IN ('cancelled','resolved','closed'))
     RETURNING *`, [row.id,single?.id || null,single?.fullName || null,parallel,single ? null : mode,row.current_level]);
