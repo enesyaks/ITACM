@@ -252,7 +252,8 @@ Views.hr = async function (el) {
         line.textContent = t('ch.status.' + btn.dataset.review);
       } catch (err) {
         line.querySelectorAll('button').forEach(b => b.disabled = false);
-        toast(err.message, 'error');
+        toast(approvalErrorText(err), 'error');
+        if (approvalMoved(err)) Views.hr(el);
       }
     });
   }

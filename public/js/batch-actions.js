@@ -22,7 +22,8 @@ function bindAssetBatchActions(slot, pick, refresh) {
     },
     scrap: {
       label: 'network.bulkScrapConfirm',
-      statuses: ['In Stock', 'In Repair'],
+      // A device at the service is scrapped by closing its repair, not from here.
+      statuses: ['In Stock'],
       run: (x,fields) => api(`/assets/${x.id}`, { method: 'PUT', body: { status: 'Scrap',batchReason:fields.reason } }),
     },
   };

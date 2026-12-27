@@ -1153,6 +1153,12 @@ async function openOffboardWizard(emp) {
     <option value="reassign">${esc(t('emp.offboardReassign'))}</option>
     <option value="scrap">${esc(t('emp.offboardScrap'))}</option>
     <option value="sell">${esc(t('emp.offboardSell'))}</option>`;
+  // At the service: the holder can change, the device cannot be disposed of.
+  const repairActions = `
+    <option value="return">${esc(t('emp.offboardReturn'))}</option>
+    <option value="reassign">${esc(t('emp.offboardReassign'))}</option>`;
+  const hwInRepair = (a) => a.status === 'In Repair';
+  const canDispose = (checklist.assets || []).some((a) => !hwInRepair(a));
   const lineActions = `
     <option value="unassign">${esc(t('emp.offboardUnassign'))}</option>
     <option value="reassign">${esc(t('emp.offboardReassign'))}</option>`;
@@ -1166,12 +1172,13 @@ async function openOffboardWizard(emp) {
     <option value="clear">${esc(t('emp.offboardClearOwner'))}</option>
     <option value="reassign">${esc(t('emp.offboardTransfer'))}</option>`;
 
-  function rowHtml(kind, id, label, sub, actionsHtml) {
+  function rowHtml(kind, id, label, sub, actionsHtml, noteHtml = '') {
     return `
       <tr data-ob-row="${esc(kind)}" data-id="${esc(id)}">
         <td>
           <div class="cell-title">${esc(label)}</div>
           ${sub ? `<div class="cell-sub">${esc(sub)}</div>` : ''}
+          ${noteHtml}
         </td>
         <td>
           <select class="ob-action" style="min-width:150px">${actionsHtml}</select>
@@ -1208,7 +1215,9 @@ async function openOffboardWizard(emp) {
   }
 
   const assetRows = (checklist.assets || []).map((a) =>
-    rowHtml('asset', a.id, `${a.brand} ${a.model}`, `${a.assetTag} · ${a.category}`, hwActions)
+    rowHtml('asset', a.id, `${a.brand} ${a.model}`, `${a.assetTag} · ${a.category}`,
+      hwInRepair(a) ? repairActions : hwActions,
+      hwInRepair(a) ? `<div class="ob-repair">${badge(a.status)}<div class="cell-sub">${esc(t('emp.offboardInRepair'))}</div></div>` : '')
   ).join('');
   const licRows = (checklist.licenses || []).map((l) =>
     rowHtml('license', l.id, l.softwareName, fmtDate(l.assignedAt), licActions)
@@ -1265,8 +1274,8 @@ async function openOffboardWizard(emp) {
       ${section(t('emp.offboardAssets'), c.assets, `
         <button type="button" class="btn btn-outline btn-sm" data-preset="asset:return">${esc(t('emp.offboardPresetReturn'))}</button>
         <button type="button" class="btn btn-outline btn-sm" data-preset="asset:reassign">${esc(t('emp.offboardPresetReassign'))}</button>
-        <button type="button" class="btn btn-outline btn-sm" data-preset="asset:scrap">${esc(t('emp.offboardPresetScrap'))}</button>
-        <button type="button" class="btn btn-outline btn-sm" data-preset="asset:sell">${esc(t('emp.offboardPresetSell'))}</button>
+        ${canDispose ? `<button type="button" class="btn btn-outline btn-sm" data-preset="asset:scrap">${esc(t('emp.offboardPresetScrap'))}</button>
+        <button type="button" class="btn btn-outline btn-sm" data-preset="asset:sell">${esc(t('emp.offboardPresetSell'))}</button>` : ''}
       `, assetRows)}
       ${section(t('emp.offboardSoftware'), c.licenses, `
         <button type="button" class="btn btn-outline btn-sm" data-preset="license:revoke">${esc(t('emp.offboardPresetRevoke'))}</button>
@@ -1350,7 +1359,8 @@ async function openOffboardWizard(emp) {
             const select = tr.querySelector('.ob-action');
             const person = select.value === 'reassign' ? pickers.get(tr)?.getSelected()?.fullName : '';
             return `<tr><td>□</td><td>${esc(tr.querySelector('.cell-title').textContent)}
-              <br><small>${esc(tr.querySelector('.cell-sub')?.textContent)}</small></td>
+              <br><small>${esc(tr.querySelector('.cell-sub')?.textContent)}${
+                tr.querySelector('.ob-repair') ? ' · ' + esc(statusLabel('In Repair')) : ''}</small></td>
               <td>${esc(select.selectedOptions[0].textContent)}${person ? '<br>' + esc(person) : ''}</td></tr>`;
           });
           return `<table><thead><tr><th>✓</th><th>${esc(group.querySelector('h3').textContent)}</th>
@@ -1488,7 +1498,8 @@ async function openOffboardWizard(emp) {
           bulkBox.classList.add('hidden');
           overlay.querySelectorAll(`tr[data-ob-row="${kind}"]`).forEach((tr) => {
             const sel = tr.querySelector('.ob-action');
-            if (sel) { sel.value = action; syncToSelect(tr); }
+            // A device in repair has no scrap/sell option; its own choice stays.
+            if (sel && [...sel.options].some((o) => o.value === action)) { sel.value = action; syncToSelect(tr); }
           });
         });
       });

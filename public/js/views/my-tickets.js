@@ -108,7 +108,10 @@ Views.myTickets = async function (el, params) {
       if(decision==='rejected'&&!note)return;
     try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision,note } });
       toast(decision === 'approved' ? t('ch.approved') : t('ch.rejected'), 'success'); Views.myTickets(el);
-    } catch (err) { toast(err.message, 'error'); }
+    } catch (err) {
+      toast(approvalErrorText(err), 'error');
+      if (approvalMoved(err)) Views.myTickets(el);
+    }
   };
   el.querySelectorAll('.appr-approve').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'approved'); }));
   el.querySelectorAll('.appr-reject').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'rejected'); }));

@@ -44,6 +44,15 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   const inputDis = readOnly ? ' disabled' : '';
   const chkDis = readOnly ? ' disabled' : '';
 
+  // Why a key stopped without anybody revoking it by hand. Servers that do not
+  // send the fields show nothing.
+  function keyStopped(k) {
+    const why = k.revokedReason === 'creator_restricted' ? 'int.key.upgradeRevoked'
+      : !k.revokedAt && k.creatorActive === false ? 'int.key.ownerClosed' : '';
+    return why && `<div><span class="pill pill-amber">${esc(t(why))}</span></div>
+      <div class="cell-sub">${esc(t(why + 'Hint'))}</div>`;
+  }
+
   function secretLocked(label, hasValue) {
     if (!readOnly || !hasValue) return '';
     return `<div class="doc-locked" style="max-width:100%;margin-top:4px" title="${lockedTip}">
@@ -456,8 +465,8 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           <thead><tr><th>Name</th><th>Prefix</th><th>Role</th><th>Last used</th>${canManage ? '<th></th>' : ''}</tr></thead>
           <tbody>
             ${(keys || []).length === 0 ? `<tr><td colspan="${canManage ? 5 : 4}" class="table-empty">No keys yet.</td></tr>` :
-              keys.map((k) => `<tr style="${k.revokedAt ? 'opacity:.5' : ''}">
-                <td>${esc(k.name)}</td>
+              keys.map((k) => `<tr style="${k.revokedAt && !k.revokedReason ? 'opacity:.5' : ''}">
+                <td><div>${esc(k.name)}${keyStopped(k)}</div></td>
                 <td class="mono">${readOnly && k.keyPrefix
                   ? `<span class="doc-locked doc-locked-inline" style="max-width:120px" title="${lockedTip}"><span class="doc-locked-filename">${esc(k.keyPrefix)}…</span><span class="doc-locked-badge"><span class="ms ms-sm">lock</span></span></span>`
                   : `${esc(k.keyPrefix)}…`}</td>
@@ -613,7 +622,7 @@ GET /api/integrations/licenses/:id/sam
     const inboundReady = !!(inbound.host && inbound.user);
     const cfCount = cfAsset.length + cfEmp.length + cfContract.length;
     const activeHooks = webhookList.filter((h) => h.active !== false).length;
-    const liveKeys = (Array.isArray(keys) ? keys : []).filter((k) => !k.revokedAt).length;
+    const liveKeys = (Array.isArray(keys) ? keys : []).filter((k) => !k.revokedAt && k.creatorActive !== false).length;
     const customTpls = tplKeys.filter((k) => tpls[k] && tpls[k].isCustom).length;
     const lastLdap = ldapCfg.lastRun && ldapCfg.lastRun.startedAt ? fmtDate(ldapCfg.lastRun.startedAt) : '';
 
