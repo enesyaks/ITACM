@@ -106,6 +106,21 @@ function mapOnboardingRow(r) {
   };
 }
 
+/** Scheduled onboardings, soonest first; `departments` null = everyone. */
+function onboardingRows(due, departments = null) {
+  return query(
+    `SELECT o.id, o.start_date, o.employee_id, e.full_name, e.email, e.department,
+            COUNT(*) OVER ()::int AS match_count,
+            (SELECT COUNT(*)::int FROM onboarding_items oi WHERE oi.onboarding_id = o.id) AS item_count
+     FROM employee_onboardings o
+     JOIN employees e ON e.id = o.employee_id
+     WHERE o.status = 'scheduled' ${due ? 'AND o.start_date <= CURRENT_DATE' : ''}
+       AND ($1::text[] IS NULL OR e.department = ANY($1))
+     ORDER BY o.start_date ASC, e.full_name ASC
+     LIMIT ${due ? 20 : 50}`, [departments]
+  ).catch(() => ({ rows: [] }));
+}
+
 async function loadDashboardRows() {
   const hrCountsP = (async () => {
     try {
@@ -139,70 +154,65 @@ async function loadDashboardRows() {
        ORDER BY expiration_date ASC
        LIMIT 50`
     ),
-    query(`SELECT * FROM handovers ORDER BY transaction_date DESC LIMIT 5`),
     getEolAssets(),
     query(`SELECT COALESCE(NULLIF(location, ''), 'Unassigned') AS loc, COUNT(*)::int AS n
            FROM assets WHERE status <> 'Scrap' AND status <> 'Sold' GROUP BY 1 ORDER BY 2 DESC`),
-    query(
-      `SELECT o.id, o.start_date, o.employee_id, e.full_name, e.email, e.department,
-              COUNT(*) OVER ()::int AS match_count,
-              (SELECT COUNT(*)::int FROM onboarding_items oi WHERE oi.onboarding_id = o.id) AS item_count
-       FROM employee_onboardings o
-       JOIN employees e ON e.id = o.employee_id
-       WHERE o.status = 'scheduled' AND o.start_date <= CURRENT_DATE
-       ORDER BY o.start_date ASC, e.full_name ASC
-       LIMIT 20`
-    ).catch(() => ({ rows: [] })),
-    query(
-      `SELECT o.id, o.start_date, o.employee_id, e.full_name, e.email, e.department,
-              COUNT(*) OVER ()::int AS match_count,
-              (SELECT COUNT(*)::int FROM onboarding_items oi WHERE oi.onboarding_id = o.id) AS item_count
-       FROM employee_onboardings o
-       JOIN employees e ON e.id = o.employee_id
-       WHERE o.status = 'scheduled'
-       ORDER BY o.start_date ASC, e.full_name ASC
-       LIMIT 50`
-    ).catch(() => ({ rows: [] })),
+    onboardingRows(true),
+    onboardingRows(false),
     hrCountsP,
   ]);
 
 }
 
-// Share only the in-flight raw queries. No cached responses or shared permissions.
+// Share only the in-flight raw queries. No cached responses or shared permissions:
+// whatever depends on the caller's department scope is read per caller below.
 let loading;
 async function getDashboardStats(user) {
   loading ??= loadDashboardRows().finally(() => { loading = undefined; });
-  const [statusCounts, lowStock, expiring, expired, recent, eol, locDist, onboardDue, onboardSched, hrCounts] = await loading;
+  const [statusCounts, lowStock, expiring, expired, eol, locDist, onboardDue, onboardSched, hrCounts] = await loading;
   const byStatus = Object.fromEntries(statusCounts.rows.map((r) => [r.status, r.n]));
   const total = statusCounts.rows.reduce((sum, r) => sum + r.n, 0);
 
   const lowStockConsumables = mapRows(lowStock.rows);
   const expiringLicenses = mapRows(expiring.rows);
   const expiredLicenses = mapRows(expired.rows.map(({ match_count, ...license }) => license));
-  const onboardingDue = onboardDue.rows.map(mapOnboardingRow);
-  const onboardingScheduled = onboardSched.rows.map(mapOnboardingRow);
-
-  const recentHandovers = recent.rows
-    .flatMap((h) =>
-      (h.items || []).map((item) => ({
-        handoverId: h.id,
-        asset: `${item.brand} ${item.model}`,
-        assetTag: item.assetTag,
-        employee: h.employee_name,
-        date: h.transaction_date,
-        status: 'Assigned',
-      }))
-    )
-    .slice(0, 5);
-
   // The dashboard aggregates across domains but is gated only by dashboard:read.
-  // Scope the two genuinely sensitive payloads to the caller's finer permissions
-  // so a hand-crafted group with dashboard:read (but not handover:read /
-  // financial access) can't see handover names or fleet financials through it.
+  // Scope receipts, people and financials to the caller's finer permissions and
+  // departments, so a hand-crafted group can't see through the dashboard what the
+  // module itself refuses. No user = the server's own digest, which sees it all.
   // Summary COUNTS stay — that is what a dashboard is for.
   const permissionService = require('./permissionService');
-  const canSeeHandovers = user ? await permissionService.checkPermission(user, 'handover', 'read') : true;
-  const canSeeFinancials = user ? await permissionService.checkPermission(user, 'asset', 'view_confidential') : true;
+  const can = (resource, action) => (user ? permissionService.checkPermission(user, resource, action) : true);
+  const [canSeeHandovers, canSeeFinancials, canSeeAssets, canSeeOnboarding] = await Promise.all([
+    can('handover', 'read'), can('asset', 'view_confidential'), can('asset', 'read'), can('onboarding', 'read'),
+  ]);
+
+  let recentHandovers = [];
+  if (canSeeHandovers) {
+    const departments = user ? await permissionService.getReceiptScope(user) : null;
+    const receipts = await require('./handoverService').listHandovers({ departments, limit: 5 });
+    recentHandovers = receipts
+      .flatMap((h) =>
+        (h.items || []).map((item) => ({
+          handoverId: h.id,
+          asset: `${item.brand} ${item.model}`,
+          assetTag: item.assetTag,
+          employee: h.employeeName,
+          date: h.transactionDate,
+          status: 'Assigned',
+        }))
+      )
+      .slice(0, 5);
+  }
+
+  let onboardings = [[], []];
+  if (canSeeOnboarding) {
+    const scope = user ? await permissionService.getPeopleScope(user) : null;
+    const own = scope && await permissionService.scopeDepartments(scope);
+    const found = own ? await Promise.all([onboardingRows(true, own), onboardingRows(false, own)]) : [onboardDue, onboardSched];
+    onboardings = found.map((r) => r.rows.map(mapOnboardingRow));
+  }
+  const [onboardingDue, onboardingScheduled] = onboardings;
 
   return {
     assets: {
@@ -224,7 +234,7 @@ async function getDashboardStats(user) {
       expiredLicenseCount: expired.rows[0]?.match_count ?? 0,
       eolOverdueCount: eol.overdueCount,
       eolSoonCount: eol.soonCount,
-      eolOverdue: eol.overdue,
+      eolOverdue: canSeeAssets ? eol.overdue : eol.overdue.map((a) => ({ ...a, currentEmployee: null })),
       onboardingDue,
       onboardingDueCount: onboardDue.rows[0]?.match_count ?? 0,
       onboardingScheduled,
@@ -233,7 +243,7 @@ async function getDashboardStats(user) {
       hrOffboardPending: (hrCounts && hrCounts.hrOffboardPending) || 0,
     },
     locationDistribution: locDist.rows.map((r) => ({ location: r.loc, count: r.n })),
-    recentHandovers: canSeeHandovers ? recentHandovers : [],
+    recentHandovers,
     generatedAt: new Date().toISOString(),
   };
 }

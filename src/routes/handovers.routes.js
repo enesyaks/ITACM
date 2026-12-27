@@ -44,7 +44,8 @@ router.put('/basket/:id', ...basketAccess, asyncHandler(async(req,res)=>{
 
 const verification = require('../providers/postgres/verificationService');
 router.use('/verification', requireCapability('employee','read'), asyncHandler(async (req,res,next) => {
-  req.verificationScope = await require('../services').permissionService.getConstraintScope(req.user,'employee','read','department');
+  const scope = await permissionService.getReceiptScope(req.user);
+  req.verificationScope = scope && await permissionService.scopeDepartments(scope);
   next();
 }));
 router.post('/verification/:id/decision',requirePermission('handover','update'),asyncHandler(async(req,res)=>{
@@ -106,9 +107,8 @@ router.get('/:id/ack-link', requirePermission('handover', 'update'), receiptInSc
   res.json({ success: true, data: await handoverService.getAckLink(req.params.id) });
 }));
 
-router.get('/:id/evidence',requirePermission('handover','read'),requireCapability('employee','read'),asyncHandler(async(req,res)=>{
-  const scope=await require('../services').permissionService.getConstraintScope(req.user,'employee','read','department');
-  const pdf=await require('../utils/receiptEvidence').evidence(req.params.id,scope,req.query.lang);
+router.get('/:id/evidence',requirePermission('handover','read'),requireCapability('employee','read'),receiptInScope,asyncHandler(async(req,res)=>{
+  const pdf=await require('../utils/receiptEvidence').evidence(req.params.id,null,req.query.lang);
   res.set({'Content-Type':'application/pdf','Cache-Control':'no-store','Content-Disposition':'attachment; filename="HF-'+req.params.id+'-evidence.pdf"'}).send(pdf);
 }));
 

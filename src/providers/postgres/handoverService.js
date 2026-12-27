@@ -332,7 +332,7 @@ async function getHandover(handoverId) {
   return redactHandoverSecrets(mapRow(rows[0]));
 }
 
-/** 403 when the receipt's or document's owner is outside `departments` (null = everywhere). */
+/** 403 when the receipt's, document's or onboarding's owner is outside `departments` (null = everywhere). */
 async function assertInDepartments(table, id, departments) {
   if (!departments || !isUuid(id)) return;
   const { rows } = await query(
@@ -344,6 +344,7 @@ async function assertInDepartments(table, id, departments) {
 }
 const assertReceiptScope = (id, departments) => assertInDepartments('handovers', id, departments);
 const assertDocumentScope = (id, departments) => assertInDepartments('handover_documents', id, departments);
+const assertOnboardingScope = (id, departments) => assertInDepartments('employee_onboardings', id, departments);
 
 async function listHandovers({ employeeId, companyId, departments, limit = 50, offset = 0 } = {}) {
   const params = [];
@@ -451,6 +452,6 @@ async function confirmAck(token, { name } = {}, meta = {}) {
 }
 
 module.exports = {
-  assertReceiptScope, assertDocumentScope,
+  assertReceiptScope, assertDocumentScope, assertOnboardingScope,
   executeHandover, getHandover, listHandovers, getByAckToken, confirmAck, getAckLink,
 };

@@ -999,9 +999,15 @@ async function getConstraintScope(user, resource, action, constraintType = 'depa
  * the scope is the one their employee grants set. A group with no employee grant
  * at all is not department-scoped and keeps its explicit handover access.
  */
-async function getReceiptScope(user) {
+const getReceiptScope = (user) => employeeScope(user, ['read', 'view_handover']);
+
+/** The same rule for screens that only name people, such as onboarding. */
+const getPeopleScope = (user) => employeeScope(user, ['read']);
+
+/** Lower-cased departments allowed by every one of these employee grants. */
+async function employeeScope(user, actions) {
   let scope = null;
-  for (const action of ['read', 'view_handover']) {
+  for (const action of actions) {
     if (!(await hasResourceAction(user, 'employee', action))) continue;
     const own = await getConstraintScope(user, 'employee', action, 'department');
     if (own === null) continue;
@@ -1036,6 +1042,7 @@ module.exports = {
   GROUP_AFTER_ROLE_CHANGE,
   assertActorCoversRole,
   getReceiptScope,
+  getPeopleScope,
   scopeDepartments,
   checkPermission,
   hasResourceAction,
