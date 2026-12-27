@@ -8,6 +8,7 @@ const { isUuid } = require('./rowMapper');
 const employeeService = require('./employeeService');
 const assetService = require('./assetService');
 const settingsService = require('./settingsService');
+const { statusesNeedingApproval } = require('./scrapApproval');
 
 async function syncEmployees(items = []) {
   if (!Array.isArray(items)) throw HttpError.badRequest('items must be an array');
@@ -24,7 +25,7 @@ async function syncEmployees(items = []) {
           fullName,
           department: row.department,
           title: row.title,
-          status: row.status || 'Active',
+          status: row.status || undefined, // not sent → a leaver stays a leaver
         });
         result.updated++;
       } else {
@@ -45,10 +46,15 @@ async function syncEmployees(items = []) {
   return result;
 }
 
+/**
+ * `statusKept` lists rows whose status was not applied: the device is with someone,
+ * in repair, or scrapping or selling it needs approval. Their other fields are updated.
+ */
 async function syncAssets(items = [], actor) {
   if (!Array.isArray(items)) throw HttpError.badRequest('items must be an array');
   const settings = await settingsService.getSettings();
-  const result = { created: 0, updated: 0, errors: [] };
+  const heldStatuses = await statusesNeedingApproval();
+  const result = { created: 0, updated: 0, statusKept: [], errors: [] };
   for (let i = 0; i < Math.min(items.length, 2000); i++) {
     const row = items[i] || {};
     try {
@@ -63,14 +69,16 @@ async function syncAssets(items = [], actor) {
         const r = await query('SELECT id FROM assets WHERE lower(btrim(serial_number)) = lower($1)', [serial]);
         id = r.rows[0]?.id || null;
       }
+      // Only what the row actually carries. Defaults belong to new devices: filling
+      // them in on an update would overwrite the stored value.
       const payload = {
-        brand: row.brand || 'Unknown',
-        model: row.model || 'Unknown',
-        category: row.category || 'Laptop',
+        brand: row.brand || undefined,
+        model: row.model || undefined,
+        category: row.category || undefined,
         serialNumber: serial || undefined,
-        location: row.location || settings.defaultLocation || settings.locations?.[0],
-        status: row.status || 'In Stock',
-        specs: row.specs || {},
+        location: row.location || undefined,
+        status: row.status || undefined,
+        specs: row.specs || undefined,
       };
       if (row.hostname || row.ipAddress || row.mgmtIp) {
         payload.specs = {
@@ -81,11 +89,22 @@ async function syncAssets(items = [], actor) {
         if (row.mgmtIp) payload.mgmtIp = row.mgmtIp;
       }
       if (id) {
-        await assetService.updateAsset(id, payload, actor);
+        if (Object.values(payload).some((v) => v !== undefined)) {
+          const saved = await assetService.updateAsset(id, payload, actor, { sync: true, heldStatuses });
+          if (payload.status && saved.status !== payload.status) {
+            result.statusKept.push({ index: i, assetTag: saved.assetTag, status: saved.status });
+          }
+        }
         result.updated++;
       } else {
         await assetService.createAsset({
           ...payload,
+          brand: row.brand || 'Unknown',
+          model: row.model || 'Unknown',
+          category: row.category || 'Laptop',
+          location: row.location || settings.defaultLocation || settings.locations?.[0],
+          status: row.status || 'In Stock',
+          specs: payload.specs || {},
           assetTag: assetTag || undefined,
         }, actor);
         result.created++;

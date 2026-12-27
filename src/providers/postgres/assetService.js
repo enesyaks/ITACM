@@ -621,7 +621,13 @@ async function createAsset(body, itUser) {
   }
 }
 
-async function updateAsset(assetId, body, itUser) {
+/**
+ * @param {{sync?: boolean, heldStatuses?: string[]}} [opts] sync: the caller is an
+ * inventory feed, not a person. It never moves a device that is with someone or in
+ * repair, and the specs it did not report are kept. heldStatuses:
+ * statuses that need approval, which a feed cannot ask for; it cannot set them.
+ */
+async function updateAsset(assetId, body, itUser, { sync = false, heldStatuses = [] } = {}) {
   if (!isUuid(assetId)) throw HttpError.notFound(`Asset ${assetId} not found`);
   const data = sanitize(body, { partial: true });
   const licenseIds = data._licenseIds;
@@ -643,6 +649,23 @@ async function updateAsset(assetId, body, itUser) {
     const { rows } = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [assetId]);
     const current = rows[0];
     if (!current) throw HttpError.notFound(`Asset ${assetId} not found`);
+
+    if (sync) {
+      if (['Assigned', 'In Repair'].includes(current.status) || heldStatuses.includes(data.status)) delete data.status;
+      if (data.specs !== undefined) {
+        const sent = Object.entries(JSON.parse(data.specs)).filter(([, v]) => v !== null);
+        data.specs = JSON.stringify({ ...(current.specs || {}), ...Object.fromEntries(sent) });
+      }
+    }
+    // Leaving repair belongs to closing the repair: it settles the record, the
+    // holder and their device count together. Rows without an open record (older
+    // imports and edits) have nothing to close, so they can still be corrected.
+    if (current.status === 'In Repair' && data.status !== undefined && data.status !== 'In Repair') {
+      const open = await t.query(
+        'SELECT 1 FROM maintenance_logs WHERE asset_id = $1 AND return_date IS NULL LIMIT 1', [assetId]
+      );
+      if (open.rowCount) throw HttpError.conflict(`${current.asset_tag} is in repair — close the repair to change its status`);
+    }
 
     if(data.status==='Sold'&&current.status!=='Sold'){
       if(body.saleSnapshot&&(body.saleSnapshot.status!==current.status||body.saleSnapshot.holder!==current.current_employee_id))
@@ -706,7 +729,7 @@ async function updateAsset(assetId, body, itUser) {
     const clearsAssignment =
       data.status !== undefined &&
       unassignStatuses.includes(data.status) &&
-      current.status === 'Assigned' &&
+      ['Assigned', 'In Repair'].includes(current.status) &&
       current.current_employee_id;
 
     if (clearsAssignment) {

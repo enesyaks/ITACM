@@ -207,6 +207,17 @@ function toast(message, type = 'info') {
   setTimeout(() => el.remove(), 4200);
 }
 
+/* ---- approval decisions ---- */
+// Someone else decided, withdrew or moved the request on while it was on screen.
+const APPROVAL_MOVED = /^(This request has changed in the meantime|This request has already been decided|Already decided|Request closed|Only (a )?pending requests? can be )/;
+/** Is what the screen shows out of date? Any 409 counts, whatever its reason. */
+function approvalMoved(err) {
+  return err.status === 409 || APPROVAL_MOVED.test(err.message);
+}
+function approvalErrorText(err) {
+  return APPROVAL_MOVED.test(err.message) ? t('ap.moved') : err.message;
+}
+
 /* ---- modals ---- */
 // Keep Tab inside the topmost dialog without taking focus from its own widgets.
 function containDialogTab(e, dialog) {

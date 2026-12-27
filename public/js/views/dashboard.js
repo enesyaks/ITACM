@@ -538,7 +538,11 @@ async function openHrRequestModal(requestId, el) {
           await api('/approvals/' + encodeURIComponent(mine.id) + '/decide', {method:'POST', body:{decision:'approved'}});
           closeModal();
           Views.dashboard(el);
-        } catch (err) { sign.disabled = false; toast(err.message, 'error'); }
+        } catch (err) {
+          sign.disabled = false;
+          toast(approvalErrorText(err), 'error');
+          if (approvalMoved(err)) { closeModal(); Views.dashboard(el); }
+        }
       };
       const approve = overlay.querySelector('#hr-approve');
       const reject = overlay.querySelector('#hr-reject');

@@ -87,7 +87,7 @@ Views.approvals = async function (el, params = {}) {
           id:loan.loanId, action:decision==='approved'?'accept':'deny', version:loan.version, reason:note,
         }});
       } catch (err) {
-        throw new Error(lifecycleMessage(err.message));
+        throw Object.assign(new Error(lifecycleMessage(err.message)), { status: err.status });
       }
     };
     if (decision === 'rejected') {
@@ -96,8 +96,14 @@ Views.approvals = async function (el, params = {}) {
         fields: [{ name: 'note', label: t('v120.rejection.reason'), required:true, type: 'textarea', full: true, maxlength: loan ? 500 : 1000 }],
         submitLabel: T('Reject', 'Reddet'),
         async onSubmit(d) {
-          await submit(d.note);
-          toast(T('Request rejected', 'Talep reddedildi'), 'success');
+          try {
+            await submit(d.note);
+            toast(T('Request rejected', 'Talep reddedildi'), 'success');
+          } catch (err) {
+            // Rejecting is no longer possible: close the form and show what is.
+            if (!approvalMoved(err)) throw err;
+            toast(approvalErrorText(err), 'error');
+          }
           await load();
         },
       });
@@ -108,7 +114,10 @@ Views.approvals = async function (el, params = {}) {
         await submit();
         toast(T('Approved — action processed', 'Onaylandı — aksiyon işleme alındı'), 'success');
         await load();
-      } catch (err) { toast(err.message, 'error'); }
+      } catch (err) {
+        toast(approvalErrorText(err), 'error');
+        if (approvalMoved(err)) await load();
+      }
     });
   }
 
@@ -191,7 +200,10 @@ Views.approvals = async function (el, params = {}) {
       try {
         await api('/approvals/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
         toast(T('Request withdrawn', 'Talep geri çekildi'), 'success'); closeModal(); await load();
-      } catch (err) { toast(err.message, 'error'); }
+      } catch (err) {
+        toast(approvalErrorText(err), 'error');
+        if (approvalMoved(err)) await load();
+      }
     });
   }
 

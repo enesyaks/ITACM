@@ -2660,7 +2660,12 @@ Views.tickets = async function (el, params = {}) {
             if (typeof refreshNotifBadge === 'function') refreshNotifBadge();
             closeModal();
             setTimeout(() => openTicket(id, opts), 0);
-          } catch (err) { toast(err.message, 'error'); }
+          } catch (err) {
+            toast(approvalErrorText(err), 'error');
+            if (!approvalMoved(err)) return;
+            closeModal();
+            setTimeout(() => openTicket(id, opts), 0);
+          }
         };
         $('#tk-d-appr-approve', ov)?.addEventListener('click', () => decideAppr('approved'));
         $('#tk-d-appr-reject', ov)?.addEventListener('click', () => decideAppr('rejected'));

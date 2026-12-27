@@ -1,3 +1,10 @@
+function repairCloseMessage(err) {
+  if (err.status !== 409) return err.message;
+  if (/^(A scrap approval is pending|Disposal approval already pending)/.test(err.message)) return t('mnt.scrapPending');
+  if (/^(The repair changed|This maintenance log is already closed)/.test(err.message)) return t('error.staleEdit');
+  return err.message;
+}
+
 /**
  * Devices that are away at a repair shop.
  *
@@ -132,10 +139,21 @@ Views.maintenance = async function (el, params = {}) {
       ],
       submitLabel: t('mnt.closeRepair'),
       async onSubmit(d) {
-        await api(`/maintenance/${m.id}/close`, {
-          method: 'PUT',
-          body: { cost: d.cost, resolutionNote: d.resolutionNote, scrap: d.scrap === 'scrap' },
-        });
+        let result;
+        try {
+          result = await api(`/maintenance/${m.id}/close`, {
+            method: 'PUT',
+            body: { cost: d.cost, resolutionNote: d.resolutionNote, scrap: d.scrap === 'scrap' },
+          });
+        } catch (err) {
+          throw new Error(repairCloseMessage(err));
+        }
+        // 202: nothing is closed yet, the repair stays open until the scrap is decided.
+        if (result?.pendingApproval) {
+          toast(t('mnt.scrapSent').replace('{tag}', m.assetTag), 'info');
+          Views.maintenance(el, params);
+          return;
+        }
         toast((t('mnt.closedToast') || 'Repair closed for {tag}').replace('{tag}', m.assetTag), 'success');
         Views.maintenance(el, params);
       },
