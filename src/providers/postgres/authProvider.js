@@ -1119,7 +1119,8 @@ async function getTargetUser(uid, actor) {
 async function setUserStatus(uid, status, actor) {
   if (!['Active', 'Disabled'].includes(status)) throw HttpError.badRequest('status must be Active or Disabled');
   const target = await getTargetUser(uid, actor);
-  if (status === 'Disabled') assertOutranks(actor, target, 'disable');
+  // Both ways: re-enabling a peer would undo what an Owner decided.
+  assertOutranks(actor, target, status === 'Disabled' ? 'disable' : 'enable');
   if (target.role === 'Owner' && status === 'Disabled') {
     const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner' AND status = 'Active'`);
     if (rows[0].n <= 1) throw HttpError.conflict('Cannot disable the last active Owner');

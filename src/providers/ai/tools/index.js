@@ -1195,10 +1195,10 @@ function eolInfo(asset, lifecycles, now = Date.now()) {
 
 async function assertPerm(user, resource, action) {
   const { permissionService } = services();
-  const checks = [
-    { resource, action },
-    { resource, action: 'manage' },
-  ];
+  const checks = [{ resource, action }];
+  // employee:read may be limited to a department. The routes never let `manage`
+  // stand in for it, and neither may the assistant: that would lift the limit.
+  if (resource !== 'employee') checks.push({ resource, action: 'manage' });
   if (resource === 'asset' && action === 'read') {
     checks.push({ resource: 'asset', action: 'assign' }, { resource: 'asset', action: 'unassign' });
   }
@@ -1864,16 +1864,18 @@ async function toolBelgeOzet(args, ctx) {
   await assertPerm(ctx.user, 'employee', 'read');
   await assertDocRead(ctx.user);
   const limit = clampLimit(args.limit);
+  const departments = await services().permissionService.getReceiptScope(ctx.user);
   const data = await documentService.summarizeEmployeesWithDocs({
     search: args.search || undefined,
     limit,
+    departments,
   });
   const total = data.totalEmployeesWithDocs || 0;
 
   let csv = null;
   if (await canExport(ctx.user, 'employee')) {
     const forCsv = total > (data.items || []).length
-      ? (await documentService.summarizeEmployeesWithDocs({ search: args.search || undefined, limit: 100 })).items || []
+      ? (await documentService.summarizeEmployeesWithDocs({ search: args.search || undefined, limit: 100, departments })).items || []
       : (data.items || []);
     csv = buildCsv({
       filename: tr(lang, 'fileDocs'),
@@ -2364,7 +2366,11 @@ async function toolOpsSorgula(args, ctx) {
       employeeId = emp.id;
     }
     const scanLimit = countOnly ? 200 : Math.max(limit, 50);
-    let items = await handoverService.listHandovers({ employeeId, limit: scanLimit });
+    let items = await handoverService.listHandovers({
+      employeeId,
+      limit: scanLimit,
+      departments: await services().permissionService.getReceiptScope(ctx.user),
+    });
     const st = String(status || '').toLowerCase();
     if (st === 'pending' || st === 'ack_pending' || st === 'onay_bekleyen') {
       items = items.filter((h) => !!h.ackPending);
@@ -2467,6 +2473,10 @@ async function toolZimmetGecmisi(args, ctx) {
     );
   }
   const emp = empLookup.match;
+  // Same gate as GET /employees/:id/history, for the person actually matched.
+  if (!(await services().permissionService.checkPermission(ctx.user, 'employee', 'view_history', { department: emp.department }))) {
+    throw HttpError.forbidden('Access denied: employee:view_history');
+  }
 
   const history = await employeeService.getEmployeeHistory(emp.id, HISTORY_SCAN);
   const scanTruncated = history.length >= HISTORY_SCAN;
@@ -3141,8 +3151,13 @@ async function toolGelismisSorgu(args, ctx) {
   // would let any staff user read data (contracts, costs, lines…) their role is
   // denied elsewhere in the app.
   try {
-    for (const resource of referencedResources(sql)) {
+    const resources = referencedResources(sql);
+    for (const resource of resources) {
       await assertPerm(ctx?.user, resource, 'read');
+    }
+    // Free SQL cannot be narrowed to a department, so a scoped user is refused.
+    if (resources.includes('handover') && (await services().permissionService.getReceiptScope(ctx?.user)) !== null) {
+      throw HttpError.forbidden(s.denied);
     }
     // Financial columns (cost, purchase_amount, monthly_cost…) are hidden behind
     // `<resource>:view_confidential` on the REST routes (redactCosts). The ai_ro

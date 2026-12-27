@@ -542,7 +542,7 @@ async function deleteLicenseDoc(docId) {
  * Employees who have ≥1 profile/handover document uploaded.
  * Read-only aggregate for AI / dashboards — no file content.
  */
-async function summarizeEmployeesWithDocs({ search, limit = 40 } = {}) {
+async function summarizeEmployeesWithDocs({ search, limit = 40, departments } = {}) {
   const lim = Math.min(100, Math.max(1, Number(limit) || 40));
   const params = [];
   let filter = '';
@@ -551,6 +551,10 @@ async function summarizeEmployeesWithDocs({ search, limit = 40 } = {}) {
     filter = ` AND (e.full_name ILIKE $${params.length} OR e.email ILIKE $${params.length}
       OR COALESCE(e.department, '') ILIKE $${params.length}
       OR COALESCE(e.title, '') ILIKE $${params.length})`;
+  }
+  if (departments) {
+    params.push(await require('./permissionService').scopeDepartments(departments));
+    filter += ` AND e.department = ANY($${params.length}::text[])`;
   }
 
   const countRes = await query(

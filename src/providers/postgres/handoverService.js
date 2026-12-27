@@ -361,10 +361,7 @@ async function listHandovers({ employeeId, companyId, departments, limit = 50, o
     else { params.push(companyId); conds.push(`company_id = $${params.length}`); }
   }
   if (departments) {
-    // Matched here, not with SQL lower(): the detail check compares in JS too, and
-    // the two disagree on letters such as the Turkish dotted capital I.
-    const { rows: used } = await query('SELECT DISTINCT department FROM employees WHERE department IS NOT NULL');
-    params.push(used.map((r) => r.department).filter((d) => departments.includes(d.toLowerCase())));
+    params.push(await require('./permissionService').scopeDepartments(departments));
     conds.push(`employee_id IN (SELECT id FROM employees WHERE department = ANY($${params.length}::text[]))`);
   }
   const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';

@@ -1012,6 +1012,16 @@ async function getReceiptScope(user) {
 }
 
 /**
+ * A receipt scope as the department spellings actually in use, for SQL. Matched
+ * here, not with SQL lower(): the detail checks compare in JS too, and the two
+ * disagree on letters such as the Turkish dotted capital I.
+ */
+async function scopeDepartments(scope) {
+  const { rows } = await query('SELECT DISTINCT department FROM employees WHERE department IS NOT NULL');
+  return rows.map((r) => r.department).filter((d) => scope.includes(d.toLowerCase()));
+}
+
+/**
  * Group a user keeps after a role change, as SQL over $2 = the new role. A
  * built-in group stronger than the new role goes; a custom group stays, because
  * dropping it would lift a restriction somebody placed on purpose.
@@ -1026,6 +1036,7 @@ module.exports = {
   GROUP_AFTER_ROLE_CHANGE,
   assertActorCoversRole,
   getReceiptScope,
+  scopeDepartments,
   checkPermission,
   hasResourceAction,
   // Exported so the role matrix — the fallback every user without a custom IAM

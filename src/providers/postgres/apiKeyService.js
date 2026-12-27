@@ -15,7 +15,8 @@ async function listKeys() {
   const { rows } = await query(
     `SELECT id, name, key_prefix AS "keyPrefix", role, scopes, created_by AS "createdBy",
             EXISTS(SELECT 1 FROM users u WHERE u.id = created_by_id AND u.status = 'Active') AS "creatorActive",
-            last_used_at AS "lastUsedAt", revoked_at AS "revokedAt", created_at AS "createdAt"
+            last_used_at AS "lastUsedAt", revoked_at AS "revokedAt",
+            revoked_reason AS "revokedReason", created_at AS "createdAt"
      FROM api_keys ORDER BY created_at DESC`
   );
   return rows;

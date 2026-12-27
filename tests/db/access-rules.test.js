@@ -261,4 +261,125 @@ test('access rules', db.skipReason ? { skip: db.skipReason } : {}, async (t) => 
     assert.deepEqual([by[direct], by[nested], by[older], by[orphan]], [creator.id, creator.id, null, null]);
     assert.equal((await query('SELECT permission_group_id AS g FROM users WHERE id=$1', [demoted.id])).rows[0].g, null);
   });
+
+  await t.test('SC11: the assistant follows the same department scope', async () => {
+    const { executeTool } = require('../../src/providers/ai/tools');
+    const docs = require('../../src/providers/postgres/documentService');
+    const person = async (department, fullName) => {
+      const e = await db.makeEmployee({ department, fullName });
+      const { rows: [h] } = await query(
+        `INSERT INTO handovers (employee_id, employee_name, it_user_id, items) VALUES ($1,$2,'x','[{"assetTag":"T-9"}]') RETURNING id`, [e.id, fullName]);
+      await docs.saveDocument({ handoverId: h.id, employeeId: e.id, filename: 'z.pdf', mime: 'application/pdf', buffer: Buffer.from(`%PDF-1.4 ${fullName}`) });
+    };
+    await person('Finans', 'Asistan Uzak');
+    await person('IT', 'Asistan Yakin');
+    const as = async (entries) => ({ uid: owner.id, role: 'Helpdesk', permissionGroupId: await group([['ai', 'use'], ['asset', 'read'], ...entries]) });
+    const dept = ['department', ['IT']];
+    const run = async (user, name, args) => {
+      try { return JSON.stringify(await executeTool(name, args, { user, lang: 'en' })); } catch (e) { return `refused ${e.status}`; }
+    };
+    const SQL = 'SELECT employee_name FROM ai.handovers';
+    const ask = async (user) => ({
+      handovers: await run(user, 'query_operations', { domain: 'handover' }),
+      count: await run(user, 'query_operations', { domain: 'handover', search: 'Asistan', mode: 'count' }),
+      documents: await run(user, 'document_summary', { search: 'Asistan' }),
+      unified: await run(user, 'unified_search', { search: 'Asistan' }),
+      history: await run(user, 'handover_history', { employee: 'Asistan Uzak' }),
+      sql: await run(user, 'advanced_query', { sql: SQL }),
+    });
+
+    // Reads every person, but their receipts, archive and history only for IT.
+    const scoped = await ask(await as([['employee', 'read'], ['employee', 'view_handover', ...dept], ['employee', 'view_history', ...dept],
+      ['handover', 'read'], ['handover_document', 'read']]));
+    assert.equal(scoped.handovers.includes('Asistan Uzak'), false, 'handover list');
+    assert.equal(scoped.handovers.includes('Asistan Yakin'), true, 'own department stays visible');
+    assert.equal(JSON.parse(scoped.count).meta.totalMatched, 1, 'the count is scoped too');
+    assert.equal(scoped.documents.includes('Asistan Uzak'), false, 'document summary');
+    assert.equal(scoped.documents.includes('Asistan Yakin'), true);
+    assert.equal(JSON.parse(scoped.documents).meta.totalMatched, 1, 'document total');
+    const sections = JSON.parse(scoped.unified).rows;
+    const from = sections.findIndex((r) => r.id === 'sec-doc');
+    assert.equal(JSON.stringify(sections.slice(from)).includes('Asistan Uzak'), false, 'unified search');
+    assert.equal(scoped.history, 'refused 403', 'history');
+    assert.equal(JSON.parse(scoped.sql).error, true, 'free SQL cannot be narrowed, so it is refused');
+
+    // "manage" must not widen a read grant that is limited to a department.
+    const manager = await as([['employee', 'read', ...dept], ['employee', 'manage']]);
+    assert.equal(await run(manager, 'find_employees', { search: 'Asistan' }), 'refused 403');
+    assert.equal(JSON.parse(await run(manager, 'advanced_query', { sql: 'SELECT full_name FROM ai.employees' })).error, true);
+
+    const open = await ask({ uid: owner.id, role: 'Helpdesk' });
+    for (const key of ['handovers', 'documents', 'unified', 'sql']) assert.equal(open[key].includes('Asistan Uzak'), true, `unscoped staff keep ${key}`);
+    assert.equal(open.history.startsWith('refused'), false);
+  });
+
+  await t.test('SC4: an Admin cannot re-enable an account the rule protects', async () => {
+    const admin = await login('Admin');
+    const enable = async (who, target) => (await call(who, 'PUT', `/api/auth/users/${target.id}/status`, { status: 'Active' })).status;
+    for (const role of ['Admin', 'Owner']) {
+      const target = await login(role);
+      assert.equal((await call(owner, 'PUT', `/api/auth/users/${target.id}/status`, { status: 'Disabled' })).status, 200, 'setup: disabled by an Owner');
+      assert.equal(await enable(admin, target), 403, role);
+      assert.equal(await enable(owner, target), 200, role);
+    }
+    const helpdesk = await login('Helpdesk');
+    await call(admin, 'PUT', `/api/auth/users/${helpdesk.id}/status`, { status: 'Disabled' });
+    assert.equal(await enable(admin, helpdesk), 200);
+  });
+
+  await t.test('SC4: handing over ownership takes the Owner group away', async () => {
+    const { authenticator } = require('otplib');
+    const secret = authenticator.generateSecret();
+    const from = await login('Owner', { groupId: OWNER_GROUP });
+    const to = await login('Admin');
+    await query('UPDATE users SET mfa_secret=$2 WHERE id=$1', [from.id, secret]);
+    await query('UPDATE users SET mfa_enabled=true WHERE id=$1', [to.id]);
+    const moved = await call(from, 'POST', '/api/auth/owner/transfer', { targetUserId: to.id, code: authenticator.generate(secret) });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const { rows: [row] } = await query('SELECT role, permission_group_id AS g FROM users WHERE id=$1', [from.id]);
+    assert.deepEqual(row, { role: 'Admin', g: null });
+  });
+
+  await t.test('migration 134 revokes old keys that would outgrow their creator\'s group', async () => {
+    const sql = require('node:fs').readFileSync(require.resolve('../../src/providers/postgres/migrations/134_key_owner.sql'), 'utf8');
+    const custom = await group([['asset', 'read'], ['integration', 'manage'], ['integration', 'read']]);
+    const HELPDESK_GROUP = SYSTEM_GROUPS.HELPDESK;
+    const VIEWER_GROUP = SYSTEM_GROUPS.VIEWER;
+    let i = 0;
+    const old = async (groupId, role, createdBy) => {
+      i += 1;
+      const prefix = `itacm_rev${String(i).padStart(5, '0')}`;
+      const by = createdBy || (await login('Admin', { groupId })).email;
+      const { rows: [k] } = await query(
+        "INSERT INTO api_keys (name,key_prefix,key_hash,role,created_by) VALUES ('old',$1,'x',$2,$3) RETURNING id", [prefix, role, by]);
+      return { id: k.id, prefix };
+    };
+    const restricted = await old(custom, 'Helpdesk');
+    const nested = await old(null, 'Viewer', `apikey:${restricted.prefix}`);
+    const weaker = await old(VIEWER_GROUP, 'Helpdesk');
+    const manual = await old(custom, 'Viewer');
+    await query("UPDATE api_keys SET revoked_at='2020-01-01' WHERE id=$1", [manual.id]);
+    const plain = await old(null, 'Helpdesk');
+    const builtIn = await old(HELPDESK_GROUP, 'Helpdesk');
+    const adminGroup = await old(ADMIN_GROUP, 'Helpdesk');
+    await query(sql);
+
+    // A key made after the upgrade by somebody in a custom group.
+    const later = await login('Admin', { groupId: await group([['integration', 'manage'], ['integration', 'read']]) });
+    const { rows: [fresh] } = await query(
+      `INSERT INTO api_keys (name,key_prefix,key_hash,role,created_by,created_by_id)
+       VALUES ('new','itacm_new00001','x','Viewer',$1,$2) RETURNING id`, [later.email, later.id]);
+    await query(sql);
+
+    const listed = (await call(owner, 'GET', '/api/integrations/api-keys')).body.data;
+    const state = ({ id }) => { const k = listed.find((r) => r.id === id); return [!!k.revokedAt, k.revokedReason]; };
+    assert.deepEqual({
+      restricted: state(restricted), nested: state(nested), weaker: state(weaker), manual: state(manual),
+      plain: state(plain), builtIn: state(builtIn), adminGroup: state(adminGroup), fresh: state(fresh),
+    }, {
+      restricted: [true, 'creator_restricted'], nested: [true, 'creator_restricted'], weaker: [true, 'creator_restricted'], manual: [true, null],
+      plain: [false, null], builtIn: [false, null], adminGroup: [false, null], fresh: [false, null],
+    });
+    assert.equal(new Date(listed.find((r) => r.id === manual.id).revokedAt).getUTCFullYear(), 2020, 'an earlier revocation keeps its date');
+  });
 });
