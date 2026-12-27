@@ -44,6 +44,16 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   const inputDis = readOnly ? ' disabled' : '';
   const chkDis = readOnly ? ' disabled' : '';
 
+  // Shown only while TLS is off; an old connection already running in the clear
+  // arrives ticked, with the warning open.
+  function plainChoice(kind, on) {
+    return `<div class="form-field full" id="int-${kind}-plain-row">
+      <label><input type="checkbox" id="int-${kind}-plain" ${on ? 'checked' : ''}${chkDis}> ${esc(t('int.plain.allow'))}</label>
+      <span class="ob-hint">${esc(t('int.plain.hint'))}</span>
+      <p class="risk-note" role="alert"><span class="ms" aria-hidden="true">warning</span><span>${esc(t('int.plain.warn'))}</span></p>
+    </div>`;
+  }
+
   function secretLocked(label, hasValue) {
     if (!readOnly || !hasValue) return '';
     return `<div class="doc-locked" style="max-width:100%;margin-top:4px" title="${lockedTip}">
@@ -156,6 +166,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
             <label><input type="checkbox" id="int-notify-ho" ${notify.handoverCompleted ? 'checked' : ''}${chkDis}> Email on handover</label>
             <label title="Notify the requester and assignee on replies, status changes and assignment."><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> ${esc(t('ops.ticketMail'))}</label>
           </div>
+          ${plainChoice('smtp', smtp.allowPlain)}
           <div class="form-field full ops-mail">
             <label><input type="checkbox" id="int-hr-enable" ${notify.hrRequests !== false?'checked':''}${chkDis}> ${esc(t('ops.hrMail'))}</label>
             <label for="int-hr-to">${esc(t('ops.hrTeam'))}</label>
@@ -399,6 +410,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
             <input id="int-imap-authserv" value="${esc(inbound.authServId || '')}" placeholder="mx.google.com" autocomplete="off"${inputDis}>
             <span class="ob-hint">${esc(t('int.inbound.authservHint'))}</span></div>
           <div class="form-field"><label style="padding-top:26px"><input type="checkbox" id="int-imap-secure" ${inbound.secure !== false ? 'checked' : ''}${chkDis}> TLS (SSL)</label></div>
+          ${plainChoice('imap', inbound.allowPlain)}
           <div class="form-field full"><label><input type="checkbox" id="int-imap-enabled" ${inbound.enabled ? 'checked' : ''}${chkDis}> ${esc(t('int.inbound.enable'))}</label>
             <span class="ob-hint">${esc(t('int.inbound.enableHint'))}</span></div>
           <div class="form-field full">
@@ -1059,11 +1071,26 @@ GET /api/integrations/licenses/:id/sam
   }));
 
   // Email-to-ticket (IMAP)
+  // The unencrypted choice only means something without TLS. The tick is kept
+  // while hidden, so trying the TLS box does not change a working connection.
+  const allowPlain = (kind) => !$(`#int-${kind}-secure`, el)?.checked && !!$(`#int-${kind}-plain`, el)?.checked;
+  for (const kind of ['smtp', 'imap']) {
+    const row = $(`#int-${kind}-plain-row`, el);
+    if (!row) continue;
+    const sync = () => {
+      row.hidden = $(`#int-${kind}-secure`, el).checked
+        || $(`#int-${kind}-authmethod`, el).value === 'oauth2_delegated'; // the provider's own server, always encrypted
+      $('.risk-note', row).hidden = !$(`#int-${kind}-plain`, el).checked;
+    };
+    for (const id of ['secure', 'plain', 'authmethod']) $(`#int-${kind}-${id}`, el).addEventListener('change', sync);
+    sync();
+  }
   const imapBody = () => ({
     enabled: !!$('#int-imap-enabled', el)?.checked,
     host: $('#int-imap-host', el)?.value.trim() || '',
     port: Number($('#int-imap-port', el)?.value) || 993,
     secure: !!$('#int-imap-secure', el)?.checked,
+    allowPlain: allowPlain('imap'),
     user: $('#int-imap-user', el)?.value.trim() || '',
     pass: $('#int-imap-pass', el)?.value || '',
     folder: $('#int-imap-folder', el)?.value.trim() || 'INBOX',
@@ -1135,8 +1162,8 @@ GET /api/integrations/licenses/:id/sam
       const adopted = r.adopted
         ? t('int.inbound.pollAdopted').replace('{n}', r.adopted.existing).replace('{folder}', r.adopted.folder)
         : '';
-      toast(r.skipped ? (t('int.inbound.pollSkipped') + (r.reason ? ' (' + r.reason + ')' : '')) : (adopted || done),
-        r.skipped ? 'error' : 'success');
+      toast(r.busy ? t('int.inbound.busy') : r.skipped ? (t('int.inbound.pollSkipped') + (r.reason ? ' (' + r.reason + ')' : '')) : (adopted || done),
+        r.busy ? 'info' : r.skipped ? 'error' : 'success');
       if (r.adopted) Views.integrations(el); }
     catch (err) { toast(err.message, 'error'); }
     finally { btn.disabled = false; btn.textContent = label; }
@@ -1189,7 +1216,12 @@ GET /api/integrations/licenses/:id/sam
       if (s.includes('@')) return /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(s) ? s : '';
       return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(s) ? s : '';
     };
-    const reasonLabel = (s) => (s.reason === 'bulk'
+    // The server puts "failed: " in front of the cause.
+    const failure = (s) => [String(s.reason || '').replace(/^failed:\s*/, ''),
+      `${t('live.attempts')}: ${s.attempts || 1}`,
+      s.retryAt ? t('int.inbound.nextTry').replace('{time}', fmtDateTime(s.retryAt)) : t('int.inbound.noRetry')]
+      .filter(Boolean).join(' · ');
+    const reasonLabel = (s) => (s.status === 'failed' ? failure(s) : s.reason === 'bulk'
       ? t('int.inbound.reasonBulk') + (s.detail ? ' · ' + s.detail : '')
       : t('int.inbound.reasonBlocked'));
     openModal({
@@ -1244,9 +1276,9 @@ GET /api/integrations/licenses/:id/sam
                 <div style="flex:1;min-width:0">
                   <div style="word-break:break-all">${esc(s.from || '—')}</div>
                   <div class="cell-sub">${esc(s.subject || '')}</div>
-                  <div class="cell-sub">${esc(reasonLabel(s))} · ${esc(new Date(s.at).toLocaleString())}</div>
+                  <div class="cell-sub">${s.status === 'failed' ? `<span class="pill pill-rose">${esc(t('live.failed'))}</span> ` : ''}${esc(reasonLabel(s))} · ${esc(fmtDateTime(s.at))}</div>
                 </div>
-                ${s.messageId ? `<button type="button" class="btn btn-sm btn-outline" data-release="${esc(s.messageId)}">${esc(t('int.inbound.release'))}</button>` : ''}
+                ${s.messageId ? `<button type="button" class="btn btn-sm btn-outline" data-release="${esc(s.messageId)}">${esc(t(s.status === 'failed' ? 'ops.retry' : 'int.inbound.release'))}</button>` : ''}
                 ${blocked || !norm(s.from) ? '' : `<button type="button" class="btn btn-sm btn-outline" data-block="${esc(norm(s.from))}">${esc(t('int.inbound.blockThis'))}</button>`}
               </div>`;
             }).join('')
@@ -1322,10 +1354,12 @@ GET /api/integrations/licenses/:id/sam
       let host = $('#int-smtp-host', el).value.trim();
       let port = Number($('#int-smtp-port', el).value) || 587;
       let secure = $('#int-smtp-secure', el).checked;
+      let plain = allowPlain('smtp');
       // iCloud: Docker/NAT often cannot open 465 — force Apple's documented STARTTLS setup.
       if (/^smtp\.mail\.me\.com$/i.test(host) && (port === 465 || secure)) {
         port = 587;
         secure = false;
+        plain = false;
         $('#int-smtp-port', el).value = '587';
         $('#int-smtp-secure', el).checked = false;
       }
@@ -1339,6 +1373,7 @@ GET /api/integrations/licenses/:id/sam
             pass: $('#int-smtp-pass', el).value,
             from: $('#int-smtp-from', el).value.trim(),
             secure,
+            allowPlain: plain,
             authMethod: $('#int-smtp-authmethod', el)?.value || 'password',
             oauthTenant: $('#int-smtp-oauth-tenant', el)?.value.trim() || '',
             oauthClientId: $('#int-smtp-oauth-client', el)?.value.trim() || '',
@@ -1379,11 +1414,11 @@ GET /api/integrations/licenses/:id/sam
         try{
           const list=await api('/me/mail-history');
           if(!ov.isConnected||request!==seq)return;
-          box.innerHTML=list.filter(x=>filter.value==='all'||x.state===filter.value).map((x)=>`<div class="vf-row">
+          box.innerHTML=list.filter(x=>filter.value==='all'||x.state===filter.value).map((x)=>{const why=mailReason(x.error),partial=x.state==='sent'&&x.error;return `<div class="vf-row">
             <div><strong>${esc(x.topic.replaceAll('_',' '))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · #${esc((x.recipient||x.id).slice(0,8))}</small>
-            ${x.error?`<small>${esc(x.error)}</small>`:''}</div>
-            <div><span class="pill pill-${x.state==='sent'?'emerald':x.state==='failed'?'rose':'amber'}">${esc(t('live.'+x.state))}</span>
-            ${x.retry?`<button class="btn btn-outline btn-sm" data-retry="${x.id}" data-recipient="${x.recipient||''}" data-topic="${esc(x.topic)}">${esc(t('ops.retry'))}</button>`:''}</div></div>`).join('')||`<p>${esc(t('common.noResults'))}</p>`;
+            ${why.text?`<small class="mail-why"><span class="ms ms-sm" aria-hidden="true">${why.icon}</span><span>${esc(why.text)}</span></small>`:''}</div>
+            <div><span class="pill pill-${x.state==='sent'&&!partial?'emerald':x.state==='failed'&&!why.unconfirmed?'rose':'amber'}">${esc(t(why.unconfirmed?'mail.unconfirmed':'live.'+x.state))}</span>
+            ${x.retry?`<button class="btn btn-outline btn-sm" data-retry="${x.id}" data-recipient="${x.recipient||''}" data-topic="${esc(x.topic)}">${esc(t('ops.retry'))}</button>`:''}</div></div>`;}).join('')||`<p>${esc(t('common.noResults'))}</p>`;
         }catch(e){toast(e.message,'error');}
       }
       filter.onchange=load;ov.querySelector('[data-refresh]').onclick=load;
@@ -1405,9 +1440,11 @@ GET /api/integrations/licenses/:id/sam
       let host = $('#int-smtp-host', el).value.trim();
       let port = Number($('#int-smtp-port', el).value) || 587;
       let secure = $('#int-smtp-secure', el).checked;
+      let plain = allowPlain('smtp');
       if (/^smtp\.mail\.me\.com$/i.test(host) && (port === 465 || secure)) {
         port = 587;
         secure = false;
+        plain = false;
         $('#int-smtp-port', el).value = '587';
         $('#int-smtp-secure', el).checked = false;
       }
@@ -1421,6 +1458,7 @@ GET /api/integrations/licenses/:id/sam
             pass: $('#int-smtp-pass', el).value,
             from: $('#int-smtp-from', el).value.trim(),
             secure,
+            allowPlain: plain,
             authMethod: $('#int-smtp-authmethod', el)?.value || 'password',
             oauthTenant: $('#int-smtp-oauth-tenant', el)?.value.trim() || '',
             oauthClientId: $('#int-smtp-oauth-client', el)?.value.trim() || '',

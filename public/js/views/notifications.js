@@ -12,6 +12,7 @@ function notificationTitle(n) {
   }
   const [prefix, state] = title.split(' · ');
   if (n.type === 'ticket_assigned') return prefix.split(' ')[0] + ' · ' + t('ops.assigned');
+  if (n.type === 'ticket_mail_failed') return mailFailedTitle(title);
   if (n.type === 'ticket_status' && state) return prefix + ' · ' + tkStatusLabel(state);
   if (n.type === 'hr_request') return 'HR · ' + t(title.endsWith('Offboarding') ? 'ops.offboard' : 'ops.onboard');
   if (n.type === 'hr_status' && ['acknowledged', 'cancelled'].includes(state)) return 'HR · ' + t('ops.' + state);
