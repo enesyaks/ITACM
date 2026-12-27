@@ -67,7 +67,7 @@ test('outgoing mail queue', db.skipReason ? { skip: db.skipReason } : {}, async 
   const tickets = require('../../src/providers/postgres/ticketService');
   const docs = require('../../src/providers/postgres/documentService');
 
-  const smtp = { host: '127.0.0.1', port: relay.server.address().port, secure: false, user: 'desk', pass: 'secret', from: 'desk@itacm.test' };
+  const smtp = { host: '127.0.0.1', port: relay.server.address().port, secure: false, allowPlain: true, user: 'desk', pass: 'secret', from: 'desk@itacm.test' };
   const notify = { enabled: true, to: ['ops@itacm.test'], ticketUpdates: true, ticketAck: true, ackUnknownSenders: false };
   await mail.saveMailConfig({ smtp, notify });
   const { rows: [owner] } = await query("SELECT id, username, email, role FROM users WHERE role='Owner' LIMIT 1");

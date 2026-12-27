@@ -119,7 +119,7 @@ test('outgoing mail: replies, access and manual retry', db.skipReason ? { skip: 
   const actor = { ...owner, uid: owner.id };
   const employee = await db.makeEmployee({ email: ali, status: 'Active' });
   await notify.saveMailConfig({
-    smtp: { host: '127.0.0.1', port, secure: false, user: 'desk', pass: 'secret', from: 'desk@itacm.test' },
+    smtp: { host: '127.0.0.1', port, secure: false, allowPlain: true, user: 'desk', pass: 'secret', from: 'desk@itacm.test' },
     notify: { enabled: true, to: ['ops@itacm.test'], ticketUpdates: true, ticketAck: true, ackUnknownSenders: false },
   });
 
