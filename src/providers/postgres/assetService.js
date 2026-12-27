@@ -622,11 +622,12 @@ async function createAsset(body, itUser) {
 }
 
 /**
- * @param {{sync?: boolean}} [opts] sync: the caller is an inventory feed, not a
- * person. It never moves a device that is with someone or in repair, and the
- * specs it did not report are kept.
+ * @param {{sync?: boolean, holdScrap?: boolean}} [opts] sync: the caller is an
+ * inventory feed, not a person. It never moves a device that is with someone or in
+ * repair, and the specs it did not report are kept. holdScrap: scrapping needs
+ * approval, which a feed cannot ask for, so its "Scrap" leaves the status alone.
  */
-async function updateAsset(assetId, body, itUser, { sync = false } = {}) {
+async function updateAsset(assetId, body, itUser, { sync = false, holdScrap = false } = {}) {
   if (!isUuid(assetId)) throw HttpError.notFound(`Asset ${assetId} not found`);
   const data = sanitize(body, { partial: true });
   const licenseIds = data._licenseIds;
@@ -650,7 +651,7 @@ async function updateAsset(assetId, body, itUser, { sync = false } = {}) {
     if (!current) throw HttpError.notFound(`Asset ${assetId} not found`);
 
     if (sync) {
-      if (['Assigned', 'In Repair'].includes(current.status)) delete data.status;
+      if (['Assigned', 'In Repair'].includes(current.status) || (holdScrap && data.status === 'Scrap')) delete data.status;
       if (data.specs !== undefined) {
         const sent = Object.entries(JSON.parse(data.specs)).filter(([, v]) => v !== null);
         data.specs = JSON.stringify({ ...(current.specs || {}), ...Object.fromEntries(sent) });

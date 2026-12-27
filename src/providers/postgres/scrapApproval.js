@@ -6,7 +6,7 @@
  */
 'use strict';
 
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
 const { isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 const approvalService = require('./approvalService');
@@ -29,6 +29,7 @@ async function requestScrap(asset, user, { note, sale, repair } = {}) {
 
   const ap = await approvalService.createRequest({
     type: 'asset_scrap',
+    prepare: !!repair,
     requesterEmployeeId,
     requesterName: (user && (user.username || user.email)) || null,
     payload: {
@@ -44,7 +45,37 @@ async function requestScrap(asset, user, { note, sale, repair } = {}) {
     resourceRef: asset.id,
     summary: `Scrap ${asset.asset_tag}`,
   });
-  return ap.required ? { pendingApproval: true, request: ap.request } : null;
+  if (!ap.required) return null;
+  if (!repair) return { pendingApproval: true, request: ap.request };
+
+  // Same locks, same order as closeRepair(): the repair cannot be closed while its
+  // request is being filed, nor two requests be filed for it at once.
+  const request = await withTransaction(async (t) => {
+    const log = await t.query(
+      'SELECT 1 FROM maintenance_logs WHERE id = $1 AND return_date IS NULL FOR UPDATE', [repair.logId]
+    );
+    const { rows: [now] } = await t.query(
+      'SELECT status, current_employee_id FROM assets WHERE id = $1 FOR UPDATE', [asset.id]
+    );
+    if (!log.rowCount || !now || now.status !== asset.status || now.current_employee_id !== asset.current_employee_id) {
+      throw HttpError.conflict('The repair changed — reload and try again');
+    }
+    const pending = await t.query(
+      `SELECT 1 FROM approval_requests
+        WHERE type IN ('asset_sale', 'asset_scrap') AND resource_ref = $1 AND status = 'pending'`,
+      [asset.id]
+    );
+    if (pending.rowCount) throw HttpError.conflict('Disposal approval already pending');
+    return ap.insert(t.query.bind(t));
+  });
+  await approvalService.announceStep(request);
+  return { pendingApproval: true, request };
+}
+
+/** Does the scrap policy ask for sign-off at all? */
+async function scrapNeedsApproval() {
+  const { enabled, policy } = await approvalService.getConfig();
+  return !!(enabled && Array.isArray(policy.asset_scrap) && policy.asset_scrap.length);
 }
 
 /**
@@ -60,16 +91,10 @@ async function requestRepairScrap(logId, { cost, resolutionNote } = {}, user) {
     [logId]
   );
   if (!asset) return null; // closeRepair() explains what is wrong
-  const { rowCount } = await query(
-    `SELECT 1 FROM approval_requests
-      WHERE type IN ('asset_sale', 'asset_scrap') AND resource_ref = $1 AND status = 'pending'`,
-    [asset.id]
-  );
-  if (rowCount) throw HttpError.conflict('Disposal approval already pending');
   return requestScrap(asset, user, {
     note: resolutionNote,
     repair: { logId, cost, resolutionNote },
   });
 }
 
-module.exports = { requestScrap, requestRepairScrap };
+module.exports = { requestScrap, requestRepairScrap, scrapNeedsApproval };

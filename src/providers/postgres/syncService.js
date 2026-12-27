@@ -8,6 +8,7 @@ const { isUuid } = require('./rowMapper');
 const employeeService = require('./employeeService');
 const assetService = require('./assetService');
 const settingsService = require('./settingsService');
+const { scrapNeedsApproval } = require('./scrapApproval');
 
 async function syncEmployees(items = []) {
   if (!Array.isArray(items)) throw HttpError.badRequest('items must be an array');
@@ -45,10 +46,15 @@ async function syncEmployees(items = []) {
   return result;
 }
 
+/**
+ * `statusKept` lists rows whose status was not applied: the device is with someone,
+ * in repair, or scrapping it needs approval. Their other fields are updated.
+ */
 async function syncAssets(items = [], actor) {
   if (!Array.isArray(items)) throw HttpError.badRequest('items must be an array');
   const settings = await settingsService.getSettings();
-  const result = { created: 0, updated: 0, errors: [] };
+  const holdScrap = await scrapNeedsApproval();
+  const result = { created: 0, updated: 0, statusKept: [], errors: [] };
   for (let i = 0; i < Math.min(items.length, 2000); i++) {
     const row = items[i] || {};
     try {
@@ -84,7 +90,10 @@ async function syncAssets(items = [], actor) {
       }
       if (id) {
         if (Object.values(payload).some((v) => v !== undefined)) {
-          await assetService.updateAsset(id, payload, actor, { sync: true });
+          const saved = await assetService.updateAsset(id, payload, actor, { sync: true, holdScrap });
+          if (payload.status && saved.status !== payload.status) {
+            result.statusKept.push({ index: i, assetTag: saved.assetTag, status: saved.status });
+          }
         }
         result.updated++;
       } else {

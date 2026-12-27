@@ -107,11 +107,73 @@ test('repair, offboarding and sync together', db.skipReason ? { skip: db.skipRea
   await t.test('an approval for a repair that has since closed changes nothing', async () => {
     const { asset, log } = await inRepair();
     const sent = await closeAsScrap(log);
-    await repairs.closeRepair(log.id, {}, actor);
+    // Not possible through the app any more; the request must still be harmless.
+    await query('UPDATE maintenance_logs SET return_date=now() WHERE id=$1', [log.id]);
+    await query("UPDATE assets SET status='In Stock' WHERE id=$1", [asset.id]);
     await repairs.sendToRepair({ assetId: asset.id, serviceCompany: 'Servis', issueDescription: 'Tekrar' }, actor);
     const decided = await call(boss, 'POST', `/api/me/approvals/${sent.body.data.request.id}/decide`, { decision: 'approved' });
     assert.equal(decided.status, 409);
     assert.equal((await row(asset.id)).status, 'In Repair');
+  });
+
+  await t.test('a repair cannot be closed while its scrap approval is pending', async () => {
+    const person = await db.makeEmployee();
+    const { asset, log } = await inRepair(person);
+    const sent = await closeAsScrap(log);
+    assert.equal(sent.status, 202);
+    const close = () => call(desk, 'PUT', `/api/maintenance/${log.id}/close`, { scrap: false });
+    assert.equal((await close()).status, 409);
+    await policy(false); // switching the policy off does not settle an open request
+    assert.equal((await closeAsScrap(log)).status, 409);
+    await policy(true);
+    assert.deepEqual(await row(asset.id), { status: 'In Repair', holder: person.id });
+
+    const decided = await call(boss, 'POST', `/api/me/approvals/${sent.body.data.request.id}/decide`, { decision: 'rejected', note: 'Onarılabilir' });
+    assert.equal(decided.status, 200, JSON.stringify(decided.body));
+    assert.equal((await close()).status, 200);
+    assert.deepEqual(await row(asset.id), { status: 'Assigned', holder: person.id });
+  });
+
+  await t.test('a scrap request opened before the repair does not block closing it', async () => {
+    const asset = await db.makeAsset();
+    assert.equal((await call(desk, 'PUT', `/api/assets/${asset.id}`, { status: 'Scrap' })).status, 202);
+    const log = await repairs.sendToRepair({ assetId: asset.id, serviceCompany: 'Servis', issueDescription: 'Ekran' }, actor);
+    assert.equal((await repairs.closeRepair(log.id, {}, actor)).status, 'In Stock');
+  });
+
+  await t.test('filing a scrap and closing the repair at once: exactly one wins', async () => {
+    for (let i = 0; i < 8; i += 1) {
+      const { asset, log } = await inRepair();
+      const [scrap, close] = await Promise.all([
+        closeAsScrap(log), call(desk, 'PUT', `/api/maintenance/${log.id}/close`, {}),
+      ]);
+      const pending = (await query(
+        "SELECT 1 FROM approval_requests WHERE resource_ref=$1 AND status='pending'", [asset.id])).rowCount;
+      const { closed } = await logRow(log.id);
+      assert.equal(pending + Number(closed), 1, `scrap ${scrap.status}, close ${close.status}`);
+    }
+  });
+
+  await t.test('two scrap reports at once open one request', async () => {
+    const { asset, log } = await inRepair();
+    const answers = await Promise.all([closeAsScrap(log), closeAsScrap(log)]);
+    assert.deepEqual(answers.map((a) => a.status).sort(), [202, 409]);
+    assert.equal((await query('SELECT 1 FROM approval_requests WHERE resource_ref=$1', [asset.id])).rowCount, 1);
+  });
+
+  await t.test('sync cannot scrap around the approval policy', async () => {
+    const asset = await db.makeAsset();
+    const feed = [{ assetTag: asset.asset_tag, status: 'Scrap', location: 'Depo 2' }];
+    const held = await sync.syncAssets(feed, actor);
+    assert.deepEqual([held.updated, held.errors], [1, []]);
+    assert.deepEqual(held.statusKept, [{ index: 0, assetTag: asset.asset_tag, status: 'In Stock' }]);
+    const { rows: [now] } = await query('SELECT status, location FROM assets WHERE id=$1', [asset.id]);
+    assert.deepEqual(now, { status: 'In Stock', location: 'Depo 2' });
+
+    await policy(false);
+    const applied = await sync.syncAssets(feed, actor);
+    assert.deepEqual([applied.statusKept, (await row(asset.id)).status], [[], 'Scrap']);
+    await policy(true);
   });
 
   await t.test('the device screen cannot open a scrap request for a device in repair', async () => {

@@ -71,6 +71,19 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
     const assetRes = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [log.asset_id]);
     if (!assetRes.rows[0]) throw HttpError.notFound(`Asset ${log.asset_id} not found`);
 
+    // "Beyond repair" was already reported and is being decided. Closing it now, with
+    // any outcome, would leave the approver deciding on a repair that is over. The
+    // second test covers requests opened from the device screen before that was refused.
+    const pending = await t.query(
+      `SELECT 1 FROM approval_requests
+        WHERE type = 'asset_scrap' AND status = 'pending' AND resource_ref = $1
+          AND (payload->'repair'->>'logId' = $2 OR payload->'saleSnapshot'->>'status' = 'In Repair')`,
+      [String(log.asset_id), String(logId)]
+    );
+    if (pending.rowCount) {
+      throw HttpError.conflict('A scrap approval is pending for this repair — it must be decided or withdrawn first');
+    }
+
     // Older versions could open repairs on sold or reserved assets. Never
     // silently turn those or a stale repair into available inventory.
     if (assetRes.rows[0].status !== 'In Repair' || !REPAIRABLE.has(log.previous_status)) {
