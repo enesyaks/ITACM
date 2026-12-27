@@ -588,7 +588,7 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   // Read after the rules and the approval chain have run, so the receipt quotes
   // the priority the ticket actually ended up with.
   if (final.assigneeUserId) notifyUpdate({
-    id, number, subject, newAssigneeId: final.assigneeUserId, actorName: a.name, actorEmail: a.email,
+    id, number, subject, newAssigneeId: final.assigneeUserId, actorName: a.name, actorEmail: a.email, actorId: a.id,
     receiptEmail: requester?.email || senderEmail,
   });
   ackRequester(final, { requesterEmail: (requester && requester.email) || '', senderEmail });
@@ -631,6 +631,7 @@ function ackRequester(ticket, { requesterEmail, senderEmail }) {
       subject: ticket.subject,
       requesterName: ticket.requesterName || target.to,
       priority: ticket.priority,
+      audience: { kind: 'requester', ticketId: ticket.id },
     });
   })().catch(() => {});
 }
@@ -1560,7 +1561,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
     }
     audit('ticket.update', `Updated ${cur.number}`, a, id, cur.number);
     if (statusTo || newAssigneeId) {
-      plan = { id, number: cur.number, subject: cur.subject, actorName: a.name, actorEmail: a.email,
+      plan = { id, number: cur.number, subject: cur.subject, actorName: a.name, actorEmail: a.email, actorId: a.id,
         requesterEmployeeId: cur.requester_employee_id, creatorId: cur.created_by, statusTo, newAssigneeId };
     }
     if (statusTo && TERMINAL.has(statusTo)) {
@@ -1620,7 +1621,7 @@ async function closeLinked(masterId, { status, number }, a) {
     for (const child of rows) {
       await logActivity(child.id, a, 'status', `${status} — with ${number}`);
       notifyUpdate({
-        id: child.id, number: child.number, subject: child.subject, actorName: a.name, actorEmail: a.email,
+        id: child.id, number: child.number, subject: child.subject, actorName: a.name, actorEmail: a.email, actorId: a.id,
         requesterEmployeeId: child.requesterEmployeeId, statusTo: status, newAssigneeId: null,
       });
     }
@@ -1657,7 +1658,7 @@ async function addComment(id, body, user, { ownEmployeeId = null } = {}) {
     await query('UPDATE tickets SET first_response_at = COALESCE(first_response_at, now()), updated_at = now() WHERE id = $1', [id]);
   }
   notifyComment({
-    id, commentId, requesterReply: !!ownEmployeeId, internal, snippet: text.slice(0, 200), body: text,
+    id, commentId, requesterReply: !!ownEmployeeId, internal, snippet: text.slice(0, 200), body: text, authorId: a.id,
     actorName: a.name, actorEmail: a.email,
     // The client posts the comment first and uploads its files afterwards (it
     // needs the comment's id to link them to). So at this moment the comment has
@@ -1953,11 +1954,15 @@ async function sweepSlaBreaches() {
     }
   }
   if(breached.size && (await getSlaConfig()).escalateToAdmins){
+    const { userMayReadTickets } = require('./mailAudience');
+    const { rows: admins } = await query("SELECT id FROM users WHERE status='Active' AND role IN ('Owner','Admin')");
+    const readers = [];
+    for (const u of admins) if (await userMayReadTickets(u.id)) readers.push(u.id);
     await query(`INSERT INTO notifications(user_id,type,title,body,link)
       SELECT u.id,'sla','SLA · '||t.number,t.subject,'#/tickets?open='||t.id
       FROM users u CROSS JOIN tickets t WHERE t.id=ANY($1::uuid[])
-      AND u.status='Active' AND u.role IN ('Owner','Admin') AND u.id IS DISTINCT FROM t.assignee_user_id`,
-      [[...breached.keys()]]);
+      AND u.id=ANY($2::uuid[]) AND u.id IS DISTINCT FROM t.assignee_user_id`,
+      [[...breached.keys()], readers]);
   }
   for (const tk of breached.values()) escalateBreach(tk); // fire-and-forget notifications
   return flagged;
@@ -1981,12 +1986,16 @@ function escalateBreach(tk) {
     const svc = require('./notificationService');
     let to = null;
     let assigneeName = null;
-    if (tk.assigneeUserId) {
+    let audience = { kind: 'readers', resource: 'ticket' };
+    // An assignee who can no longer open the ticket counts as nobody assigned.
+    if (await require('./mailAudience').userMayReadTickets(tk.assigneeUserId)) {
       const r = await query('SELECT email, username FROM users WHERE id = $1', [tk.assigneeUserId]);
       to = (r.rows[0] && r.rows[0].email) || null;
       assigneeName = (r.rows[0] && r.rows[0].username) || null;
+      audience = { kind: 'user', userId: tk.assigneeUserId };
     }
     if (!to) {
+      audience = { kind: 'readers', resource: 'ticket' };
       const cfg = await svc.getMailConfig();
       to = (cfg.notify && cfg.notify.to && cfg.notify.to.length) ? cfg.notify.to : null;
     }
@@ -2004,6 +2013,7 @@ function escalateBreach(tk) {
       overdueBy: overdueSince(tk.dueAt),
       priority: tk.priority,
       assigneeName,
+      audience,
     });
     // Recorded AFTER the attempt and from its result. Writing "Notified <x>"
     // before sending logged a delivery that never happened whenever SMTP was
@@ -2011,7 +2021,7 @@ function escalateBreach(tk) {
     const who = Array.isArray(to) ? to.join(', ') : to;
     await note(tk.id, res && res.skipped
       ? `SLA breach mail not sent (${res.reason}) — would have gone to ${who}`
-      : `SLA breach mail sent to ${who}`);
+      : `SLA breach mail ${res && res.queued ? 'delayed, it will be retried' : 'sent'} — to ${who}`);
   })().catch(() => {});
 }
 
@@ -2024,6 +2034,41 @@ function note(ticketId, detail) {
 
 /* --------------------------- email notifications --------------------------- */
 
+/**
+ * Record on the ticket what became of a mail to its requester, and tell the
+ * technician who wrote it when nobody received it. Staff-only: the activity list
+ * is not part of the requester's view.
+ */
+async function mailOutcome({ ticketId, to, authorId, topic, state, reason }) {
+  const what = { reply: 'Reply', resolution: 'Resolution notice' }[topic] || 'Notice';
+  const detail = {
+    delivered: `${what} delivered to ${to}`,
+    queued: `${what} to ${to} is delayed and will be retried (${reason})`,
+    failed: `${what} was NOT delivered to ${to || 'the requester'} (${reason})`,
+  }[state];
+  await logActivity(ticketId, { name: 'system' }, 'mail_' + state, detail.slice(0, 500));
+  if (state !== 'failed' || !authorId) return;
+  if (!await require('./mailAudience').userMayReadTickets(authorId)) return;
+  const { rows: [tk] } = await query('SELECT number, subject FROM tickets WHERE id = $1', [ticketId]);
+  if (tk) await require('./inappService').create({
+    userId: authorId, type: 'ticket_mail_failed', title: `${tk.number} · ${what} not delivered`,
+    body: tk.subject, link: '#/tickets?open=' + ticketId,
+  });
+}
+
+/**
+ * Send a mail the requester is waiting for, and leave a trace when it does not
+ * arrive. Mail that is switched off is only worth a line when the requester has
+ * no other way to read the answer, i.e. no employee record and so no portal.
+ */
+async function sendToRequester(send, { ticketId, to, authorId, topic, outsider }) {
+  const res = await send({ to, authorId, audience: { kind: 'requester', ticketId } });
+  if (res && res.queued) await mailOutcome({ ticketId, to, topic, state: 'queued', reason: res.code });
+  else if (res && res.skipped && (res.failed || outsider)) {
+    await mailOutcome({ ticketId, to, authorId, topic, state: 'failed', reason: res.reason });
+  }
+}
+
 async function partyEmails({ requesterEmployeeId, assigneeUserId }) {
   const out = { requesterEmail: null, assigneeEmail: null };
   if (requesterEmployeeId) {
@@ -2032,8 +2077,9 @@ async function partyEmails({ requesterEmployeeId, assigneeUserId }) {
   }
   if (assigneeUserId) {
     const r = await query("SELECT email FROM users WHERE id = $1 AND status = 'Active'", [assigneeUserId]);
-    out.activeAssignee = !!r.rows[0];
-    out.assigneeEmail = (r.rows[0] && r.rows[0].email) || null;
+    // Being assigned is not access: a role taken away since ends the notices.
+    out.activeAssignee = !!r.rows[0] && await require('./mailAudience').userMayReadTickets(assigneeUserId);
+    out.assigneeEmail = (out.activeAssignee && r.rows[0].email) || null;
   }
   return out;
 }
@@ -2059,14 +2105,14 @@ function isSelf(address, actorEmail) {
 }
 
 async function notifyCreator(plan, requesterEmail, link) {
-  const { rows: [creator] } = await query(`SELECT id AS uid, email, role, permission_group_id AS "permissionGroupId"
+  const { rows: [creator] } = await query(`SELECT id AS uid, email
     FROM users WHERE id=$1 AND status='Active' AND role IN ('Owner','Admin','Helpdesk')`, [plan.creatorId]);
   if (!creator || isSelf(creator.email, requesterEmail) || isSelf(creator.email, plan.actorEmail)) return;
-  if (!await require('./permissionService').checkPermission(creator, 'ticket', 'read')) return;
+  if (!await require('./mailAudience').userMayReadTickets(creator.uid)) return;
   await require('./inappService').create({ userId: creator.uid, type:'ticket_status',
     title: plan.number + ' · ' + plan.statusTo, link });
   mail({to: creator.email, ticketId: plan.id, ticketNumber: plan.number, subject:plan.subject,
-    event: plan.statusTo, actorName: plan.actorName});
+    event: plan.statusTo, actorName: plan.actorName, audience: { kind: 'user', userId: creator.uid }});
 }
 
 // Notify after an update (status change → requester; new assignee → assignee).
@@ -2090,7 +2136,7 @@ function notifyUpdate(plan) {
         title: plan.number + ' · assigned to you', body: plan.subject, link,
       }).catch(() => {});
       if (p.assigneeEmail && !(finalStatus && sameRecipient) && !isSelf(p.assigneeEmail, plan.receiptEmail)) {
-        mail({ to: p.assigneeEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'assigned to you', actorName: plan.actorName });
+        mail({ to: p.assigneeEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'assigned to you', actorName: plan.actorName, audience: { kind: 'user', userId: plan.newAssigneeId } });
       }
     }
     // A staff creator who opened a ticket for somebody else gets the outcome,
@@ -2108,7 +2154,14 @@ function notifyUpdate(plan) {
     // Two are worth their inbox: resolved (here is the answer — and the only
     // moment they will rate it) and cancelled (this is not being done, and
     // nobody should be left waiting for it).
-    if (plan.statusTo === 'resolved' && p.requesterEmail) {
+    //
+    // Somebody who only exists as the address they wrote from has no portal, so
+    // the resolution goes there. A cancellation does not: it is how a desk
+    // disposes of mail it never wanted, and that sender should hear nothing.
+    const outsider = !plan.requesterEmployeeId;
+    const answerTo = outsider && plan.statusTo === 'resolved'
+      ? await require('./mailAudience').ticketRequesterEmail(plan.id) : p.requesterEmail;
+    if (plan.statusTo === 'resolved' && answerTo && !isSelf(answerTo, plan.actorEmail)) {
       const svc = require('./notificationService');
       const token = await ensureCsatToken(plan.id);
       const meta = (await query(
@@ -2116,12 +2169,12 @@ function notifyUpdate(plan) {
            FROM tickets t LEFT JOIN employees re ON re.id = t.requester_employee_id
           WHERE t.id = $1`, [plan.id]
       ).catch(() => ({ rows: [] }))).rows[0] || {};
-      svc.sendTicketResolved({
-        to: p.requesterEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject,
+      sendToRequester((x) => svc.sendTicketResolved({
+        ...x, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject,
         resolutionNote: meta.note, requesterName: meta.name, actorName: plan.actorName, csatToken: token,
-      }).catch(() => {});
+      }), { ticketId: plan.id, to: answerTo, authorId: plan.actorId, topic: 'resolution', outsider }).catch(() => {});
     } else if (plan.statusTo === 'cancelled' && p.requesterEmail) {
-      mail({ to: p.requesterEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'cancelled', actorName: plan.actorName });
+      mail({ to: p.requesterEmail, ticketId: plan.id, ticketNumber: plan.number, subject: plan.subject, event: 'cancelled', actorName: plan.actorName, audience: { kind: 'requester', ticketId: plan.id } });
     }
   })().catch(() => {});
 }
@@ -2163,7 +2216,7 @@ function notifyInboundReply({id,actorName,actorEmail,body}) {
   notifyComment({id,actorName,actorEmail,snippet:body.slice(0,200),requesterReply:true});
 }
 
-function notifyComment({ id, commentId, requesterReply, internal, snippet, body, actorName, actorEmail, attachmentCount = 0 }) {
+function notifyComment({ id, commentId, requesterReply, internal, snippet, body, actorName, actorEmail, authorId, attachmentCount = 0 }) {
   if (internal) return; // internal notes never leave the building
   (async () => {
     const meta = (await query(
@@ -2171,6 +2224,8 @@ function notifyComment({ id, commentId, requesterReply, internal, snippet, body,
     )).rows[0];
     if (!meta) return;
     const p = await partyEmails(meta);
+    const outsider = !meta.requesterEmployeeId;
+    if (outsider) p.requesterEmail = await require('./mailAudience').ticketRequesterEmail(id);
     if (requesterReply ? isSelf(p.assigneeEmail, actorEmail) : isSelf(p.requesterEmail, actorEmail)) return;
     const inapp = require('./inappService');
     if (!requesterReply) {
@@ -2187,15 +2242,16 @@ function notifyComment({ id, commentId, requesterReply, internal, snippet, body,
       if (p.requesterEmail) {
         const files = attachmentCount ? await awaitCommentFiles(id, commentId, attachmentCount) : [];
         try {
-          require('./notificationService').sendTicketReply({
-            to: p.requesterEmail, ticketId: id, ticketNumber: meta.number, subject: meta.subject,
+          sendToRequester((x) => require('./notificationService').sendTicketReply({
+            ...x, ticketId: id, ticketNumber: meta.number, subject: meta.subject,
             replyText: body || snippet || '', actorName, files,
-          }).catch(() => {});
+          }), { ticketId: id, to: p.requesterEmail, authorId, topic: 'reply', outsider }).catch(() => {});
         } catch { /* ignore */ }
       }
     } else {
       // Requester reply → notify the assignee (email + in-app bell).
-      if (p.assigneeEmail) mail({ to: p.assigneeEmail, ticketId: id, ticketNumber: meta.number, subject: meta.subject, event: 'the requester replied', actorName, snippet });
+      if (p.assigneeEmail) mail({ to: p.assigneeEmail, ticketId: id, ticketNumber: meta.number, subject: meta.subject, event: 'the requester replied', actorName, snippet,
+        audience: { kind: 'user', userId: meta.assigneeUserId } });
       if (meta.assigneeUserId && p.activeAssignee) {
         inapp.create({
           userId: meta.assigneeUserId,
@@ -2220,7 +2276,7 @@ function audit(action, summary, a, entityId, label) {
 }
 
 module.exports = {
-  notifyInboundReply, taskCalendar, changeTask, recordRoutedStep, createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
+  mailOutcome, notifyInboundReply, taskCalendar, changeTask, recordRoutedStep, createTicket, getTicket, listTickets, updateTicket, addComment, sendToApproval,
   createMyTicket, listMyTickets, getMyTicket, addMyComment, submitMyCsat,
   onRequestApproved, onRequestRejected, onRequestWithdrawn, closeForProblem,
   sweepSlaBreaches, SLA_TARGETS, stats, report, agentReport, slaDetail, getSlaConfig, saveSlaConfig, categories,
