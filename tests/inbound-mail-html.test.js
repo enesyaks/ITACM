@@ -66,3 +66,100 @@ test('unterminated tag does not hang or leak markup', () => {
   const text = htmlToText('<p>before<div style="');
   assert.equal(text, 'before');
 });
+
+test('comments never reach the text', () => {
+  for (const [html, want] of [
+    ['a<!-- gizli -->b', 'ab'],
+    ['a<!-- x > y <b>gizli</b> -->b', 'ab'],
+    ['a<!-- "tek tırnak\' -->b', 'ab'],
+    ['a<!---->b', 'ab'],
+    ['a<!-->b', 'ab'],
+    ['a<!--->b', 'ab'],
+    ['a<!-- gizli --!>b', 'ab'],
+    ['a<!-- <!-- iç --> b', 'a b'],
+    ['a<!doctype html>b<?xml version="1.0"?>c', 'abc'],
+  ]) assert.equal(htmlToText(html), want, html);
+});
+
+test('Outlook conditional blocks: hidden ones go, visible ones stay', () => {
+  const officeSettings = '<!--[if gte mso 9]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96'
+    + '</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->';
+  assert.equal(htmlToText(`<head>${officeSettings}</head><p>Merhaba</p>`), 'Merhaba');
+  assert.equal(htmlToText('<!--[if mso]><table><tr><td>Outlook</td></tr></table><![endif]--><p>Metin</p>'), 'Metin');
+  assert.equal(htmlToText('<![if !mso]><p>Görünür</p><![endif]>'), 'Görünür');
+  assert.equal(htmlToText('<!--[if !mso]><!--><p>Görünür</p><!--<![endif]-->'), 'Görünür');
+});
+
+test('a > inside a quoted attribute does not end the tag', () => {
+  for (const html of [
+    '<p title="a>b">Metin</p>',
+    "<p title='a>b'>Metin</p>",
+    '<p title = "a>b" class=x>Metin</p>',
+    '<p title="it\'s > 1">Metin</p>',
+    '<img alt="1 > 0"/>Metin',
+    '<a href="https://x/?a=1&b=>">Metin</a>',
+  ]) assert.equal(htmlToText(html), 'Metin', html);
+});
+
+test('a stray quote outside an attribute value does not swallow the message', () => {
+  for (const html of [
+    "<p it's>Metin</p>",
+    '<p ">Metin</p>',
+    '<p class=a"b>Metin</p>',
+    '<a href=/x?q="1>Metin</a>',
+    '<p =">Metin</p>',
+  ]) assert.equal(htmlToText(html), 'Metin', html);
+});
+
+test('script and style end at their own closing tag, whatever they contain', () => {
+  assert.equal(htmlToText('<script>if (a<b && c="x) { }</script>Metin'), 'Metin');
+  assert.equal(htmlToText('<style><!-- p > a { content: "<" } --></style >Metin'), 'Metin');
+  assert.equal(htmlToText('<SCRIPT>"</style>"</SCRIPT>Metin'), 'Metin');
+});
+
+test('a < that opens no tag is text', () => {
+  assert.equal(htmlToText('<p>3 < 5 ve 7 > 2</p>'), '3 < 5 ve 7 > 2');
+});
+
+test('unterminated comment, quote or script drops the rest and keeps what came before', () => {
+  for (const tail of ['<!-- x <p>gizli</p>', '<!--', '<p title="x>gizli', "<p title='", '<script>gizli', '<p', '</p', '<![if']) {
+    assert.equal(htmlToText(`<p>önce</p>${tail}`), 'önce', tail);
+  }
+});
+
+test('cost grows with the input, not with its shape', () => {
+  // A quadratic scan of 200k characters takes tens of seconds; a linear one a few
+  // milliseconds. Two seconds tells them apart even on a slow, busy machine.
+  const shapes = {
+    'deep nesting': '<div>',
+    'nested inline tags (no output)': '<b><i>',
+    'wide list': '<li>x</li>',
+    'comment openers': '<!--',
+    'closed comments': '<!---->',
+    'comments with a near miss': '<!-- --!-->',
+    'conditional openers': '<![if mso]>',
+    'angle brackets': '<',
+    'angle brackets with letters': '<a',
+    'closing brackets': '</',
+    'open double quotes': '<a b="',
+    'open single quotes': "<a b='",
+    'alternating quotes': '<a b="\'>',
+    'quotes without a value': '<a ">',
+    'equals signs': '<a =',
+    'empty scripts': '<script></script>',
+    'script openers': '<script>',
+    'script near misses': '<style></script>',
+    ampersands: '&amp',
+    'numeric references': '&#1',
+    whitespace: ' \n',
+  };
+  for (const [name, unit] of Object.entries(shapes)) {
+    for (const prefix of ['', '<b>', 'x']) {
+      const start = process.hrtime.bigint();
+      const text = htmlToText(prefix + unit.repeat(Math.ceil(400000 / unit.length)));
+      const ms = Number(process.hrtime.bigint() - start) / 1e6;
+      assert.ok(ms < 2000, `${name}: ${Math.round(ms)} ms`);
+      assert.ok(text.length <= 20000, `${name}: output must be bounded`);
+    }
+  }
+});

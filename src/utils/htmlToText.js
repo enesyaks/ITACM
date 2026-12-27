@@ -10,7 +10,7 @@
  * This extractor is a single forward pass over the input with a hard length
  * cap, so its cost is O(n) and bounded regardless of how hostile the markup is.
  * It is a best-effort readable preview, not a faithful HTML renderer: it strips
- * tags, drops <script>/<style> content, turns block-level tags into line breaks
+ * tags and comments, drops <script>/<style> content, turns block-level tags into line breaks
  * and decodes a small fixed set of entities. The result is stored and later
  * shown HTML-escaped by the UI, so no markup survives into the page.
  */
@@ -74,33 +74,99 @@ function decodeEntities(input) {
   });
 }
 
+const SPACE = /\s/;
+const TAG_NAME = /[^\s/>]+/y;
+const COMMENT_END = /--!?>/g;
+const RAW_TEXT_END = { script: /<\/script(?=[\s/>])/gi, style: /<\/style(?=[\s/>])/gi };
+
+/** Index just past the match of a global regex searched from `from`, or -1. */
+function endOf(regex, src, from) {
+  regex.lastIndex = from;
+  return regex.test(src) ? regex.lastIndex : -1;
+}
+
+/**
+ * Index of the `>` that ends a tag, scanning from just after its name; -1 if the
+ * tag never ends. As in a browser, a quote only opens a value right after
+ * `name=`; anywhere else (`<p it's>`) it is an ordinary character.
+ */
+function tagEnd(src, from) {
+  const n = src.length;
+  let j = from;
+  let named = false; // an attribute name precedes, so `=` introduces its value
+  while (j < n) {
+    const c = src[j];
+    if (c === '>') return j;
+    if (c === '=' && named) {
+      named = false;
+      j += 1;
+      while (j < n && SPACE.test(src[j])) j += 1;
+      if (src[j] === '"' || src[j] === "'") {
+        j = src.indexOf(src[j], j + 1);
+        if (j === -1) return -1;
+        j += 1;
+      } else {
+        while (j < n && src[j] !== '>' && !SPACE.test(src[j])) j += 1;
+      }
+      continue;
+    }
+    if (c === '/') named = false;
+    else if (!SPACE.test(c)) named = true;
+    j += 1;
+  }
+  return -1;
+}
+
+/**
+ * Whatever is left open (a comment, a quoted value, a tag, a script) hides the
+ * rest of the message, as it does in a browser. It also keeps this linear: every
+ * search either moves `i` past what it scanned or ends the loop.
+ */
 function htmlToText(html) {
   if (!html || typeof html !== 'string') return '';
   const src = html.length > MAX_INPUT ? html.slice(0, MAX_INPUT) : html;
   const n = src.length;
   const out = [];
   let i = 0;
-  let drop = 0; // >0 while inside a <script> or <style> element
 
   while (i < n && out.length < MAX_OUTPUT) {
-    const c = src[i];
-    if (c === '<') {
-      const close = src.indexOf('>', i + 1);
-      if (close === -1) break; // unterminated tag: nothing useful follows
-      const raw = src.slice(i + 1, close).trim();
-      const isEnd = raw[0] === '/';
-      const name = raw.replace(/^\//, '').split(/[\s/>]/, 1)[0].toLowerCase();
-      const selfClosing = raw.endsWith('/');
-      if (name === 'script' || name === 'style') {
-        if (isEnd) { if (drop > 0) drop -= 1; } else if (!selfClosing) { drop += 1; }
-      } else if (drop === 0 && BLOCK_TAGS.has(name)) {
-        out.push('\n');
-      }
-      i = close + 1;
+    if (src[i] !== '<') { out.push(src[i]); i += 1; continue; }
+
+    if (src.startsWith('<!--', i)) {
+      // Covers <!--[if mso]>…<![endif]--> too: to anything but Outlook it is one
+      // comment. The search starts on the opener's own dashes: <!--> is complete.
+      i = endOf(COMMENT_END, src, i + 2);
+      if (i === -1) break;
       continue;
     }
-    if (drop === 0) out.push(c);
-    i += 1;
+
+    const isEnd = src[i + 1] === '/';
+    const nameAt = i + (isEnd ? 2 : 1);
+    if (!/[a-zA-Z]/.test(src[nameAt] || '')) {
+      if (isEnd || src[i + 1] === '!' || src[i + 1] === '?') {
+        // <!doctype>, <?xml?>, and <![if !mso]>, whose content is visible.
+        i = src.indexOf('>', nameAt) + 1;
+        if (i === 0) break;
+      } else { // "3 < 5"
+        out.push('<');
+        i += 1;
+      }
+      continue;
+    }
+
+    TAG_NAME.lastIndex = nameAt;
+    const name = TAG_NAME.exec(src)[0].toLowerCase();
+    const close = tagEnd(src, nameAt + name.length);
+    if (close === -1) break;
+    i = close + 1;
+    if (!isEnd && src[close - 1] !== '/' && Object.hasOwn(RAW_TEXT_END, name)) {
+      i = endOf(RAW_TEXT_END[name], src, i); // the closing tag's own `>` …
+      if (i === -1) break;
+      i = tagEnd(src, i) + 1; // … may follow spaces
+      if (i === 0) break;
+    } else if (BLOCK_TAGS.has(name)) {
+      out.push('\n');
+    }
   }
 
   let text = decodeEntities(out.join(''));
