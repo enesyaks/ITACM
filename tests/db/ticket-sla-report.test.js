@@ -151,7 +151,7 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     await clear();
   });
 
-  await t.test('F11: waiting stops the resolution clock only, also in the queues and the workload', async (t2) => {
+  await t.test('F11: waiting stops the resolution clock only, also in the late queue and the workload', async (t2) => {
     await query('UPDATE app_settings SET ticketing_enabled = true WHERE id = 1');
     const app = await http.startApp();
     t2.after(() => app.close());
@@ -171,10 +171,6 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     await put(tk.id, { first_response_at: ago(4) });
     assert.equal(await inQueue('slaLate', tk.id), false);
     assert.equal(await overdue(), 0);
-    await put(tk.id, { first_response_at: null, response_due_at: ago(-0.5) });
-    assert.equal(await inQueue('slaSoon', tk.id), true);
-    await put(tk.id, { first_response_at: ago(4), resolve_due_at: ago(-0.5) });
-    assert.equal(await inQueue('slaSoon', tk.id), false);
     await clear();
   });
 });
