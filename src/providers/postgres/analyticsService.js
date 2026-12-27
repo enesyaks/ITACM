@@ -86,7 +86,7 @@ async function slaBreakdown(params) {
     SELECT t.number, t.subject, t.priority, COALESCE(t.category,'—') AS category,
            re.full_name AS requester, COALESCE(au.username,'—') AS assignee,
            ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)::int AS over_minutes,
-           ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600, 1) AS resolution_hours
+           ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 1) AS resolution_hours
       FROM ${reported} t
       LEFT JOIN employees re ON re.id = t.requester_employee_id
       LEFT JOIN users au ON au.id = t.assignee_user_id

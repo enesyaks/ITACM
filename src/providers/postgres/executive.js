@@ -22,7 +22,7 @@ async function summary(){
   const {rows:desk}=await query(`SELECT coalesce(u.username,'—') AS label,count(*) AS volume,
     count(*) FILTER(WHERE t.resolved_at IS NOT NULL) AS resolved,
     count(*) FILTER(WHERE t.resolve_due_at IS NOT NULL) AS measured,
-    count(*) FILTER(WHERE t.resolve_due_at IS NOT NULL AND (t.resolve_breached_at IS NOT NULL OR coalesce(t.resolved_at,t.closed_at,now())>t.resolve_due_at)) AS late
+    count(*) FILTER(WHERE t.resolve_due_at IS NOT NULL AND (t.resolve_breached_at IS NOT NULL OR coalesce(t.resolved_at,t.closed_at,t.sla_paused_at,now())>t.resolve_due_at)) AS late
     FROM tickets t LEFT JOIN users u ON t.assignee_user_id=u.id WHERE t.created_at>=now()-interval '30 days' AND lower(t.status) NOT IN ('cancelled','canceled')
     GROUP BY 1 ORDER BY count(*) DESC`);
   return {totals,departments,months,licenses,desk};

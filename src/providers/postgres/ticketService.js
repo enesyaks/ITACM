@@ -1302,7 +1302,7 @@ async function report({ from, to } = {}) {
       COUNT(*) FILTER (WHERE ${inRes} AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS res_met,
       COUNT(*) FILTER (WHERE ${responseSettled}) AS resp_measurable,
       COUNT(*) FILTER (WHERE ${responseSettled} AND first_response_at <= response_due_at) AS resp_met,
-      ROUND(AVG(EXTRACT(EPOCH FROM (resolved_at - created_at))/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
+      ROUND(AVG((EXTRACT(EPOCH FROM (resolved_at - created_at)) - sla_pause_ms / 1000.0)/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
       ROUND(AVG(EXTRACT(EPOCH FROM (first_response_at - created_at))/3600) FILTER (WHERE first_response_at BETWEEN $1 AND $2), 1) AS avg_response_h,
       ROUND(AVG(csat_rating) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}), 2) AS csat_avg,
       COUNT(*) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}) AS csat_count
@@ -1316,14 +1316,14 @@ async function report({ from, to } = {}) {
 
   const { rows: agents } = await query(`
     WITH activity AS (
-      SELECT assignee_user_id, resolved_at, created_at, resolve_due_at, csat_rating,
+      SELECT assignee_user_id, resolved_at, created_at, resolve_due_at, sla_pause_ms, csat_rating,
              resolved_at BETWEEN $1 AND $2 AS solved, closed_at BETWEEN $1 AND $2 AS closed
       FROM ${reported} t WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
     )
     SELECT au.id AS user_id, au.username AS agent,
       COUNT(*) FILTER (WHERE t.solved)::int AS resolved,
       COUNT(*) FILTER (WHERE t.closed)::int AS closed,
-      ROUND(AVG(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
+      ROUND(AVG((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
       COUNT(*) FILTER (WHERE t.solved AND t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
       COUNT(*) FILTER (WHERE t.solved AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
       COUNT(t.csat_rating) FILTER (WHERE t.solved)::int AS votes,
@@ -1397,7 +1397,7 @@ async function agentReport({ userId, from, to } = {}) {
   const params = [userId, ...dates];
   const cols = `t.id, t.number, t.subject, t.type, t.priority, t.status, t.category,
     t.resolved_at AS "resolvedAt", t.closed_at AS "closedAt", t.csat_rating AS "csatRating",
-    ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.created_at))/3600, 1) AS "resolutionHours",
+    ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 1) AS "resolutionHours",
     (t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at) AS "slaMet"`;
   const { rows: agentRow } = await query('SELECT username FROM users WHERE id = $1', [userId]);
   const { rows: resolved } = await query(
