@@ -332,7 +332,21 @@ async function getHandover(handoverId) {
   return redactHandoverSecrets(mapRow(rows[0]));
 }
 
-async function listHandovers({ employeeId, companyId, limit = 50, offset = 0 } = {}) {
+/** 403 when the receipt's, document's or onboarding's owner is outside `departments` (null = everywhere). */
+async function assertInDepartments(table, id, departments) {
+  if (!departments || !isUuid(id)) return;
+  const { rows } = await query(
+    `SELECT e.department FROM ${table} r LEFT JOIN employees e ON e.id = r.employee_id WHERE r.id = $1`, [id]);
+  // An unknown id falls through to the caller's own 404.
+  if (rows[0] && !departments.includes(String(rows[0].department || '').toLowerCase())) {
+    throw HttpError.forbidden('Access denied: outside your department scope');
+  }
+}
+const assertReceiptScope = (id, departments) => assertInDepartments('handovers', id, departments);
+const assertDocumentScope = (id, departments) => assertInDepartments('handover_documents', id, departments);
+const assertOnboardingScope = (id, departments) => assertInDepartments('employee_onboardings', id, departments);
+
+async function listHandovers({ employeeId, companyId, departments, limit = 50, offset = 0 } = {}) {
   const params = [];
   const conds = [];
   if (employeeId) {
@@ -346,6 +360,10 @@ async function listHandovers({ employeeId, companyId, limit = 50, offset = 0 } =
     if (companyId === 'none') conds.push('company_id IS NULL');
     else if (!isUuid(companyId)) return [];
     else { params.push(companyId); conds.push(`company_id = $${params.length}`); }
+  }
+  if (departments) {
+    params.push(await require('./permissionService').scopeDepartments(departments));
+    conds.push(`employee_id IN (SELECT id FROM employees WHERE department = ANY($${params.length}::text[]))`);
   }
   const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
   const start = Number(offset);
@@ -434,5 +452,6 @@ async function confirmAck(token, { name } = {}, meta = {}) {
 }
 
 module.exports = {
+  assertReceiptScope, assertDocumentScope, assertOnboardingScope,
   executeHandover, getHandover, listHandovers, getByAckToken, confirmAck, getAckLink,
 };

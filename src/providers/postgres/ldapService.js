@@ -698,7 +698,8 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
       if (existing.role !== role) {
         result.users.roleChanged += 1;
         if (!dryRun) {
-          await query('UPDATE users SET role = $2, ldap_guid = $3, ldap_dn = $4 WHERE id = $1', [existing.id, role, p.guid, p.dn]);
+          await query(`UPDATE users SET role = $2, ldap_guid = $3, ldap_dn = $4,
+            permission_group_id = ${require('./permissionService').GROUP_AFTER_ROLE_CHANGE} WHERE id = $1`, [existing.id, role, p.guid, p.dn]);
           auditUser('ldap.user_role_changed',
             `Directory sync changed ${p.email} from ${existing.role} to ${role}`,
             actorName, { id: existing.id, email: p.email });

@@ -927,6 +927,17 @@ async function upsertAdminTx(client, { username, email, password }) {
   return { uid: u.id, username: u.username, email: u.email, role: u.role };
 }
 
+// Who outranks whom, for acting on somebody else's account.
+const ROLE_RANK = { Owner: 4, Admin: 3, Helpdesk: 2, HR: 1, Viewer: 1, Portal: 0 };
+
+/** Only an Owner may act on an account of their own rank or above. */
+function assertOutranks(actor, target, what) {
+  if (actor && actor.role === 'Owner') return;
+  if (!actor || !(ROLE_RANK[actor.role] > ROLE_RANK[target.role])) {
+    throw HttpError.forbidden(`You cannot ${what} an account with the same or a higher role than yours`);
+  }
+}
+
 async function setUserRole(uid, role, actor) {
   assertValidRole(role);
   const { rows: existing } = await query(
@@ -940,11 +951,14 @@ async function setUserRole(uid, role, actor) {
   if ((role === 'Owner' || role === 'Admin') && (!actor || actor.role !== 'Owner')) {
     throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role');
   }
+  // Without this, demoting a peer first would get around the rule on disabling.
+  assertOutranks(actor, existing[0], 'change the role of');
   if (role === 'Owner' && !existing[0].mfa_enabled) {
     throw HttpError.badRequest('Enable MFA on this account before assigning the Owner role');
   }
   const { rows } = await query(
-    'UPDATE users SET role = $2 WHERE id = $1 RETURNING id, role, email, username',
+    `UPDATE users SET role = $2, permission_group_id = ${require('./permissionService').GROUP_AFTER_ROLE_CHANGE}
+     WHERE id = $1 RETURNING id, role, email, username`,
     [uid, role]
   );
   if (actor) await logAdminAction(rows[0], 'role_changed', actor.username || actor.email, `→ ${role}`);
@@ -1105,6 +1119,8 @@ async function getTargetUser(uid, actor) {
 async function setUserStatus(uid, status, actor) {
   if (!['Active', 'Disabled'].includes(status)) throw HttpError.badRequest('status must be Active or Disabled');
   const target = await getTargetUser(uid, actor);
+  // Both ways: re-enabling a peer would undo what an Owner decided.
+  assertOutranks(actor, target, status === 'Disabled' ? 'disable' : 'enable');
   if (target.role === 'Owner' && status === 'Disabled') {
     const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner' AND status = 'Active'`);
     if (rows[0].n <= 1) throw HttpError.conflict('Cannot disable the last active Owner');
@@ -1118,6 +1134,7 @@ async function setUserStatus(uid, status, actor) {
 
 async function deleteUser(uid, actor) {
   const target = await getTargetUser(uid, actor);
+  assertOutranks(actor, target, 'delete');
   if (target.role === 'Owner') {
     const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner'`);
     if (rows[0].n <= 1) throw HttpError.conflict('Cannot delete the last Owner');
@@ -1153,8 +1170,10 @@ async function assertOwnerTransferActor(actor, code) {
 
 async function demoteCallerAndLog(t, me, newOwner, detailGranted) {
   await t.query(
-    `UPDATE users SET role = 'Admin', sessions_revoked_at = now() WHERE id = $1`,
-    [me.id]
+    `UPDATE users SET role = $2, sessions_revoked_at = now(),
+            permission_group_id = ${require('./permissionService').GROUP_AFTER_ROLE_CHANGE}
+     WHERE id = $1`,
+    [me.id, 'Admin']
   );
   await t.query(
     'INSERT INTO user_admin_logs (target_email, target_name, action, detail, by_name) VALUES ($1,$2,$3,$4,$5)',

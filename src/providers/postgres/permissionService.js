@@ -431,6 +431,13 @@ async function deletePermissionGroup(groupId, actor) {
     throw HttpError.badRequest('Cannot delete system permission groups');
   }
 
+  // Deleting a group hands its members the defaults of their role, so it lifts
+  // the restriction exactly like taking them out of the group one by one.
+  if (!isOwner(actor)) {
+    const { rows: members } = await query('SELECT id, role FROM users WHERE permission_group_id = $1', [groupId]);
+    for (const m of members) await assertMayUngroup(actor, m);
+  }
+
   // Gruba bağlı kullanıcıları varsayılan gruplarına ata (rollerine göre)
   await query(
     `UPDATE users SET permission_group_id = (
@@ -479,6 +486,49 @@ async function assertActorMayGrant(actor, resource, action) {
       `You cannot grant ${resource}:${action} — you do not hold that permission yourself`
     );
   }
+}
+
+/**
+ * A non-Owner may only hand out a role's defaults (by taking somebody out of a
+ * group, or by creating an API key) when they hold all of it, unconstrained.
+ */
+async function assertActorCoversRole(actor, role) {
+  if (isOwner(actor)) return;
+  let held = () => false;
+  // The built-in Admin group is the role's own default, not a restriction on the
+  // person, but it predates the ticket/problem/change modules and lacks them. For
+  // the roles below Admin, its members count as plain Admins.
+  const plainAdmin = actor && actor.role === 'Admin' && role !== 'Admin' && role !== 'Owner'
+    && actor.permissionGroupId === SYSTEM_GROUPS.ADMIN;
+  if (actor && actor.permissionGroupId && !plainAdmin) {
+    const { rows } = await query(
+      'SELECT resource, action FROM permission_entries WHERE group_id = $1 AND constraint_type IS NULL',
+      [actor.permissionGroupId]
+    );
+    const own = new Set(rows.map((r) => `${r.resource}:${r.action}`));
+    held = (resource, action) => own.has(`${resource}:${action}`)
+      || (actor.role === 'HR' && isHrBaseline(resource, action));
+  } else if (actor) {
+    held = (resource, action) => checkRoleFallback(actor, resource, action);
+  }
+  for (const [resource, actions] of Object.entries(ACTIONS_BY_RESOURCE)) {
+    for (const action of actions) {
+      if (checkRoleFallback({ role }, resource, action) && !held(resource, action)) {
+        throw HttpError.forbidden(
+          `You cannot grant the ${role} defaults: they include ${resource}:${action}, which you do not hold yourself`
+        );
+      }
+    }
+  }
+}
+
+/** Leaving a group falls back to the role defaults, so it is a grant. */
+async function assertMayUngroup(actor, target) {
+  if (isOwner(actor)) return;
+  if (actor && target.id === actor.uid) {
+    throw HttpError.forbidden('You cannot remove your own permission group');
+  }
+  await assertActorCoversRole(actor, target.role);
 }
 
 /**
@@ -645,7 +695,7 @@ async function deletePermissionEntriesForAction(groupId, resource, action, actor
  */
 async function setUserPermissionGroup(userId, groupId, actor) {
   const { rows: users } = await query(
-    'SELECT id, role, email, username FROM users WHERE id = $1',
+    'SELECT id, role, email, username, permission_group_id FROM users WHERE id = $1',
     [userId]
   );
   if (!users[0]) throw HttpError.notFound('User not found');
@@ -664,7 +714,9 @@ async function setUserPermissionGroup(userId, groupId, actor) {
 
   // Normalize so UUID case (e.g. an upper-cased Owner id) can't slip past the
   // string comparisons below — Postgres treats the uuid type case-insensitively.
-  const gid = groupId ? String(groupId).toLowerCase() : groupId;
+  const gid = groupId ? String(groupId).toLowerCase() : null;
+
+  if (!gid && target.permission_group_id) await assertMayUngroup(actor, target);
 
   if (gid) {
     const { rows: groups } = await query(
@@ -941,7 +993,57 @@ async function getConstraintScope(user, resource, action, constraintType = 'depa
   return [...new Set(values.map((v) => v.trim()).filter(Boolean))];
 }
 
+/**
+ * Departments whose receipts and archived documents the user may reach, or null
+ * for all. handover / handover_document grants carry no department themselves, so
+ * the scope is the one their employee grants set. A group with no employee grant
+ * at all is not department-scoped and keeps its explicit handover access.
+ */
+const getReceiptScope = (user) => employeeScope(user, ['read', 'view_handover']);
+
+/** The same rule for screens that only name people, such as onboarding. */
+const getPeopleScope = (user) => employeeScope(user, ['read']);
+
+/** Lower-cased departments allowed by every one of these employee grants. */
+async function employeeScope(user, actions) {
+  let scope = null;
+  for (const action of actions) {
+    if (!(await hasResourceAction(user, 'employee', action))) continue;
+    const own = await getConstraintScope(user, 'employee', action, 'department');
+    if (own === null) continue;
+    const lower = own.map((d) => d.toLowerCase());
+    scope = scope === null ? lower : scope.filter((d) => lower.includes(d));
+  }
+  return scope;
+}
+
+/**
+ * A receipt scope as the department spellings actually in use, for SQL. Matched
+ * here, not with SQL lower(): the detail checks compare in JS too, and the two
+ * disagree on letters such as the Turkish dotted capital I.
+ */
+async function scopeDepartments(scope) {
+  const { rows } = await query('SELECT DISTINCT department FROM employees WHERE department IS NOT NULL');
+  return rows.map((r) => r.department).filter((d) => scope.includes(d.toLowerCase()));
+}
+
+/**
+ * Group a user keeps after a role change, as SQL over $2 = the new role. A
+ * built-in group stronger than the new role goes; a custom group stays, because
+ * dropping it would lift a restriction somebody placed on purpose.
+ */
+const GROUP_AFTER_ROLE_CHANGE = `CASE
+  WHEN permission_group_id = '${SYSTEM_GROUPS.OWNER}' AND $2 <> 'Owner' THEN NULL
+  WHEN permission_group_id = '${SYSTEM_GROUPS.ADMIN}' AND $2 NOT IN ('Owner','Admin') THEN NULL
+  WHEN permission_group_id = '${SYSTEM_GROUPS.HELPDESK}' AND $2 NOT IN ('Owner','Admin','Helpdesk') THEN NULL
+  ELSE permission_group_id END`;
+
 module.exports = {
+  GROUP_AFTER_ROLE_CHANGE,
+  assertActorCoversRole,
+  getReceiptScope,
+  getPeopleScope,
+  scopeDepartments,
   checkPermission,
   hasResourceAction,
   // Exported so the role matrix — the fallback every user without a custom IAM
