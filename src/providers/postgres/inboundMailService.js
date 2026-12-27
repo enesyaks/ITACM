@@ -14,6 +14,7 @@ const { HttpError } = require('../../utils/httpError');
 const { resolveAndAssertPublicHost, smtpAllowsPrivate } = require('../../utils/safeOutbound');
 const { parseBlocklist, isBlockedSender, bulkReason } = require('../../utils/mailFilter');
 const { stripQuotedReply } = require('../../utils/mailQuote');
+const { htmlToText, MAIL_PARSE_OPTIONS, TRUNCATED_NOTE } = require('../../utils/htmlToText');
 const { sniffType, safeFilename, MAX_BYTES } = require('../../utils/uploadGuard');
 
 const REF_RE = /\[((?:REQ|INC)-\d+)\]/i;
@@ -32,9 +33,21 @@ function mailKey(parsed, uid) {
   const from = (parsed && parsed.from && parsed.from.text) || '';
   const subj = (parsed && parsed.subject) || '';
   const date = (parsed && parsed.date && parsed.date.toISOString && parsed.date.toISOString()) || '';
-  const body = String((parsed && parsed.text) || '').slice(0, 400);
+  const body = String(
+    (parsed && parsed.text) || (parsed && parsed.html ? htmlToText(parsed.html) : ''),
+  ).slice(0, 400);
   const h = crypto.createHash('sha256').update(`${from}\n${subj}\n${date}\n${body}`).digest('hex');
   return `sha256:${h}:${uid == null ? '' : uid}`;
+}
+
+// What a ticket description holds (ticketService cuts there, silently).
+const MAX_BODY = 8000;
+
+/** Shorten a body to `max` characters, saying so where it was cut. */
+function clipBody(text, max = MAX_BODY) {
+  if (text.length <= max) return text;
+  const kept = text.endsWith(TRUNCATED_NOTE) ? text.slice(0, -TRUNCATED_NOTE.length) : text;
+  return `${kept.slice(0, max - TRUNCATED_NOTE.length - 2).trimEnd()}\n\n${TRUNCATED_NOTE}`;
 }
 
 /**
@@ -525,8 +538,12 @@ async function createFromEmail(parsed, cfg, opts = {}) {
   // pastes the whole thread — our own footer included — back into the ticket on
   // every round. Keep the original when trimming would leave nothing: a reply
   // that is only a quote is still evidence, and a person can read it.
-  const rawBody = String((parsed && parsed.text) || '').trim();
-  const bodyText = (stripQuotedReply(rawBody) || rawBody).slice(0, 8000)
+  // Prefer the real text/plain part. For HTML-only mail, derive readable text
+  // with our bounded, linear-time extractor (see utils/htmlToText).
+  const rawBody = String(
+    (parsed && parsed.text) || (parsed && parsed.html ? htmlToText(parsed.html) : ''),
+  ).trim();
+  const bodyText = clipBody(stripQuotedReply(rawBody) || rawBody)
     || (parsed && parsed.html ? '(HTML e-posta)' : '');
 
   // Filtering, before anything is written. The explicit list wins first — it is
@@ -598,7 +615,10 @@ async function createFromEmail(parsed, cfg, opts = {}) {
   // only routes notifications; it grants no trust.
   const asEmployee = await employeeByEmail(fromAddr);
   const unverifiedNote = authenticated ? '' : `\n\n— ⚠ Gönderen kimliği doğrulanamadı (${fromAddr}); talep eden e-posta adresiyle eşlendi, doğrulanmadı.`;
-  const description = `${related ? `${bodyText}\n\n— İlgili ticket: ${related.number}`.trim() : bodyText}${unverifiedNote}`.trim();
+  // The notes come last and createTicket() cuts at MAX_BODY, so the body makes room
+  // for them: a long mail must not push the unverified-sender warning out.
+  const notes = `${related ? `\n\n— İlgili ticket: ${related.number}` : ''}${unverifiedNote}`;
+  const description = `${clipBody(bodyText, MAX_BODY - notes.length)}${notes}`.trim();
   const created = await ticketService.createTicket(
     { type: conf.defaultType, subject, description, category: conf.defaultCategory || undefined },
     sysUser,
@@ -738,7 +758,9 @@ async function poll() {
         // it is for the next tick rather than stepping over it silently.
         let recorded = false;
         try {
-          const parsed = await simpleParser(msg.source);
+          // These options leave HTML-only mail without parsed.text; createFromEmail
+          // reads its HTML with htmlToText(), whose time does not depend on the markup.
+          const parsed = await simpleParser(msg.source, MAIL_PARSE_OPTIONS);
           const fromAddr = (parsed.from && parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || (parsed.from && parsed.from.text) || '';
           key = mailKey(parsed, uid);
           // Durable de-dup: claim the message first. If we do not win the claim it
@@ -843,7 +865,7 @@ async function release(messageId) {
       // fetchOne, not a fetch iterator: one message, and the command is finished
       // before anything else touches the connection.
       const msg = await client.fetchOne(String(row.imap_uid), { uid: true, source: true }, { uid: true });
-      if (msg && msg.source) parsed = await simpleParser(msg.source);
+      if (msg && msg.source) parsed = await simpleParser(msg.source, MAIL_PARSE_OPTIONS);
     } finally { lock.release(); }
     await client.logout();
   } catch (err) {
