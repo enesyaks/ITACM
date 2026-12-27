@@ -1073,6 +1073,12 @@ const SORT_SQL = Object.freeze({
   sla: 't.resolve_due_at',
 });
 
+// Waiting stops the resolution clock only: an answer is owed all the same.
+const answerDue = `CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END`;
+const overdue = `COALESCE(${answerDue} <= now(), false) OR COALESCE(t.resolve_due_at <= COALESCE(t.sla_paused_at, now()), false)`;
+const dueSoon = `${answerDue} <= now() + interval '1 hour'
+  OR (t.sla_paused_at IS NULL AND t.resolve_due_at <= now() + interval '1 hour')`;
+
 async function listTickets(opts = {}) {
   const where = [];
   const params = [];
@@ -1084,10 +1090,7 @@ async function listTickets(opts = {}) {
   if (opts.requesterEmployeeId && isUuid(opts.requesterEmployeeId)) add('t.requester_employee_id = $?', opts.requesterEmployeeId);
   if(['slaSoon','slaLate'].includes(opts.queue)){
     where.push("t.status NOT IN ('resolved','closed','cancelled')");
-    const next="least(CASE WHEN t.first_response_at IS NULL THEN t.response_due_at END,t.resolve_due_at)";
-    where.push(opts.queue==='slaSoon'
-      ? `t.sla_paused_at IS NULL AND ${next}>now() AND ${next}<=now()+interval '1 hour'`
-      : `${next}<=coalesce(t.sla_paused_at,now())`);
+    where.push(opts.queue==='slaSoon' ? `(${dueSoon}) AND NOT (${overdue})` : `(${overdue})`);
   }
   if (opts.queue === 'general') where.push("t.assignee_user_id IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
   if (opts.queue === 'waiting') where.push("ar.status='pending' AND ar.approver_employee_id IS NULL AND ar.step_state IS NULL AND t.status NOT IN ('resolved','closed','cancelled')");
@@ -2326,7 +2329,7 @@ module.exports = {
   onRequestApproved, onRequestRejected, onRequestWithdrawn, closeForProblem,
   sweepSlaBreaches, SLA_TARGETS, stats, report, agentReport, slaDetail, getSlaConfig, saveSlaConfig, categories,
   getCannedResponses, saveCannedResponses, getManagedCategories, saveManagedCategories,
-  getWorkflow, saveWorkflow, resetWorkflow, sweepAutoCloseResolved,
+  overdue, getWorkflow, saveWorkflow, resetWorkflow, sweepAutoCloseResolved,
   ackTarget, linkTickets, unlinkTicket, linkedTickets, duplicateCandidates, markSpam,
   ensureCsatToken, getByCsatToken, submitCsatByToken, CSAT_WINDOW_DAYS,
 };

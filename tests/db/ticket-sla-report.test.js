@@ -101,16 +101,17 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
       return JSON.stringify([r.volume, r.sla, r.csat, r.trend, r.agents, a.sla, a.workload.daily, a.csat, detail,
         agent.resolved.map((x) => [x.id, x.resolvedAt, x.resolutionHours, x.slaMet]), agent.closed.map((x) => [x.id, x.closedAt])]);
     };
-    const mk = async (due) => {
+    const mk = async (due, minute) => {
       const tk = await create();
       await put(tk.id, { status: 'closed', assignee_user_id: owner.id, created_at: at('4-15', '08:00'), sla_pause_ms: 1800000,
         first_response_at: at('4-15', '08:10'), response_due_at: at('4-15', '09:00'),
-        resolve_due_at: due, resolved_at: at('4-15', '12:00'), closed_at: at('4-15', '13:00'), csat_rating: 4 });
+        resolve_due_at: due, resolved_at: at('4-15', `12:${minute}`), closed_at: at('4-15', `13:${minute}`), csat_rating: 4 });
       return tk;
     };
-    const met = await mk(at('4-15', '14:00'));
-    const missed = await mk(at('4-15', '10:00'));
+    const met = await mk(at('4-15', '14:00'), '00');
+    const missed = await mk(at('4-15', '10:00'), '30');
     const before = await figures();
+    const resolvedAt = (await read(met.id)).resolved_at;
     for (const tk of [met, missed]) await svc.updateTicket(tk.id, { status: 'in_progress' }, ACTOR);
     assert.equal(await figures(), before, 'while the work goes on');
     for (const tk of [met, missed]) await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
@@ -119,7 +120,7 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     assert.equal(await figures(), before, 'after it was resolved and reopened again');
     const row = await read(met.id);
     assert.equal(row.reopened_count, 2);
-    assert.equal(+row.first_resolved_at, +new Date('2026-04-15T12:00:00' + tz(row.first_resolved_at)));
+    assert.equal(+row.first_resolved_at, +resolvedAt);
     assert.equal((await read(missed.id)).reopened_count, 1);
     await clear();
   });
@@ -151,13 +152,17 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
   });
 
   await t.test('F11: waiting stops the resolution clock only, also in the queues and the workload', async (t2) => {
+    await query('UPDATE app_settings SET ticketing_enabled = true WHERE id = 1');
     const app = await http.startApp();
     t2.after(() => app.close());
     const caller = await app.login('Owner');
     const ago = (h) => new Date(Date.now() - h * 3600000);
     const inQueue = async (queue, id) => (await svc.listTickets({ queue })).some((x) => x.id === id);
-    const overdue = async () => (await app.call(caller, 'GET', '/api/tickets/workload'))
-      .body.data.reduce((n, r) => n + r.overdue, 0);
+    const overdue = async () => {
+      const res = await app.call(caller, 'GET', '/api/tickets/workload');
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      return res.body.data.reduce((n, r) => n + r.overdue, 0);
+    };
     const tk = await create();
     // The answer fell due during the wait; the solution did not, the clock stood still.
     await put(tk.id, { status: 'pending', created_at: ago(9), sla_paused_at: ago(3), response_due_at: ago(1), resolve_due_at: ago(2) });
@@ -173,10 +178,3 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     await clear();
   });
 });
-
-/** The database reads the literals above in its own zone; compare in that one. */
-function tz() {
-  const off = -new Date('2026-04-15T12:00:00').getTimezoneOffset();
-  const p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
-  return `${off < 0 ? '-' : '+'}${p(off / 60)}:${p(off % 60)}`;
-}
