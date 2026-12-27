@@ -1658,11 +1658,14 @@ const finishWaitSql = `sla_paused_at = NULL,
  */
 async function closeLinked(masterId, { status, number }, a) {
   try {
-    const stamp = status === 'closed' ? 'closed_at' : (status === 'resolved' ? 'resolved_at' : null);
+    // Closing is also what resolved a follower that never was: without that
+    // moment it would be missing from every SLA figure.
+    const stamp = { resolved: 'resolved_at = now(),',
+      closed: 'closed_at = now(), resolved_at = COALESCE(t.resolved_at, now()),' }[status] || '';
     const { rows } = await query(
       `UPDATE tickets t
           SET status = $2,
-              ${stamp ? `${stamp} = now(),` : ''}
+              ${stamp}
               ${finishWaitSql},
               resolution_code = COALESCE(t.resolution_code, m.resolution_code),
               resolution_note = COALESCE(t.resolution_note, m.resolution_note),
@@ -1854,7 +1857,7 @@ async function onRequestRejected({ ticketId }, actor) {
 async function closeForProblem(problemId, actorName) {
   if (!isUuid(problemId)) return 0;
   const { rows } = await query(
-    `UPDATE tickets t SET status='closed',closed_at=now(),updated_at=now(), ${finishWaitSql}
+    `UPDATE tickets t SET status='closed',closed_at=now(),resolved_at=COALESCE(resolved_at,now()),updated_at=now(), ${finishWaitSql}
       WHERE problem_id=$1 AND status NOT IN ('resolved','closed','cancelled') AND ${cleared} RETURNING id`, [problemId]
   );
   const ids = rows.map(r => r.id);
