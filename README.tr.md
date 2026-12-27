@@ -4,40 +4,18 @@
 
 # ITACM · BT varlık yönetimi ve servis masası
 
-ITACM, kurumların kendi sunucularında çalıştırabileceği açık kaynaklı bir BT yönetim uygulamasıdır. Cihaz envanterini, çalışan zimmetlerini ve destek taleplerini birbirine bağlar. BT ekipleri bir cihazın kimde olduğunu, geçmiş arızalarını ve onarım maliyetlerini aynı kayıtta görebilir.
+ITACM, BT ekipleri için kendi sunucunuzda çalışan açık kaynaklı bir uygulamadır. Cihazları, zimmetleri, lisansları, satın almaları ve destek taleplerini tek yerde tutar; bir cihazın kimde olduğunu, hangi arızaları yaşadığını ve kaça mal olduğunu görürsünüz.
 
-[![v1.24.0](https://img.shields.io/badge/release-v1.24.0D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.24.0)
+[![v1.24.0](https://img.shields.io/badge/release-v1.24.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.24.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
 
-[**English**](README.md) &nbsp; • &nbsp; [Özellikler](#özellikler) &nbsp; • &nbsp; [Görsel kurulum rehberi](https://enesyaks.github.io/ITACM/install-guide.html?lang=tr) &nbsp; • &nbsp; [Sürümler](https://github.com/enesyaks/ITACM/releases) &nbsp; • &nbsp; [Web sitesi](https://itacm.site/)
+[**English**](README.md) &nbsp; • &nbsp; [Modüller](#modüller) &nbsp; • &nbsp; [Kurulum](#kurulum) &nbsp; • &nbsp; [Görsel kurulum rehberi](https://enesyaks.github.io/ITACM/install-guide.html?lang=tr) &nbsp; • &nbsp; [Sürümler](https://github.com/enesyaks/ITACM/releases) &nbsp; • &nbsp; [Web sitesi](https://itacm.site/)
 
 [![Demo verileriyle ITACM tanıtımı](docs/media/tour-tr.webp)](https://enesyaks.github.io/ITACM/media/itacm-tr.mp4)
 
 </div>
-
-## Özellikler
-
-| Modül | Ne işe yarar? |
-| --- | --- |
-| **Envanter** | Cihazları, yazılım lisanslarını, mobil hatları ve sarf malzemelerini takip eder. Barkodla stok sayımını ve ağ bağlantılarının harita üzerinde görüntülenmesini destekler. |
-| **Satın alma ve mal kabulü** | Donanım modülünde teklifleri karşılaştırabilir, onay isteyebilir ve sipariş oluşturabilirsiniz. Seri numaralarını barkodla okutarak veya her satıra bir seri numarası girerek tek seferde 100 cihaza kadar teslim alabilirsiniz. Her cihaza ayrı envanter numarası verilir. Kısmi teslimatta kalan adet siparişte görünür. |
-| **Lisans doğrulama** | Çalışanlara veya yöneticilerine hangi yazılım lisanslarına hâlâ ihtiyaç duyduklarını sorabilirsiniz. Seçtiğiniz ekipler ve departmanlar için tek seferlik veya tekrarlanan kampanyalar düzenleyebilirsiniz. |
-| **Zimmet yönetimi** | Çalışan adına cihaz rezervasyonu yapabilir, geçici zimmetleri takip edebilir ve süre uzatma taleplerini değerlendirebilirsiniz. Şirkete özel PDF belgeleri, dijital onay ve periyodik zimmet doğrulaması sunar. |
-| **Çalışan portalı** | Çalışanlar üzerlerindeki ekipmanı görebilir, teslimleri onaylayabilir, kayıp veya hasar bildirebilir ve destek taleplerini takip edebilir. |
-| **Servis masası** | Portal ve e-posta taleplerini ilgili cihazlarla eşleştirir. Ekipler görev dağılımını, onayları ve hizmet süresi hedeflerini takip edebilir. |
-| **Bakım ve onarım** | Servise gönderilen cihazların arıza, garanti, maliyet ve teslim bilgilerini saklar. |
-| **İK ve organizasyon** | Şirket, departman ve yönetici ilişkilerini tanımlar. İşe girişte ekipman hazırlığını, işten ayrılışta iadeleri ve görev devrini destekler. |
-| **Tedarikçiler ve sözleşmeler** | Tedarikçileri ve sözleşme tarihlerini takip eder. Yenileme bütçesiyle planlanan ve gerçekleşen tutarları karşılaştırır. |
-| **Raporlama ve otomasyon** | Özelleştirilebilir raporlar, etkinlik türlerini seçebileceğiniz bir BT takvimi ve belirlenen koşullarda bildirim, e-posta veya destek talebi oluşturan kurallar sunar. |
-| **Güvenlik ve sistem yönetimi** | Rol bazlı erişimi, oturumları ve çok faktörlü doğrulamayı yönetir. Denetim kayıtlarını, sistem sağlığını ve yedekleri izlemeyi sağlar. |
-
-**Entegrasyonlar** · AD/LDAP, Microsoft Entra ID, Microsoft 365 lisans raporları, SMTP, IMAP ve S3 uyumlu depolama (MinIO dahil).
-
-**Arayüz** · 12 dil, koyu tema, mobil tarayıcı desteği ve telefon kamerasıyla barkod tarama.
-
-## Uygulamadan ekranlar
 
 | **Envanter** | **Servis masası** |
 | --- | --- |
@@ -57,31 +35,97 @@ ITACM, kurumların kendi sunucularında çalıştırabileceği açık kaynaklı 
 
 [Ağ topolojisi](docs/screenshots/tr/topology.png) · [Sözleşmeler](docs/screenshots/tr/providers.png) · [Rapor tasarımı](docs/screenshots/tr/builder.png) · [Barkod etiketleri](docs/screenshots/tr/labels.png)
 
-[Geçici zimmet](docs/screenshots/tr/loan-request.png) · [Yenileme planı](docs/screenshots/tr/renewal-plan.png) · [Bütçe raporu](docs/screenshots/tr/budget-summary.png)
+[Geçici zimmet](docs/screenshots/tr/loan-request.png) · [Yenileme planı](docs/screenshots/tr/renewal-plan.png) · [Bütçe raporu](docs/screenshots/tr/budget-summary.png) · [Rezervasyonlar](docs/screenshots/tr/reservations.png) · [Veri imhası](docs/screenshots/tr/disposal.png)
 
 </details>
 
-## Başlarken
+## Modüller
 
-ITACM, Docker Compose ile çalışan bir Node.js uygulaması ve PostgreSQL veritabanından oluşur. Kullanıcılar web tarayıcısıyla bağlanır.
+| Modül | Neler yapabilirsiniz? |
+| --- | --- |
+| **Envanter** | Cihazları, yazılım lisanslarını, mobil hatları ve sarf malzemelerini takip edin. Barkodla stok sayın, etiket yazdırın, ağ topolojisini ve kabin yerleşimini görün. Cihaz profili garanti, defter değeri, talep ve onarım bilgilerini gösterir. |
+| **Zimmet ve geçici kullanım** | Birden fazla cihazı tek işlemde zimmetleyin, şirketinizin şablonuyla PDF tutanak alın. Çalışan her cihazı çevrimiçi onaylar ya da itiraz eder. İade tarihi belirleyin, ortak ekipmanı rezerve edin, süre uzatma taleplerini değerlendirin. |
+| **Zimmet ve lisans doğrulama** | Çalışanlardan üzerlerindeki ekipmanı doğrulamalarını isteyin. Hangi yazılımlara hâlâ ihtiyaç olduğunu onlara ya da yöneticilerine sorun. Doğrulamayı seçtiğiniz kişi veya departmanlar için bir kez ya da düzenli aralıklarla yapın. |
+| **Satın alma ve yenileme bütçesi** | Teklifleri karşılaştırın, onayları departmana ve tutara göre yönlendirin, siparişleri kaydedin. Seri numarasıyla tek seferde 100 cihaza kadar teslim alın; kısmi teslimat da desteklenir. İsteğe bağlı yenileme bütçesi, departman bazında planlanan ve teslim alınan tutarı karşılaştırır. |
+| **Bakım ve imha** | Arızaları, onarım maliyetlerini ve dönüş tarihlerini kaydedin. Veri imhası için onay isteyin, kanıt ekleyin, ikinci bir kişiye doğrulatın ve PDF kaydını indirin. |
+| **Servis masası** | Portaldan veya e-postayla talep açın, talepleri cihazlara bağlayın. Hizmet süresi hedefleri, onay adımları, atama kuralları ve talep şablonları tanımlayın. Yinelenen talepleri bağlayın, puan toplayın; problem, değişiklik ve bilgi bankası kayıtlarını yönetin. |
+| **Çalışan portalı** | Çalışanlar ekipmanlarını görür, teslimleri onaylar, süre uzatma ister, kayıp veya hasar bildirir ve taleplerini takip eder. |
+| **İK ve organizasyon** | Şirketleri, departmanları ve yönetici ilişkilerini tanımlayın. Bir grup, her biri kendi logosu ve zimmet koşullarıyla birden fazla şirketi tek kurulumda tutabilir. İşe girişte ekipman hazırlayın, ayrılışta iade ve devirleri planlayın. |
+| **Tedarikçiler ve sözleşmeler** | Tedarikçi kişilerini, sözleşme belgelerini ve bitiş tarihlerini tutun. |
+| **Raporlar ve takvim** | Kendi raporlarınızı oluşturun, maliyetleri ve hizmet düzeyini yönetici panelinde görün, PDF veya Excel özetlerini zamanlayın. BT takvimi yaklaşan tarihleri gösterir ve ICS olarak dışa aktarılır. |
+| **Otomasyon ve asistan** | Koşul oluştuğunda Owner hesaplarına e-posta gönderen veya talep açan kurallar tanımlayın. İsteğe bağlı yapay zekâ asistanı, yerel Ollama modeliyle ya da harici bir sağlayıcıyla verileriniz hakkındaki soruları yanıtlar. Varsayılan olarak kapalıdır. |
+| **Yönetim** | Rolleri ve izin gruplarını, açık oturumları, güvenilir ağları ve çok faktörlü doğrulamayı yönetin. Denetim kaydını, entegrasyon hatalarını, depolama kullanımını ve yedekleri izleyin. |
 
-- [Görsel kurulum rehberi](https://enesyaks.github.io/ITACM/install-guide.html?lang=tr) · İlk kurulum ve çalışma alanı oluşturma
-- [İşletim rehberi](docs/operations.tr.md) · Güncelleme, taşıma ve API
-- [Depolama ve yedekleme](docs/storage.tr.md) · Yedekleme seçenekleri ve geri yükleme
-- [Microsoft Entra ID](docs/ENTRA.tr.md) · Oturum açma ve dizin eşitleme
+**Entegrasyonlar:** Active Directory/LDAP, Microsoft Entra ID, OpenID Connect ile giriş, Microsoft 365 lisans sayıları, SMTP ve IMAP (OAuth ile Microsoft ve Google posta kutuları dahil), webhook, Amazon S3 ve MinIO.
 
-[Değişiklikler](CHANGELOG.md) · [Katkıda bulunma](CONTRIBUTING.md) · [Güvenlik politikası](SECURITY.md) · [MIT lisansı](LICENSE)
+**Arayüz:** 12 dil, koyu tema, telefona uygun görünüm ve kamerayla barkod okuma.
+
+## Kurulum
+
+ITACM, Docker Compose ile çalışır. Compose üç hizmet başlatır: uygulama, PostgreSQL ve ClamAV virüs tarayıcısı.
+
+**Ubuntu 24.04.** Git kurulu yeni bir sunucuda kurulum betiği, eksik paketleri size sorarak kurar:
+
+```bash
+git clone https://github.com/enesyaks/ITACM.git
+cd ITACM
+bash scripts/install-ubuntu.sh
+```
+
+**Diğer sistemler.** Git, Compose içeren Docker ve kurulum sihirbazı için Node.js 22.13 veya üstü gerekir:
+
+```bash
+git clone https://github.com/enesyaks/ITACM.git
+cd ITACM
+npm run setup
+docker compose up -d
+```
+
+Sihirbazda HTTPS seçtiyseniz ITACM'i sihirbazın yazdığı komutla başlatın. Node.js yoksa `.env.example` dosyasını `.env` olarak kopyalayın, `POSTGRES_PASSWORD` ve `JWT_SECRET` değerlerini girin, ardından Compose'u başlatın.
+
+Terminalde yazan adresi açın; varsayılan adres `http://localhost:8000`. İlk açılış ekranı özel bir kurulum anahtarı ister. Anahtarı sunucuda okuyun:
+
+```bash
+docker compose exec api node scripts/setup-key.js
+```
+
+**ClamAV gereksinimleri**
+
+- Tarayıcı için ek bellek ayırın. İlk açılışta virüs imzalarını indirir; hazır olana kadar dosya yüklemeleri reddedilir. Durumu `docker compose logs clamav` ile izleyin.
+- Compose dosyası `linux/amd64` ClamAV imajını kullanır; ARM sunucularda emülasyon gerekir.
+- Uygulamayı Compose olmadan çalıştırıyorsanız `CLAMAV_HOST` ve `CLAMAV_PORT` ile özel ağdaki bir ClamAV hizmetini gösterin.
+
+## Rehberler
+
+- [Görsel kurulum rehberi](https://enesyaks.github.io/ITACM/install-guide.html?lang=tr): adım adım kurulum
+- [İşletim rehberi](docs/operations.tr.md): sunucu, ayarlar ve API
+- [Güncelleme](docs/operations.tr.md): önce yedek alın, sonra yeni sürüme geçin
+- [Depolama ve yedekleme](docs/storage.tr.md): zamanlanmış yedekler, NAS, S3 ve MinIO
+- [Microsoft Entra ID](docs/ENTRA.tr.md): oturum açma ve dizin eşitleme
+- [Değişiklikler](CHANGELOG.md): sürüm notları, İngilizce
 
 ## Güvenlik
 
-ITACM derinlemesine savunma ilkesiyle geliştirilmiştir. Kimlik doğrulama; imza algoritması sabitlenmiş JWT, bcrypt parola özeti ve Owner hesabı için zorunlu TOTP MFA kullanır ve hesap bazlı brute-force kilidi içerir. Erişim, rol ve izin tabanlı yetkilendirme ile yönetilir; yetki yükseltmeyi engelleyen korumalar ve yol kısıtlı Portal/İK hesapları vardır. Dışa giden istekler (webhook, SMTP, dizin ve yapay zeka entegrasyonları) SSRF'ye karşı korunur, yüklenen dosyalar içerik türüne göre doğrulanıp ClamAV ile taranır ve isteğe bağlı yapay zeka sorgu özelliği salt-okunur, sütunları kısıtlı bir sanal alanda çalışır. Sırlar disk üzerinde şifreli tutulur ve yanıtlar sıkı bir Content-Security-Policy ve ilgili sertleştirme başlıklarıyla döner.
+- Owner hesaplarında çok faktörlü doğrulama zorunludur. Art arda başarısız girişler hesabı geçici olarak kilitler.
+- Parolalar bcrypt özeti olarak saklanır. Kaydedilen e-posta, dizin ve yapay zekâ sağlayıcısı kimlik bilgileri veritabanında şifrelenir.
+- Belgeler PDF, PNG, JPEG veya WebP olabilir, en fazla 8 MiB. Kaydedilmeden önce türleri denetlenir ve ClamAV ile taranır.
+- ITACM'i internete açmadan önce HTTPS kullanın; veritabanını ve ClamAV'ı özel ağda tutun.
 
-Bir güvenlik açığı bildirmek için [Güvenlik politikası](SECURITY.md) belgesine bakın.
+Güvenlik açıklarını lütfen [güvenlik politikasında](SECURITY.md) anlatıldığı gibi özel olarak bildirin.
 
-## Dosya taraması ve Servis Masası izinleri
+## Geliştirme
 
-Docker Compose, ClamAV hizmetini ve imza verileri için kalıcı diski otomatik kurar. Güncelleme sırasında ek bellek gerekir. Node doğrudan çalışıyorsa ClamD adresini `CLAMAV_HOST` ve `CLAMAV_PORT` ile ayarlayın (varsayılan `127.0.0.1:3310`). [ClamD bağlantısını](https://docs.clamav.net/manual/Usage/ClamdProtocol.html) yalnız güvenilir iç ağda tutun. Kurulum sonrası imza güncellemelerini ve hizmet durumunu `docker compose logs clamav` ile kontrol edin.
+Sunucu Node.js ve Express kullanır. Arayüz, derleme adımı olmayan düz JavaScript'tir. Testler için Node.js 22.13 veya üstü, `test:db` için ayrıca Docker gerekir.
 
-PDF, PNG, JPEG ve WebP belge yüklemeleri (8 MiB sınırı) ve raster logolar kayıttan önce taranır. SVG logo kabul edilmez. Tarayıcı başlatılırken, meşgulken veya 15 saniye içinde sonuç vermediğinde yükleme 503 ile durur. Gelen e-posta yanıtında taranamayan ek atlanır, mesaj korunur. Eski dosyalar yeniden taranmaz. [Antivirüs tek başına tam koruma sağlamaz](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html).
+```bash
+npm ci
+npm run lint
+npm test
+npm run test:db
+```
 
-Owner, Helpdesk sistem grubunun izin matrisinde `ticket:report`, `ticket:configure` ve `ticket:workload` izinlerini ayrı ayrı yönetir. Özel grubu olmayan Helpdesk hesapları bu üç izni sistem grubundan alır. Özel gruplar kendi matrisini kullanır. `ticket:manage` bu izinleri otomatik vermez. Güncelleme öncesi verilmiş açık izinler korunur. Ekip iş yükünü görmesi gereken özel gruplar için workload iznini açın.
+Değişiklik önermeden önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun.
+
+## Lisans
+
+[MIT](LICENSE)
