@@ -44,7 +44,7 @@ async function getOffboardingChecklist(employeeId) {
     query(
       `SELECT id, asset_tag, brand, model, category, serial_number, status, location
        FROM assets
-       WHERE current_employee_id = $1 AND status = 'Assigned'
+       WHERE current_employee_id = $1 AND status IN ('Assigned', 'In Repair')
          AND category NOT IN ('Network', 'Server')
        ORDER BY asset_tag`,
       [employeeId]
@@ -119,12 +119,18 @@ async function disposeHardware(t, asset, action, fromEmp, toEmp, note, itUser, s
   const fromId = fromEmp.id;
   const fromName = fromEmp.full_name;
   const noteBit = note ? ` · ${note}` : '';
+  // A device at the service stays there: only its holder changes here, and closing
+  // the repair later puts it in stock or hands it to the new holder.
+  const inRepair = asset.status === 'In Repair';
+  if (inRepair && (action === 'scrap' || action === 'sell')) {
+    throw HttpError.conflict(`${tag} is in repair — close the repair before scrapping or selling it`);
+  }
 
   if (action === 'return') {
     await t.query(
-      `UPDATE assets SET status = 'In Stock', current_employee_id = NULL,
+      `UPDATE assets SET status = $2, current_employee_id = NULL,
          current_employee_name = NULL, updated_at = now() WHERE id = $1`,
-      [asset.id]
+      [asset.id, inRepair ? 'In Repair' : 'In Stock']
     );
     await t.query(
       'UPDATE employees SET active_asset_count = GREATEST(active_asset_count - 1, 0) WHERE id = $1',
@@ -141,9 +147,9 @@ async function disposeHardware(t, asset, action, fromEmp, toEmp, note, itUser, s
   if (action === 'reassign') {
     if (!toEmp) throw HttpError.badRequest(`Reassign target required for ${tag}`);
     await t.query(
-      `UPDATE assets SET status = 'Assigned', current_employee_id = $2,
+      `UPDATE assets SET status = $4, current_employee_id = $2,
          current_employee_name = $3, updated_at = now() WHERE id = $1`,
-      [asset.id, toEmp.id, toEmp.full_name]
+      [asset.id, toEmp.id, toEmp.full_name, inRepair ? 'In Repair' : 'Assigned']
     );
     await t.query(
       'UPDATE employees SET active_asset_count = GREATEST(active_asset_count - 1, 0) WHERE id = $1',
@@ -421,7 +427,7 @@ async function executeOffboard(employeeId, body, itUser, scheduledId = null) {
       const { rows } = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [item.assetId]);
       const asset = rows[0];
       if (!asset) throw HttpError.notFound(`Asset ${item.assetId} not found`);
-      if (asset.current_employee_id !== employeeId || asset.status !== 'Assigned') {
+      if (asset.current_employee_id !== employeeId || !['Assigned', 'In Repair'].includes(asset.status)) {
         throw HttpError.conflict(`${asset.asset_tag} is not currently assigned to this employee`);
       }
       if (INFRA_CATS.has(asset.category)) {
@@ -500,7 +506,7 @@ async function executeOffboard(employeeId, body, itUser, scheduledId = null) {
 
     const leftAssets = await t.query(
       `SELECT COUNT(*)::int AS n FROM assets
-       WHERE current_employee_id = $1 AND status = 'Assigned'`,
+       WHERE current_employee_id = $1 AND status IN ('Assigned', 'In Repair')`,
       [employeeId]
     );
     const leftLines = await t.query(
@@ -634,6 +640,10 @@ async function replayApproved(type, payload = {}, actor = {}) {
   const note = [payload.note, actor.name ? `Approved by ${actor.name}` : ''].filter(Boolean).join(' · ') + via;
 
   return withTransaction(async (t) => {
+    // Repair record first, then the device: the order closeRepair() locks them in.
+    const { rows: repairs } = await t.query(
+      'SELECT id FROM maintenance_logs WHERE asset_id = $1 AND return_date IS NULL FOR UPDATE', [assetId]
+    );
     const { rows } = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [assetId]);
     const asset = rows[0];
     if (!asset) throw HttpError.notFound(`Asset ${assetId} not found`);
@@ -653,6 +663,10 @@ async function replayApproved(type, payload = {}, actor = {}) {
       ('tag' in payload.saleSnapshot&&(asset.asset_tag!==payload.saleSnapshot.tag||asset.serial_number!==payload.saleSnapshot.serial)) ||
       (action==='sell'&&['Network','Server'].includes(asset.category))))
       throw HttpError.conflict('Asset changed since approval was requested');
+    const repair = payload.repair || {};
+    if (repair.logId && !repairs.some((r) => r.id === repair.logId)) {
+      throw HttpError.conflict('The repair was closed since approval was requested');
+    }
     const sale = action === 'sell' ? normalizeSale({...payload.sale,approvedBy:actor.name||payload.sale?.approvedBy}, { required: true }) : null;
     const saleSummary = sale ? formatSaleSummary(sale) : '';
     const newNotes = sale ? appendSaleToNotes(asset.notes, sale) : null;
@@ -670,6 +684,15 @@ async function replayApproved(type, payload = {}, actor = {}) {
         [asset.id, status]
       );
     }
+    // Disposal ends the repair as well; an open record could never be closed later.
+    await t.query(
+      `UPDATE maintenance_logs SET return_date = now(),
+              cost = CASE WHEN id = $2 THEN COALESCE($3, cost) ELSE cost END,
+              resolution_note = COALESCE(CASE WHEN id = $2 THEN $4 END, resolution_note, $5)
+       WHERE asset_id = $1 AND return_date IS NULL`,
+      [asset.id, repair.logId || null, repair.cost ?? null, repair.resolutionNote || null,
+        action === 'sell' ? 'Sold after approval' : 'Scrapped after approval']
+    );
     if (holder.id) {
       await t.query(
         'UPDATE employees SET active_asset_count = GREATEST(active_asset_count - 1, 0) WHERE id = $1',

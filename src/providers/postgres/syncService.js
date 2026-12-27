@@ -24,7 +24,7 @@ async function syncEmployees(items = []) {
           fullName,
           department: row.department,
           title: row.title,
-          status: row.status || 'Active',
+          status: row.status || undefined, // not sent → a leaver stays a leaver
         });
         result.updated++;
       } else {
@@ -63,14 +63,16 @@ async function syncAssets(items = [], actor) {
         const r = await query('SELECT id FROM assets WHERE lower(btrim(serial_number)) = lower($1)', [serial]);
         id = r.rows[0]?.id || null;
       }
+      // Only what the row actually carries. Defaults belong to new devices: filling
+      // them in on an update would overwrite the stored value.
       const payload = {
-        brand: row.brand || 'Unknown',
-        model: row.model || 'Unknown',
-        category: row.category || 'Laptop',
+        brand: row.brand || undefined,
+        model: row.model || undefined,
+        category: row.category || undefined,
         serialNumber: serial || undefined,
-        location: row.location || settings.defaultLocation || settings.locations?.[0],
-        status: row.status || 'In Stock',
-        specs: row.specs || {},
+        location: row.location || undefined,
+        status: row.status || undefined,
+        specs: row.specs || undefined,
       };
       if (row.hostname || row.ipAddress || row.mgmtIp) {
         payload.specs = {
@@ -81,11 +83,19 @@ async function syncAssets(items = [], actor) {
         if (row.mgmtIp) payload.mgmtIp = row.mgmtIp;
       }
       if (id) {
-        await assetService.updateAsset(id, payload, actor);
+        if (Object.values(payload).some((v) => v !== undefined)) {
+          await assetService.updateAsset(id, payload, actor, { sync: true });
+        }
         result.updated++;
       } else {
         await assetService.createAsset({
           ...payload,
+          brand: row.brand || 'Unknown',
+          model: row.model || 'Unknown',
+          category: row.category || 'Laptop',
+          location: row.location || settings.defaultLocation || settings.locations?.[0],
+          status: row.status || 'In Stock',
+          specs: payload.specs || {},
           assetTag: assetTag || undefined,
         }, actor);
         result.created++;

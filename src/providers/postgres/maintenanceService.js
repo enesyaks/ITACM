@@ -76,12 +76,13 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
     if (assetRes.rows[0].status !== 'In Repair' || !REPAIRABLE.has(log.previous_status)) {
       throw HttpError.conflict('Review the current and previous asset status before closing this repair');
     }
-    const prevEmployee = log.previous_employee || null;
-    const restoredStatus = scrap
-      ? 'Scrap'
-      : log.previous_status === 'Assigned' && prevEmployee
-        ? 'Assigned'
-        : 'In Stock';
+    // The asset row knows who holds the device now: offboarding may have returned
+    // or transferred it while it was away. Someone who has left gets nothing back.
+    const holderId = log.previous_status === 'Assigned' ? assetRes.rows[0].current_employee_id : null;
+    const holder = holderId
+      ? (await t.query('SELECT id, full_name, status FROM employees WHERE id = $1', [holderId])).rows[0]
+      : null;
+    const restoredStatus = scrap ? 'Scrap' : holder?.status === 'Active' ? 'Assigned' : 'In Stock';
 
     await t.query(
       `UPDATE maintenance_logs SET return_date = now(),
@@ -94,15 +95,15 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
       `UPDATE assets SET status = $2, current_employee_id = $3, current_employee_name = $4,
               updated_at = now() WHERE id = $1`,
       [log.asset_id, restoredStatus,
-       restoredStatus === 'Assigned' ? prevEmployee.id : null,
-       restoredStatus === 'Assigned' ? prevEmployee.fullName : null]
+       restoredStatus === 'Assigned' ? holder.id : null,
+       restoredStatus === 'Assigned' ? holder.full_name : null]
     );
 
     // Scrap (or return to stock) while previously assigned → free the employee slot.
-    if (log.previous_status === 'Assigned' && prevEmployee && prevEmployee.id && restoredStatus !== 'Assigned') {
+    if (holder && restoredStatus !== 'Assigned') {
       await t.query(
         'UPDATE employees SET active_asset_count = GREATEST(active_asset_count - 1, 0) WHERE id = $1',
-        [prevEmployee.id]
+        [holder.id]
       );
     }
 
@@ -110,8 +111,8 @@ async function closeRepair(logId, { cost, resolutionNote, scrap = false } = {}, 
       `INSERT INTO asset_history
          (asset_id, asset_tag, employee_id, employee_name, action_type, notes, changed_by, changed_by_name)
        VALUES ($1, $2, $3, $4, 'returned', $5, $6, $7)`,
-      [log.asset_id, log.asset_tag, prevEmployee ? prevEmployee.id : null,
-       prevEmployee ? prevEmployee.fullName : null,
+      [log.asset_id, log.asset_tag, holder ? holder.id : null,
+       holder ? holder.full_name : null,
        scrap
          ? `Scrapped after repair. ${resolutionNote || ''}`.trim()
          : `Returned from ${log.service_company}. ${resolutionNote || ''}`.trim(),
@@ -192,4 +193,4 @@ async function getLog(id) {
   return mapRows(rows)[0];
 }
 
-module.exports = { sendToRepair, closeRepair, listMaintenanceLogs, addRepairNote, getLog };
+module.exports = { repairCost, sendToRepair, closeRepair, listMaintenanceLogs, addRepairNote, getLog };

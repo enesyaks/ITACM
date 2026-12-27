@@ -6,6 +6,7 @@ const { maintenanceService, documentService } = require('../services');
 const { validateUpload } = require('../utils/uploadGuard');
 const { contentDisposition } = require('../utils/contentDisposition');
 const { redactCosts, gateCostWrite } = require('../utils/financialAccess');
+const { requestRepairScrap } = require('../providers/postgres/scrapApproval');
 
 router.use(authenticate);
 
@@ -58,9 +59,16 @@ router.post('/', requirePermission('maintenance', 'create'), asyncHandler(async 
   res.status(201).json({ success: true, data: await maintenanceService.sendToRepair(req.body, req.user) });
 }));
 
-/** PUT /api/maintenance/:id/close — asset returned from service. İzin: maintenance:update */
+/** PUT /api/maintenance/:id/close — asset returned from service. İzin: maintenance:update
+ *  scrap: true → 202 + pendingApproval when the scrap policy asks for sign-off; the repair stays open until then. */
 router.put('/:id/close', requirePermission('maintenance', 'update'), asyncHandler(async (req, res) => {
-  await gateCostWrite(req.user, 'maintenance', req.body || {});
+  const body = req.body || {};
+  await gateCostWrite(req.user, 'maintenance', body);
+  if (body.scrap) {
+    if (body.cost !== undefined) maintenanceService.repairCost(body.cost); // refuse now, not at approval time
+    const pending = await requestRepairScrap(req.params.id, body, req.user);
+    if (pending) return res.status(202).json({ success: true, data: pending });
+  }
   res.json({ success: true, data: await maintenanceService.closeRepair(req.params.id, req.body, req.user) });
 }));
 
