@@ -1,22 +1,12 @@
 const { pool } = require('../postgres/pool');
 const { HttpError } = require('../../utils/httpError');
+const { tokenize, identifiers, analyze } = require('./sqlParser');
 
 const AI_ROLE = 'itacm_ai_ro';
 const STATEMENT_TIMEOUT = '5000ms';
 const MAX_ROWS = 200;
 const MAX_SQL_LEN = 4000;
 const MAX_CELL_CHARS = 400;
-
-const FORBIDDEN_KEYWORDS = /\b(insert|update|delete|merge|upsert|into|drop|alter|create|truncate|grant|revoke|comment|copy|call|do|vacuum|analyze|reindex|cluster|lock|set|reset|show|begin|start|commit|rollback|savepoint|release|execute|prepare|deallocate|listen|notify|unlisten|discard|refresh|import|declare|fetch|move|close|attach|detach)\b/i;
-const BLOCKED_FUNCTIONS = /\b(pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|lo_import|lo_export|lo_get|lo_put|dblink|pg_sleep|pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|current_setting|set_config|txid_current|pg_catalog|information_schema)\b/i;
-
-// The read-only role is confined to the ai.* views, but PostgreSQL always keeps
-// pg_catalog implicitly on the search_path — so unqualified catalog relations
-// (pg_roles, pg_settings, pg_database, pg_stat_activity, …) and server-metadata
-// functions stay reachable and leak version / config / role names even though no
-// business data is exposed. The ai.* views never use a pg_/information_schema name,
-// so rejecting them outright is fail-safe. Complements the DB-role privileges.
-const BLOCKED_CATALOG = /\b(pg_[a-z0-9_]+|information_schema|version|current_database|current_catalog|current_schema|current_user|session_user|current_role|inet_server_addr|inet_server_port|inet_client_addr|inet_client_port)\b/i;
 
 // Each ai.* view maps to the app permission a user must already hold to read it,
 // so advanced_query cannot bypass the per-resource RBAC the other tools enforce.
@@ -45,21 +35,17 @@ const VIEW_PERMISSIONS = {
   audit_log: 'audit',
 };
 
-function stripComments(sql) {
-  return String(sql)
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\n]*/g, ' ');
-}
+const VIEWS = new Set(Object.keys(VIEW_PERMISSIONS));
 
-// Return the distinct app resources a query touches. Matching is whole-word and
-// covers both `ai.<view>` and the bare `<view>` (search_path=ai). Over-matching a
-// column/alias that happens to share a view name only ADDS a required permission,
-// so the check is fail-safe: it can never grant access, only withhold it.
+// Return the distinct app resources a query touches: every identifier — bare,
+// quoted or schema-qualified — that is a view name. Over-matching a column/alias
+// that happens to share a view name only ADDS a required permission, so the check
+// is fail-safe: it can never grant access, only withhold it.
 function referencedResources(rawSql) {
-  const bare = stripComments(rawSql).toLowerCase();
+  const names = identifiers(tokenize(rawSql).tokens);
   const resources = new Set();
   for (const [view, resource] of Object.entries(VIEW_PERMISSIONS)) {
-    if (new RegExp(`\\b(?:ai\\.)?${view}\\b`).test(bare)) resources.add(resource);
+    if (names.has(view)) resources.add(resource);
   }
   return [...resources];
 }
@@ -77,52 +63,65 @@ const CONFIDENTIAL_COLUMNS_BY_RESOURCE = {
   maintenance: ['cost'],
 };
 
-// A `*` that expands view columns (`SELECT *`, `t.*`, `, *`) — NOT `count(*)` or a
-// `col * 2` multiplication, both of which name no confidential column on their own.
-function hasWildcardSelect(bareLower) {
-  if (/\bselect\s+\*/.test(bareLower)) return true;      // SELECT *
-  if (/[a-z_][a-z0-9_]*\s*\.\s*\*/.test(bareLower)) return true; // t.*
-  if (/,\s*\*(?:\s|,|$)/.test(bareLower)) return true;   // , *
-  return false;
-}
+// Every column of the views that carry a confidential one. `a.<something else>` is
+// not a column: PostgreSQL then reads it as a function applied to the whole row
+// (`a.row_to_json`, `a.text`), which hands out the cost columns unnamed.
+const COLUMNS_OF_CONFIDENTIAL_VIEWS = {
+  assets: `id asset_tag serial_number imei imei2 brand model category status current_employee_id
+    current_employee_name responsible_employee_name location mac_ethernet mac_wifi specs notes
+    firmware_version warranty_end_date purchase_date cost salvage_value lifecycle_months infra_role
+    rack mgmt_ip created_at updated_at company_id`.split(/\s+/),
+  contracts: `id provider_id title contract_number category status start_date end_date renewal_date
+    notice_days auto_renew cost_amount cost_currency billing_cycle owner_employee_name visibility
+    created_at`.split(/\s+/),
+  licenses: `id software_name vendor total_seats used_seats status expiration_date purchase_type
+    purchase_date purchase_amount purchase_currency provider_id contract_id created_at
+    company_id`.split(/\s+/),
+  mobile_lines: `id phone_number operator plan sim_serial monthly_cost status current_employee_id
+    current_employee_name reserved_for_employee_id created_at updated_at`.split(/\s+/),
+  maintenance: `id asset_id asset_tag service_company issue_description cost sent_date return_date
+    previous_status resolution_note`.split(/\s+/),
+};
 
-// Resources whose CONFIDENTIAL columns this query could surface — because it
-// names one of those columns anywhere (SELECT, WHERE, HAVING…) or uses a column
-// wildcard that would expand them. Naming the column in the SQL text is the only
-// way to reference its value, so a `cost AS revenue` alias is still caught (the
-// word `cost` is present); `SELECT *` is caught by the wildcard rule. Fail-safe:
-// it can only ADD a required view_confidential check, never remove one.
+// Resources whose CONFIDENTIAL columns this query could surface: it names one of
+// those columns anywhere (SELECT, WHERE, HAVING…), expands columns with `*`, or
+// uses a whole row as a value. An alias does not help (`cost AS revenue` still
+// names `cost`), and renaming by position is refused by the parser. Fail-safe: it
+// can only ADD a required view_confidential check, never remove one.
 function confidentialResourcesTouched(rawSql) {
-  const bare = stripComments(rawSql).toLowerCase();
-  const wild = hasWildcardSelect(bare);
-  const out = new Set();
-  for (const resource of referencedResources(rawSql)) {
-    const cols = CONFIDENTIAL_COLUMNS_BY_RESOURCE[resource];
-    if (!cols) continue;
-    if (wild || cols.some((c) => new RegExp(`\\b${c}\\b`).test(bare))) out.add(resource);
+  const { tokens } = tokenize(rawSql);
+  const names = identifiers(tokens);
+  const { ranges, bare, qualified, wildcard } = analyze(tokens, VIEWS);
+
+  const wholeRow = new Set(); // views read as a row
+  for (const name of bare) for (const view of ranges.get(name) || []) wholeRow.add(view);
+  for (const [name, column] of qualified) {
+    for (const view of ranges.get(name) || []) {
+      const known = COLUMNS_OF_CONFIDENTIAL_VIEWS[view];
+      if (known && !known.includes(column)) wholeRow.add(view);
+    }
   }
-  return [...out];
+  const rowResources = new Set([...wholeRow].map((view) => VIEW_PERMISSIONS[view]));
+
+  return referencedResources(rawSql).filter((resource) => {
+    const cols = CONFIDENTIAL_COLUMNS_BY_RESOURCE[resource];
+    return cols && (wildcard || rowResources.has(resource) || cols.some((c) => names.has(c)));
+  });
 }
 
+/** Refuse anything but one read-only SELECT over the ai.* views; returns it without comments. */
 function validateSql(raw) {
-  let sql = String(raw || '').trim();
+  const sql = String(raw || '').trim();
   if (!sql) throw HttpError.badRequest('SQL is empty');
   if (sql.length > MAX_SQL_LEN) throw HttpError.badRequest('SQL is too long');
-  sql = sql.replace(/;\s*$/, '').trim(); // allow one trailing semicolon only
-
-  const bare = stripComments(sql).trim();
-  if (bare.includes(';')) throw HttpError.badRequest('Only a single statement is allowed');
-  if (!/^(select|with)\b/i.test(bare)) {
-    throw HttpError.badRequest('Only read-only SELECT / WITH queries are allowed');
-  }
-  if (FORBIDDEN_KEYWORDS.test(bare)) throw HttpError.badRequest('Query contains a forbidden keyword');
-  if (BLOCKED_FUNCTIONS.test(bare)) throw HttpError.badRequest('Query references a blocked function or schema');
-  if (BLOCKED_CATALOG.test(bare)) throw HttpError.badRequest('Query references a system catalog or server-metadata function');
-  return sql;
+  const { tokens, text } = tokenize(sql);
+  if (!tokens.length) throw HttpError.badRequest('SQL is empty');
+  analyze(tokens, VIEWS);
+  return text;
 }
 
 function withLimit(sql) {
-  return /\blimit\s+\d+\b[^)]*$/i.test(sql) ? sql : `${sql}\nLIMIT ${MAX_ROWS}`;
+  return analyze(tokenize(sql).tokens, VIEWS).limited ? sql : `${sql}\nLIMIT ${MAX_ROWS}`;
 }
 
 function clampCell(v) {
@@ -147,59 +146,88 @@ async function isAvailable() {
   return roleAvailable;
 }
 
-async function runReadOnlyQuery(rawSql) {
-  if (!(await isAvailable())) {
-    throw HttpError.badRequest('Advanced query is unavailable on this install (AI read-only role not provisioned)');
-  }
-  const validated = validateSql(rawSql);
-  const finalSql = withLimit(validated);
+// The query runs inside a SECURITY DEFINER function owned by the read-only role.
+// `SET LOCAL ROLE` alone is not a boundary: the session user is privileged, so a
+// query able to call set_config('role', …) could undo it. Inside such a function
+// PostgreSQL refuses to change role or session_authorization at all, so even a
+// query that got past the validator stays on the ai.* views. The function lives
+// in pg_temp and is rolled back with the transaction: no migration, no leftovers.
+const RUNNER_SQL = `
+  CREATE FUNCTION pg_temp.itacm_ai_run(q text) RETURNS SETOF json
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = ai, pg_temp AS $runner$
+  DECLARE r record;
+  BEGIN
+    FOR r IN EXECUTE q LOOP
+      RETURN NEXT row_to_json(r);
+    END LOOP;
+  END $runner$`;
 
+/** Second layer on its own: run `sql` confined to the read-only role. No validation here. */
+async function runConfined(sql) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('SET LOCAL default_transaction_read_only = on');
     await client.query(`SET LOCAL statement_timeout = '${STATEMENT_TIMEOUT}'`);
-    await client.query('SET LOCAL search_path = ai');
+    await client.query('SET LOCAL standard_conforming_strings = on'); // what the tokenizer assumes
     await client.query(`SET LOCAL ROLE ${AI_ROLE}`);
-
-    let result;
     try {
-      result = await client.query(finalSql);
+      await client.query(RUNNER_SQL);
     } catch (err) {
-      const msg = String(err?.message || 'query failed');
-      if (/statement timeout/i.test(msg)) throw HttpError.badRequest('Query timed out (too heavy) — narrow it down');
-      if (/permission denied/i.test(msg)) throw HttpError.badRequest('Query touched a table outside the allowed ai.* views');
-      throw HttpError.badRequest(`Query error: ${msg.replace(/^error:\s*/i, '').slice(0, 200)}`);
+      console.error('[ai-sql] could not prepare the confined runner:', err.message);
+      throw HttpError.badRequest('Advanced query is unavailable on this install (the AI role may not create temporary objects)');
     }
-
-    const columns = (result.fields || []).map((f) => f.name);
-    const allRows = Array.isArray(result.rows) ? result.rows : [];
-    const rows = allRows.slice(0, MAX_ROWS).map((r) => {
-      const out = {};
-      for (const c of columns) out[c] = clampCell(r[c]);
-      return out;
-    });
-    return {
-      columns,
-      rows,
-      rowCount: allRows.length,
-      truncated: allRows.length > MAX_ROWS,
-      sql: finalSql,
-    };
+    // Cannot be switched back once the transaction has run a query.
+    await client.query('SET TRANSACTION READ ONLY');
+    const { rows } = await client.query('SELECT pg_temp.itacm_ai_run($1) AS r', [sql]);
+    return rows.map((x) => x.r);
   } finally {
     await client.query('ROLLBACK').catch(() => {});
     client.release();
   }
 }
 
+async function runReadOnlyQuery(rawSql) {
+  if (!(await isAvailable())) {
+    throw HttpError.badRequest('Advanced query is unavailable on this install (AI read-only role not provisioned)');
+  }
+  const finalSql = withLimit(validateSql(rawSql));
+
+  let allRows;
+  try {
+    allRows = await runConfined(finalSql);
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    const msg = String(err?.message || 'query failed');
+    if (/statement timeout/i.test(msg)) throw HttpError.badRequest('Query timed out (too heavy) — narrow it down');
+    if (/permission denied/i.test(msg)) throw HttpError.badRequest('Query touched a table outside the allowed ai.* views');
+    throw HttpError.badRequest(`Query error: ${msg.replace(/^error:\s*/i, '').slice(0, 200)}`);
+  }
+
+  const columns = Object.keys(allRows[0] || {});
+  const rows = allRows.slice(0, MAX_ROWS).map((r) => {
+    const out = {};
+    for (const c of columns) out[c] = clampCell(r[c]);
+    return out;
+  });
+  return {
+    columns,
+    rows,
+    rowCount: allRows.length,
+    truncated: allRows.length > MAX_ROWS,
+    sql: finalSql,
+  };
+}
+
 module.exports = {
   validateSql,
   withLimit,
   runReadOnlyQuery,
+  runConfined,
   isAvailable,
   referencedResources,
   confidentialResourcesTouched,
   CONFIDENTIAL_COLUMNS_BY_RESOURCE,
+  COLUMNS_OF_CONFIDENTIAL_VIEWS,
   VIEW_PERMISSIONS,
   AI_ROLE,
   MAX_ROWS,
