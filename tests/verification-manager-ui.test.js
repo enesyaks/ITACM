@@ -85,3 +85,19 @@ test('the answers in the history follow the kind of check', async () => {
   await s.mine();
   assert.deepEqual([...s.el.html.matchAll(/vf\.(teamWrong|notTeam|notMine)\b/g)].map((m) => m[1]), ['teamWrong', 'notTeam', 'notMine']);
 });
+
+test('items nobody could be asked about are not counted as answers or issues', async () => {
+  const round = { id: 'r', plan: 'p', audience_type: 'equipment_manager', kinds: ['assets'], started: '2027-01-01', due: '2027-01-10', channel: 'app', months: 0,
+    total: 10, done: 7, returned: 1, unrouted: 4, issues: 5, expired: 0, finished: false };
+  const panel = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+  const host = { innerHTML: '', querySelector: () => panel, querySelectorAll: () => [] };
+  const context = vm.createContext({
+    t: (k) => k, i18nLang: () => 'tr', esc: String, AppConfig: {}, Auth: { canIam: () => true }, location: { hash: '' }, URLSearchParams,
+    api: async () => ({ rounds: [round], issues: [], scope: null, mailReady: false }),
+  });
+  vm.runInContext(read('verification.js') + ';this.V=Verification', context);
+  await context.V.admin({ querySelector: (s) => (s === '[data-verify-admin]' ? host : null) }, true);
+  await new Promise(setImmediate);
+  assert.match(panel.innerHTML, /<strong>2\/5<\/strong>vf\.progress/);
+  assert.match(panel.innerHTML, /40% · 2 \/ 5 vf\.progress · 1 vf\.issues · 1 vf\.returned · 4 vf\.unrouted/);
+});

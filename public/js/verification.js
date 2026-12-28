@@ -323,7 +323,7 @@ const Verification = (() => {
               ${first?`<small>${label('channel')} · ${label(r.channel||'app')}</small>`:''}
               ${r.finished?`<small>${esc(t('dash.completed'))} · ${label('expired')} ${r.expired||0}</small>`:''}
               <progress value="${answered}" max="${n||1}"></progress>
-              <small>${n ? Math.round(answered*100/n)+'% · ' : ''}${answered} / ${n} ${label('progress')} · ${r.issues} ${label('issues')}${r.returned?' · '+r.returned+' '+label('returned'):''}${r.unrouted?' · '+r.unrouted+' '+label('unrouted'):''}</small>
+              <small>${n ? Math.round(answered*100/n)+'% · ' : ''}${answered} / ${n} ${label('progress')} · ${r.issues-(r.unrouted||0)} ${label('issues')}${r.returned?' · '+r.returned+' '+label('returned'):''}${r.unrouted?' · '+r.unrouted+' '+label('unrouted'):''}</small>
               ${first&&r.next_run?`<small>${label('next')} · ${date(r.next_run)} (${r.months} ${label('month')})</small>`:''}
               <div class="vf-actions" data-id="${r.id}" data-plan="${r.plan}">${button(r.finished?'report':'open','list')}${manage&&first&&(!seats||!r.finished||r.next_run)?button('channel','tune'):''}${manage&&first&&r.next_run?button('stop','event_busy'):''}</div></article>`;
           }).join('')||`<div class="vf-part">${label('empty')}</div>`}</section>
