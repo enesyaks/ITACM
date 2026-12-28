@@ -8,6 +8,7 @@ const {
 } = require('./assetSerial');
 const { HttpError } = require('../../utils/httpError');
 const { isFutureDay } = require('../../utils/purchaseDate');
+const { DEFAULT_CURRENCY } = require('../../utils/defaults');
 const { normalizeSale, formatSaleSummary, appendSaleToNotes } = require('../../utils/saleNote');
 const { resolveLifecycles, depreciationFor, lifecycleProgress } = require('../../utils/depreciation');
 
@@ -540,6 +541,30 @@ async function receiveHardware(client, input, actor, order) {
 
 function assertPurchased(date) {
   if (date && isFutureDay(date)) throw HttpError.badRequest('Purchase date cannot be in the future', { code: 'purchase_future' });
+}
+
+/**
+ * Put the price paid on each received device: the order total shared out in whole
+ * cents, the rest on the last one. `first` is how many units came before these.
+ * assets.cost has no currency, so another currency is noted and never converted.
+ */
+async function recordPurchaseCost(client, assets, { order, first, created }, actor) {
+  const quote=order.quotes[order.selected];
+  if(!assets.length||!quote)return;
+  const {rows:[app]}=await client.query('SELECT currency FROM app_settings WHERE id=1');
+  const cents=Math.round(quote.total*100), unit=Math.floor(cents/order.quantity);
+  for(const [i,asset] of assets.entries()){
+    const last=first+i===order.quantity-1;
+    const price=((last?cents-unit*(order.quantity-1):unit)/100).toFixed(2);
+    // NUMERIC(12,2) ends below ten billion; a larger price is noted like a foreign one.
+    const fits=quote.currency===(app?.currency||DEFAULT_CURRENCY)&&price<1e10;
+    // Zero is the column's "not entered"; anything else was typed by somebody.
+    const saved=fits&&(await client.query(
+      'UPDATE assets SET cost=$2,updated_at=now() WHERE id=$1 AND cost=0',[asset.id,price])).rowCount>0;
+    if(fits&&(created||!saved))continue;
+    await insertAssetHistory(client,{assetId:asset.id,assetTag:asset.assetTag,actionType:'updated',
+      notes:`PO-${order.id.slice(0,8)} · ${price} ${quote.currency}`,itUser:actor});
+  }
 }
 
 async function createAsset(body, itUser) {
@@ -1150,6 +1175,6 @@ async function returnAsset(assetId, { conditionNote } = {}, itUser, transaction)
 }
 
 module.exports = {
-  receiveHardware, createAsset, updateAsset, listAssets, assetSummary, getAsset, returnAsset, nextAssetTag,
+  receiveHardware, recordPurchaseCost, createAsset, updateAsset, listAssets, assetSummary, getAsset, returnAsset, nextAssetTag,
   listEverAssignedAssetIds,
 };

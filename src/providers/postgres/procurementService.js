@@ -189,6 +189,8 @@ async function change(input, actor) {
         if(input.warranty) await c.query('UPDATE assets SET warranty_end_date=coalesce(warranty_end_date,$2) WHERE id=$1',[asset.id,input.warranty]);
         assets=[{id:asset.id,assetTag:asset.asset_tag}];
       }
+      await require('./assetService').recordPurchaseCost(c,assets,
+        {order:p,first:p.received_quantity,created:serials!==undefined},actor);
       // A unique request id on the first row protects the entire atomic batch.
       for(const [i,asset] of (assets.length?assets:[null]).entries()){
         await c.query(`INSERT INTO purchase_receipts(draft_id,units,invoice,asset_id,request_id) VALUES($1,$2,$3,$4,$5)`,
