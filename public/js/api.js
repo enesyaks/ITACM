@@ -273,7 +273,7 @@ async function loginWithMfa({ mfaToken, code, backupCode, rememberMe = false }) 
   const data = await api('/auth/mfa/verify', { method: 'POST', body });
   const profile = await api('/auth/verify-token', { method: 'POST', sessionToken: data.token });
   Auth.save(data.token, profile, { remember: !!rememberMe || !!data.rememberMe });
-  return profile;
+  return { ...profile, mfaUnreadable: !!data.mfaUnreadable };
 }
 
 async function loginWithSsoTicket(ticket) {

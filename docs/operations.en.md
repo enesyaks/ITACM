@@ -178,6 +178,11 @@ docker compose exec api npm run reset-password -- owner@example.com --clear-mfa
 docker compose exec api npm run reset-password -- owner@example.com --password 'NewStrongPass123'
 ```
 
+> [!IMPORTANT]
+> **Authenticator keys and `JWT_SECRET`.** Two-step verification keys are encrypted with a key derived from `JWT_SECRET`. If that value changes or is lost, codes from the app stop working and the sign-in screen says why. Passwords are not affected. Sign in with a backup code and set up two-step verification again; an Owner without a backup code uses the `--clear-mfa` command above.
+>
+> **Backups made before this version still hold these keys as plain text.** Delete old backups you no longer need, local and remote. If one may have been seen by others, set up two-step verification again for the accounts in it.
+
 > A server-side attacker who already has shell/DB access can of course do this too — but they could also read `JWT_SECRET` from `.env` and forge any session. Server compromise is total for **any** self-hosted app; protect the host (key-only SSH, firewall, `chmod 600 .env`, off-site encrypted backups, ideally a Cloudflare Tunnel so the origin has no public ports).
 
 ---

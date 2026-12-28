@@ -36,6 +36,8 @@ Uzak yükleme başarısız olursa yerel yedek korunur ve yalnızca uzak kopya 5,
 
 Saklama sayısı yalnızca uygulamanın kendi yazdığı `itacm-<tarih>_<saat>-<milisaniye>` adlı tam çiftlere uygulanır. Klasöre elle koyduğunuz dosyalar silinmez. Yarıda kesilen yedeğin kalıntısı uygulama yeniden açıldıktan en geç birkaç dakika sonra temizlenir ve geçmişe başarısız olarak yazılır.
 
+Bu sürümden önce alınan yedekler iki adımlı doğrulama anahtarlarını düz metin taşır. Ne yapılacağı [işletim belgesindedir](operations.tr.md#kilitlenen-ownerı-kurtarma-parola--mfa-unutuldu).
+
 ### Büyük yedeği elle geri yükleme
 
 Ekrandan geri yükleme 2 GiB ile sınırlıdır. Daha büyük yedek alınır, ancak ekran bunu "ekrandan geri yüklenemez" diye gösterir. Boş bir kurulumda, docker-compose.yml dosyasının bulunduğu klasörde ve kaynak sunucunun JWT_SECRET değeriyle şu adımları izleyin. İlk komutlar hedefteki veritabanının yerine yedeği koyar. POSTGRES_USER veya POSTGRES_DB değiştirdiyseniz `itacm` yerine onları yazın.

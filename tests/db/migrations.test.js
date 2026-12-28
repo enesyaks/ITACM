@@ -23,7 +23,7 @@ test('schema + migrations on a fresh database', db.skipReason ? { skip: db.skipR
 
   await t.test('every migration file is recorded as applied', async () => {
     const dir = path.join(__dirname, '..', '..', 'src', 'providers', 'postgres', 'migrations');
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+    const files = fs.readdirSync(dir).filter((f) => /\.(sql|js)$/.test(f)).sort();
     const { rows } = await query('SELECT name FROM schema_migrations ORDER BY name');
     assert.deepEqual(rows.map((r) => r.name), files,
       'schema_migrations must list exactly the migration files on disk');
