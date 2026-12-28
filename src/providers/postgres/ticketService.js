@@ -17,6 +17,7 @@ const TYPES = new Set(['incident', 'request']);
 const PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
 const STATUSES = new Set(['new', 'open', 'in_progress', 'pending', 'resolved', 'closed', 'cancelled']);
 const TERMINAL = new Set(['resolved', 'closed', 'cancelled']);
+const isSolved = (status) => status === 'resolved' || status === 'closed';
 const LEVELS = new Set(['low', 'medium', 'high']);
 const RESOLUTION_CODES = new Set(['fixed', 'workaround', 'no_fault', 'duplicate', 'not_reproducible', 'user_education', 'spam']);
 
@@ -139,6 +140,8 @@ function stripSla(row) {
   // (the plain-language resolution note + the requester's own CSAT stay visible).
   delete row.problemId; delete row.problemNumber; delete row.problemTitle;
   delete row.resolutionCode;
+  // The desk may write the note while it works; it is the answer once solved.
+  if (!isSolved(row.status)) delete row.resolutionNote;
   // Nor the ticket this one was linked to as a duplicate: its master usually
   // belongs to SOMEBODY ELSE — four people report one printer — and its subject
   // is that person's words. The requester is told their own status, not another
@@ -360,10 +363,9 @@ async function requireNoPendingApproval(run, approvalId) {
  * them; those can still be closed, and what they do have cannot be removed.
  */
 function requireResolution(cur, patch) {
-  const solved = (status) => status === 'resolved' || status === 'closed';
   const next = patch.status !== undefined ? patch.status : cur.status;
-  if (!solved(next)) return;
-  const entering = !solved(cur.status);
+  if (!isSolved(next)) return;
+  const entering = !isSolved(cur.status);
   const missing = [['resolutionCode', 'resolution_code'], ['resolutionNote', 'resolution_note']].filter(([key, column]) => {
     const had = String(cur[column] || '').trim();
     const has = patch[key] === undefined ? had : String(patch[key] || '').trim();
@@ -1915,7 +1917,8 @@ async function getByCsatToken(token) {
        FROM tickets WHERE csat_token = $1`, [tok]
   );
   if (!rows[0]) throw HttpError.notFound('Rating link not found');
-  return { ...rows[0], state: csatState(rows[0]) };
+  const note = isSolved(rows[0].status) ? rows[0].resolutionNote : null;
+  return { ...rows[0], resolutionNote: note, state: csatState(rows[0]) };
 }
 
 /**
