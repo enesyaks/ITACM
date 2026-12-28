@@ -31,6 +31,7 @@ let ticks = 0;
 
 function start() {
   if (timer) return timer;
+  backupService.recoverInterrupted().catch(err => console.warn('[backup] clean-up failed:', err.message));
   timer = setInterval(() => {
     require('../providers/postgres/accountDevices').deliver().catch(()=>console.warn('[push] check failed'));
     require('../providers/postgres/centerActions').alertFailures().catch(()=>console.warn('[security] alert check failed'));

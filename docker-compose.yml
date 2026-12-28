@@ -119,6 +119,9 @@ services:
       BACKUP_KEEP: ${BACKUP_KEEP:-7}
       BACKUP_DIR: ${BACKUP_DIR:-}
       MINIO_ALLOWED_ORIGINS: "${MINIO_ALLOWED_ORIGINS:-}"
+      # Certificate file of your own authority, as a path inside the container
+      # (for example /app/data/minio-ca.crt). Read once at start-up.
+      NODE_EXTRA_CA_CERTS: "${NODE_EXTRA_CA_CERTS:-}"
       # Single-provider SSO (OpenID Connect), invite-only. Off by default; the
       # redirect URI must be registered verbatim at the IdP. Secrets are env-only.
       SSO_ENABLED: ${SSO_ENABLED:-}

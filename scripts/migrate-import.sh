@@ -101,6 +101,19 @@ if [ ! -f "$SQL" ]; then
   exit 1
 fi
 
+if [ ! -f "$DOCS" ]; then
+  # Every export has a document archive. Go on without one only when no row names a stored file.
+  STORED="$(gunzip -c "$SQL" | LC_ALL=C awk -F '\t' '
+    /^COPY .* FROM stdin;$/ { col=0; s=$0; sub(/^[^(]*[(]/,"",s); sub(/[)] FROM stdin;$/,"",s); n=split(s,c,/, /); for(i=1;i<=n;i++) if(c[i]=="storage_path") col=i; next }
+    $0=="\\." { col=0; next }
+    col && $col!="" && $col!="\\N" { found++ }
+    END { print found+0 }')"
+  if [ "$STORED" != "0" ]; then
+    red "files/documents.tar.gz is missing, but the data refers to ${STORED} stored document(s). Nothing was changed."
+    exit 1
+  fi
+fi
+
 if [ -z "$(docker compose ps -q db 2>/dev/null)" ]; then
   red "The 'db' container is not running. Start: docker compose up -d"
   exit 1

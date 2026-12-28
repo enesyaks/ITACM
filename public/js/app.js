@@ -2243,6 +2243,10 @@ async function submitObMigrate(host) {
     if (errBox) { errBox.textContent = t('ob.migrateNeedFile'); errBox.classList.remove('hidden'); }
     return;
   }
+  if (file.size > 2 * 1024 ** 3) {
+    if (errBox) { errBox.textContent = t('srv.package_large'); errBox.classList.remove('hidden'); }
+    return;
+  }
   const setupToken = ((tokenInp && tokenInp.value) || '').trim() || obSetupToken || '';
   if (!setupToken) {
     const wrap = $('#ob-migrate-key-wrap', host);
@@ -2260,7 +2264,8 @@ async function submitObMigrate(host) {
     let json = {};
     try { json = await res.json(); } catch { /* non-json */ }
     if (!res.ok || json.success === false) {
-      throw new Error((json && json.error) || `Import failed (${res.status})`);
+      const key = `srv.${json?.details?.code}`;
+      throw new Error(t(key) !== key ? t(key) : (json && json.error) || `Import failed (${res.status})`);
     }
     toast(t('ob.migrateDone'), 'success');
     await loadAppConfig();

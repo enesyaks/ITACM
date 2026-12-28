@@ -17,11 +17,34 @@ const { createGzip, createGunzip } = require('zlib');
 const config = require('../../config');
 const { query, pool } = require('./pool');
 const { HttpError } = require('../../utils/httpError');
+const { maxPackageBytes } = require('../../utils/packageLimit');
+const { dumpHasStoredFiles } = require('../../utils/dumpDocuments');
 
 const FORMAT = 'itacm-migrate-v1';
 const MIN_UPLOAD_BYTES = 32;
 let exportLock = null;
 let importLock = null;
+
+function damaged(message = 'The migration package is damaged or incomplete') {
+  return HttpError.badRequest(message, { code: 'package_damaged' });
+}
+
+/**
+ * Run one step on an uploaded package. A tool that rejects the file means a bad
+ * package; a full disk or a missing tool is the server's own problem.
+ */
+async function packageStep(step, refusal = damaged) {
+  try {
+    return await step();
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    if (require('./backupTarget').reasonOf(err) === 'backup.why.disk')
+      throw new HttpError(507, 'Not enough disk space on the server', { code: 'package_disk' });
+    if (typeof err.exitCode !== 'number' && !/^Z_|^ERR_/.test(err.code || '')) throw err;
+    console.warn('[migration] package refused:', err.message);
+    throw refusal();
+  }
+}
 
 function dataRoot() {
   return config.dataDir || path.join(process.cwd(), 'data');
@@ -50,7 +73,7 @@ function run(cmd, args, opts = {}) {
     child.on('error', reject);
     child.on('close', (code) => {
       if (code === 0) resolve({ stdout, stderr });
-      else reject(new Error(`${cmd} exited ${code}: ${(stderr || stdout || '').slice(0, 800)}`));
+      else reject(Object.assign(new Error(`${cmd} exited ${code}: ${(stderr || stdout || '').slice(0, 800)}`), { exitCode: code }));
     });
     if (opts.input && child.stdin) {
       // Same EPIPE risk: the child may exit before reading its input.
@@ -110,7 +133,7 @@ async function assertImportAllowed(setupToken) {
   const token = extractSetupToken(setupToken);
   const row = await assertNotOnboarded();
   if (!row.setupToken || !tokensEqual(row.setupToken, token)) {
-    throw HttpError.forbidden('Invalid setup token');
+    throw HttpError.forbidden('Invalid setup token', { code: 'package_token' });
   }
   return row;
 }
@@ -128,12 +151,12 @@ function isUnsafeArchiveMember(name) {
 function assertSafeArchiveMembers(names, { requireDocumentsPrefix = false } = {}) {
   for (const name of names) {
     if (isUnsafeArchiveMember(name)) {
-      throw HttpError.badRequest(`Unsafe path in archive: ${String(name).slice(0, 200)}`);
+      throw HttpError.badRequest(`Unsafe path in archive: ${String(name).slice(0, 200)}`, { code: 'package_unsafe' });
     }
     if (requireDocumentsPrefix) {
       const n = name.replace(/\\/g, '/').replace(/\/+$/, '');
       if (n !== 'documents' && !n.startsWith('documents/')) {
-        throw HttpError.badRequest('documents archive must only contain paths under documents/');
+        throw HttpError.badRequest('documents archive must only contain paths under documents/', { code: 'package_unsafe' });
       }
     }
   }
@@ -155,20 +178,20 @@ function assertExtractedTreeSafe(workDir) {
         try {
           target = fs.realpathSync(full);
         } catch {
-          throw HttpError.badRequest('Archive contains invalid or dangling symlink');
+          throw HttpError.badRequest('Archive contains invalid or dangling symlink', { code: 'package_unsafe' });
         }
         if (!underRoot(target)) {
-          throw HttpError.badRequest('Archive contains symlink escaping extract directory');
+          throw HttpError.badRequest('Archive contains symlink escaping extract directory', { code: 'package_unsafe' });
         }
       }
       let resolved;
       try {
         resolved = fs.realpathSync(full);
       } catch {
-        throw HttpError.badRequest('Archive contains invalid path after extract');
+        throw HttpError.badRequest('Archive contains invalid path after extract', { code: 'package_unsafe' });
       }
       if (!underRoot(resolved)) {
-        throw HttpError.badRequest('Extracted path escapes work directory');
+        throw HttpError.badRequest('Extracted path escapes work directory', { code: 'package_unsafe' });
       }
       if (st.isDirectory() && !st.isSymbolicLink()) walk(full);
     }
@@ -194,17 +217,13 @@ function detectArchiveKind(archivePath) {
   const buf = readMagic(archivePath);
   if (buf[0] === 0x50 && buf[1] === 0x4b) return 'zip';
   if (buf[0] === 0x1f && buf[1] === 0x8b) return 'tar';
-  throw HttpError.badRequest('Unsupported package — use .tar.gz or .zip (itacm-migrate-v1)');
+  throw damaged('Unsupported package — use .tar.gz or .zip (itacm-migrate-v1)');
 }
 
 async function listArchiveMembers(archivePath, kind) {
   if (kind === 'zip') {
-    try {
-      const { stdout } = await run('unzip', ['-Z1', archivePath]);
-      return (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
-    } catch (err) {
-      throw HttpError.badRequest(`Cannot list zip members (is unzip installed?): ${err.message}`);
-    }
+    const { stdout } = await run('unzip', ['-Z1', archivePath]);
+    return (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
   }
   const { stdout } = await run('tar', ['tzf', archivePath]);
   return (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -215,11 +234,11 @@ function cleanupExportArtifacts({ archivePath, pkgDir } = {}) {
   if (archivePath) rmrf(archivePath);
 }
 
-async function saveUploadStream(req, { maxBytes = 2 * 1024 * 1024 * 1024 } = {}) {
+async function saveUploadStream(req, { maxBytes = maxPackageBytes } = {}) {
   const dir = path.join(migrationsRoot(), 'uploads');
   ensureDir(dir);
   const dest = path.join(dir, `upload-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.bin`);
-  const out = fs.createWriteStream(dest);
+  const out = fs.createWriteStream(dest, { mode: 0o600 });
   let bytes = 0;
   try {
     await new Promise((resolve, reject) => {
@@ -230,7 +249,7 @@ async function saveUploadStream(req, { maxBytes = 2 * 1024 * 1024 * 1024 } = {})
           req.destroy();
           out.destroy();
           rmrf(dest);
-          reject(HttpError.badRequest(`Upload exceeds ${maxBytes} bytes`));
+          reject(HttpError.badRequest(`Upload exceeds ${maxBytes} bytes`, { code: 'package_large' }));
         }
       };
       req.on('data', onData);
@@ -245,14 +264,14 @@ async function saveUploadStream(req, { maxBytes = 2 * 1024 * 1024 * 1024 } = {})
   }
   if (bytes < MIN_UPLOAD_BYTES) {
     rmrf(dest);
-    throw HttpError.badRequest('Upload too small to be a valid migration package');
+    throw damaged('Upload too small to be a valid migration package');
   }
   return { path: dest, bytes };
 }
 
 async function dumpDatabase(sqlGzPath) {
   ensureDir(path.dirname(sqlGzPath));
-  const out = fs.createWriteStream(sqlGzPath);
+  const out = fs.createWriteStream(sqlGzPath, { mode: 0o600 });
   const gzip = createGzip();
   const dump = spawn('pg_dump', ['--clean', '--if-exists', config.databaseUrl], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -276,8 +295,14 @@ async function dumpDatabase(sqlGzPath) {
   });
 }
 
+/** Create the file privately first; tar then writes into it and keeps the mode. */
+function privateFile(file) {
+  fs.closeSync(fs.openSync(file, 'w', 0o600));
+}
+
 async function packDocuments(tarGzPath) {
   ensureDir(path.dirname(tarGzPath));
+  privateFile(tarGzPath);
   const docsDir = path.join(dataRoot(), 'documents');
   if (!fs.existsSync(docsDir)) {
     const empty = path.join(path.dirname(tarGzPath), '_empty_docs');
@@ -290,6 +315,7 @@ async function packDocuments(tarGzPath) {
 }
 
 async function packPackageTar(pkgDir, archivePath) {
+  privateFile(archivePath);
   await run('tar', ['czf', archivePath, '-C', path.dirname(pkgDir), path.basename(pkgDir)]);
 }
 
@@ -358,7 +384,7 @@ async function assertNotOnboarded() {
   const { rows } = await query('SELECT onboarded, setup_token AS "setupToken" FROM app_settings WHERE id = 1');
   if (!rows[0]) throw HttpError.badRequest('app_settings missing');
   if (rows[0].onboarded) {
-    throw HttpError.conflict('Instance is already onboarded — migration import is only allowed on a fresh install');
+    throw HttpError.conflict('Instance is already onboarded — migration import is only allowed on a fresh install', { code: 'package_onboarded' });
   }
   return rows[0];
 }
@@ -366,18 +392,14 @@ async function assertNotOnboarded() {
 async function extractArchive(archivePath, workDir) {
   ensureDir(workDir);
   const kind = detectArchiveKind(archivePath);
-  const members = await listArchiveMembers(archivePath, kind);
-  if (!members.length) throw HttpError.badRequest('Archive is empty');
+  const members = await packageStep(() => listArchiveMembers(archivePath, kind));
+  if (!members.length) throw damaged('Archive is empty');
   assertSafeArchiveMembers(members);
 
   if (kind === 'zip') {
-    try {
-      await run('unzip', ['-q', archivePath, '-d', workDir]);
-    } catch (err) {
-      throw HttpError.badRequest(`Cannot unzip package (is unzip installed?): ${err.message}`);
-    }
+    await packageStep(() => run('unzip', ['-q', archivePath, '-d', workDir]));
   } else {
-    await run('tar', ['xzf', archivePath, '-C', workDir]);
+    await packageStep(() => run('tar', ['xzf', archivePath, '-C', workDir]));
   }
   assertExtractedTreeSafe(workDir);
 
@@ -394,11 +416,11 @@ async function extractArchive(archivePath, workDir) {
     return null;
   };
   const pkg = findPkg(workDir);
-  if (!pkg) throw HttpError.badRequest('Not a valid itacm-migrate package (missing db/itacm.sql.gz)');
+  if (!pkg) throw damaged('Not a valid itacm-migrate package (missing db/itacm.sql.gz)');
   const pkgReal = fs.realpathSync(pkg);
   const workReal = fs.realpathSync(workDir);
   if (pkgReal !== workReal && !pkgReal.startsWith(workReal + path.sep)) {
-    throw HttpError.badRequest('Package directory escaped extract directory');
+    throw HttpError.badRequest('Package directory escaped extract directory', { code: 'package_unsafe' });
   }
   return pkg;
 }
@@ -410,38 +432,42 @@ async function restoreDatabase(sqlGzPath) {
   psql.stderr.on('data',c=>{if(stderr.length<1200)stderr+=c;});
   const exit=new Promise((resolve,reject)=>{
     psql.once('error',reject);
-    psql.once('close',code=>code===0?resolve():reject(new Error('psql restore exited '+code+': '+stderr.slice(0,1200))));
+    psql.once('close',code=>code===0?resolve():reject(Object.assign(new Error('psql restore exited '+code+': '+stderr.slice(0,1200)),{exitCode:code})));
   });
   const input=pipeline(fs.createReadStream(sqlGzPath),createGunzip(),
     require('../../utils/dumpHeader').portableHeader,psql.stdin);
   const results=await Promise.allSettled([exit,input]);
-  for(const r of results)if(r.status==='rejected')throw r.reason;
+  const failed=results.find(r=>r.status==='rejected')?.reason;
+  // Exit 3: the server refused a statement and rolled everything back.
+  if(failed?.exitCode===3)await packageStep(()=>{throw failed;},()=>HttpError.badRequest(
+    'The database in the package could not be restored; nothing was changed',{code:'package_database'}));
+  if(failed)throw failed;
   try { await pool.query('SELECT 1'); } catch { /* next request gets a fresh client */ }
 }
 
 async function restoreDocuments(docsGzPath,restore) {
   if (!docsGzPath || !fs.existsSync(docsGzPath)) return restore();
-  const { stdout } = await run('tar', ['tzf', docsGzPath]);
+  const { stdout } = await packageStep(() => run('tar', ['tzf', docsGzPath]));
   const names = (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
   assertSafeArchiveMembers(names, { requireDocumentsPrefix: true });
 
   const tmp = path.join(migrationsRoot(), `docs-restore-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
   ensureDir(tmp);
   try {
-    await run('tar', ['xzf', docsGzPath, '-C', tmp]);
+    await packageStep(() => run('tar', ['xzf', docsGzPath, '-C', tmp]));
     assertExtractedTreeSafe(tmp);
     const docsSrc = path.join(tmp, 'documents');
     if (fs.existsSync(docsSrc)) {
       const tmpReal = fs.realpathSync(tmp);
       const docsReal = fs.realpathSync(docsSrc);
       if (!docsReal.startsWith(tmpReal + path.sep) && docsReal !== tmpReal) {
-        throw HttpError.badRequest('documents path escaped temp extract directory');
+        throw HttpError.badRequest('documents path escaped temp extract directory', { code: 'package_unsafe' });
       }
     }
     const dest = path.join(dataRoot(), 'documents');
     const previous = tmp + '-previous';
     if (!fs.statSync(docsSrc, {throwIfNoEntry:false})?.isDirectory())
-      throw HttpError.badRequest('Invalid documents directory');
+      throw damaged('Invalid documents directory');
     const hadDocuments=fs.existsSync(dest);
     if (hadDocuments) fs.renameSync(dest, previous);
     let installed=false;
@@ -476,18 +502,22 @@ async function importFromArchive(archivePath, setupToken) {
     }
     const sqlGz = path.join(pkgDir, 'db', 'itacm.sql.gz');
     const docsGz = path.join(pkgDir, 'files', 'documents.tar.gz');
-    if (!fs.existsSync(sqlGz)) throw HttpError.badRequest('Package missing db/itacm.sql.gz');
+    if (!fs.existsSync(sqlGz)) throw damaged('Package missing db/itacm.sql.gz');
     const manifestPath = path.join(pkgDir, 'MANIFEST.json');
     if (fs.existsSync(manifestPath)) {
       try {
         const m = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (m.format && m.format !== FORMAT) throw HttpError.badRequest(`Unsupported package format: ${m.format}`);
+        if (m.format && m.format !== FORMAT) throw damaged(`Unsupported package format: ${m.format}`);
       } catch (err) {
         if (err instanceof HttpError) throw err;
       }
     }
     if(!await require('./backupService').verifyBackup(sqlGz))
-      throw HttpError.badRequest('Invalid database dump');
+      throw damaged('Invalid database dump');
+    // Every export carries a document archive, empty or not. Without one, restore
+    // only when the data itself names no file.
+    if(!fs.existsSync(docsGz)&&await dumpHasStoredFiles(sqlGz))
+      throw HttpError.badRequest('The document archive is missing from the package',{code:'package_documents'});
     await restoreDocuments(docsGz,()=>restoreDatabase(sqlGz));
     // A scheduled dump captures its own in-progress marker on the source server.
     await query(`UPDATE backup_status SET outcome=history->0->>'outcome',

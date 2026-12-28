@@ -14,7 +14,8 @@ const {dataRoot}=require('../../utils/docStorage');
 
 const {pipeline}=require('node:stream/promises');
 const {ListObjectsV2Command,GetObjectCommand}=require('@aws-sdk/client-s3');
-const maxBytes=2*1024**3;
+const {maxPackageBytes:maxBytes,fitsPackage}=require('../../utils/packageLimit');
+const large=p=>!fitsPackage(p.dbBytes+p.documentsBytes);
 async function remote(revision,fn){
   const cfg=await targets.read();
   if(!cfg.target||cfg.locked)throw HttpError.badRequest('recovery.remote');
@@ -24,8 +25,8 @@ async function remote(revision,fn){
     client=await targets.clientFor(cfg.target);
     return await fn(client,cfg.target.bucket,cfg.target.prefix?cfg.target.prefix+'/':'',cfg.revision);
   }catch(e){
-    if(e instanceof HttpError)throw e;
-    throw HttpError.badGateway('backup.failed');
+    if(['NoSuchKey','NotFound'].includes(e?.name))throw HttpError.badRequest('recovery.invalid');
+    throw targets.remoteFailure(e);
   }finally{client?.destroy();}
 }
 async function listRemote(){
@@ -46,7 +47,7 @@ async function listRemote(){
       }
       token=page.NextContinuationToken;
     }while(token);
-    return [...pairs.values()].filter(x=>x.dbBytes&&x.documentsBytes).sort((a,b)=>b.at-a.at);
+    return [...pairs.values()].filter(x=>x.dbBytes&&x.documentsBytes).map(x=>({...x,large:large(x)})).sort((a,b)=>b.at-a.at);
   });
 }
 async function download(name,revision,dir){
@@ -59,7 +60,7 @@ async function download(name,revision,dir){
       const result=await client.send(new GetObjectCommand({Bucket,Key:prefix+file}),{abortSignal});
       const dest=path.join(dir,file);
       if(!(result.ContentLength>0)||result.ContentLength>left){
-        result.Body.destroy();throw HttpError.badRequest('recovery.invalid');
+        result.Body.destroy();throw HttpError.badRequest(result.ContentLength>left?'recovery.large':'recovery.invalid');
       }
       let bytes=0;
       await pipeline(result.Body,async function*(chunks){
@@ -86,7 +87,7 @@ function snapshot(name){
 }
 function list(){
   return backup.listBackups().map(f=>snapshot(f.name)).filter(Boolean)
-    .map(({name,at,dbBytes,documentsBytes})=>({name,at,dbBytes,documentsBytes}));
+    .map(({name,at,dbBytes,documentsBytes})=>({name,at,dbBytes,documentsBytes,large:large({dbBytes,documentsBytes})}));
 }
 async function hash(file){
   const h=crypto.createHash('sha256');
@@ -123,13 +124,14 @@ async function prepare(name,digest,uid,revision){
     if(revision!==undefined)dir=await fs.promises.mkdtemp(path.join(dataRoot(),'.recovery-'));
     const item=dir?await download(name,revision,dir):snapshot(name);
     if(!item)throw HttpError.badRequest('recovery.invalid');
+    if(!dir&&large(item))throw HttpError.badRequest('recovery.large');
     if(digest===undefined)return await inspectFiles(item.sql,item.docs);
     if(typeof digest!=='string'||!/^[a-f0-9]{128}$/.test(digest))throw HttpError.badRequest('recovery.invalid');
     await query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES ('backup.package_requested',$1,$2)",[uid,JSON.stringify({name,revision})]);
     const pkg=await migration.createExportPackage({...item,digest});
     if(fs.statSync(pkg.archivePath).size>maxBytes){
       migration.cleanupExportArtifacts(pkg);
-      throw HttpError.badRequest('recovery.limit');
+      throw HttpError.badRequest('recovery.large');
     }
     return pkg;
   }finally{busy=false;if(dir)await fs.promises.rm(dir,{recursive:true,force:true});}

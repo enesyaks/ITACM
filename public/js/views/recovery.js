@@ -50,12 +50,12 @@ function mountRecovery(host,owner,size,date){
       select.onchange=()=>{
         const p=points[select.selectedIndex];
         get('[data-stats]').textContent='SQL '+size(p.dbBytes)+' · '+t('storage.archive')+' '+size(p.documentsBytes);
-        verify.disabled=p.dbBytes+p.documentsBytes>2*1024**3;
-        get('[data-stats]').textContent+=' · '+t('recovery.limit')+' 2 GiB';
+        verify.disabled=!!p.large;
+        get('[data-stats]').textContent+=' · '+(p.large?t('recovery.large'):t('recovery.limit')+' 2 GiB');
         result.replaceChildren();
       };
       select.onchange();
-      const lock=v=>{cloud.disabled=open.disabled=select.disabled=verify.disabled=v;};
+      const lock=v=>{cloud.disabled=open.disabled=select.disabled=v;verify.disabled=v||!!points[select.selectedIndex].large;};
       verify.onclick=async()=>{
         const {name,revision}=points[select.selectedIndex];
         lock(true);result.textContent=t('common.loading');

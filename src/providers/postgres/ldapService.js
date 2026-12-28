@@ -206,6 +206,7 @@ async function prepareConfig(input, user) {
     ldap.assertUrl(url);
     if (!bindDn) throw HttpError.badRequest('A bind DN (service account) is required');
     if (!baseDn) throw HttpError.badRequest('A search base DN is required');
+    assertPasswordReadable(cur, input.bindPassword);
     if (!nextPassword) throw HttpError.badRequest('A bind password is required');
   }
   for (const key of ['userFilter', 'loginFilter']) {
@@ -273,7 +274,17 @@ function personAttributes(cfg) {
 }
 
 /** Verify the service account can bind and see people. Never writes anything. */
+function assertPasswordReadable(stored, typed) {
+  if (stored.bindPassword && isBlankOrMasked(typed) && !decryptSecret(stored.bindPassword)) {
+    throw HttpError.badRequest(
+      'The directory password could not be decrypted (server secret may have changed) — enter the bind password again',
+      { code: 'secret_unreadable' }
+    );
+  }
+}
+
 async function testConnection(input, user) {
+  assertPasswordReadable(await readRaw(), input?.bindPassword);
   const cfg = await getConfig(input && Object.keys(input).length ? await prepareConfig(input, user) : null);
   ldap.assertUrl(cfg.url);
   if (!cfg.url || !cfg.bindDn || !cfg.bindPassword || !cfg.baseDn) {

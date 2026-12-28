@@ -307,7 +307,34 @@ For NAS storage, set NAS_BACKUP_PATH to an existing writable mount and include c
 
 As Owner, open Settings → System health and storage over HTTPS or localhost. Saving the daily schedule overrides the environment defaults. Choose local retention, provider, existing bucket, region, prefix and dedicated credentials. For private MinIO, set `MINIO_ALLOWED_ORIGINS=https://minio.example.com:9000` on the server and recreate the API container. Use trusted HTTPS origins separated by commas. Store JWT_SECRET securely apart from backups to recover encrypted credentials.
 
+If your own certificate authority signed the MinIO certificate, copy the authority's PEM file into the data directory, put its path in `.env` and recreate the API container. The file is read once at start-up.
+
+```sh
+docker compose cp minio-ca.crt api:/app/data/minio-ca.crt
+# .env
+NODE_EXTRA_CA_CERTS=/app/data/minio-ca.crt
+docker compose up -d api
+```
+
 The connection check uses HeadBucket. Verify write permissions with a manual backup and check both objects. Configure remote retention on the bucket.
+
+When an upload fails, the local backup stays and only the remote copy is tried again, after 5, 15, 45, 120 and 240 minutes, five times at most. A newer backup takes its place.
+
+Retention applies only to complete pairs the application wrote itself, named `itacm-<date>_<time>-<milliseconds>`. Files you place in the folder by hand are never deleted. The remains of an interrupted backup are removed within a few minutes of the next start and the run is listed as failed.
+
+### Restoring a large backup by hand
+
+Restoring from the screen is limited to 2 GiB. A larger backup is still taken, but the screen says it cannot be restored there. On a fresh installation, in the folder with docker-compose.yml and with the source server's JWT_SECRET, run the steps below. They replace the target database with the backup. Use your own names instead of `itacm` if you changed POSTGRES_USER or POSTGRES_DB.
+
+```sh
+docker compose up -d          # wait until the first page opens; this also creates the database roles
+docker compose stop api
+gzip -dc itacm-BACKUP.sql.gz | docker compose exec -T db psql -v ON_ERROR_STOP=1 --single-transaction -U itacm -d itacm
+docker compose run --rm --no-deps -T api tar xzf - -C /app/data < itacm-BACKUP.documents.tar.gz
+docker compose up -d
+```
+
+Then sign in with a restored Owner account and open a few documents to check.
 
 Alternatively run rclone config on the host. Configure an S3 remote with the appropriate provider, endpoint, region and credentials. With a remote named archive and a bucket named itacm, copy the newest complete pair from the host-accessible backup directory using
 
