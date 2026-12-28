@@ -27,7 +27,7 @@ Views.myKb = async function (el) {
   el.innerHTML = `
     ${pageHead(t('mkb.title'), t('mkb.subtitle'), '')}
     <div class="card card-pad" style="margin-bottom:14px">
-      <input type="search" id="mkb-search" class="ops-select" placeholder="${esc(t('kb.searchPh'))}" style="min-width:0;width:100%"></div>
+      <input type="search" id="mkb-search" class="ops-select" placeholder="${esc(t('kb.searchPh'))}" style="min-width:0;max-width:none;width:100%"></div>
     <div id="mkb-list">${(Array.isArray(list) && list.length) ? list.map(cardHtml).join('')
       : `<div class="table-empty" style="padding:24px">${esc(t('kb.noneEmp'))}</div>`}</div>`;
 

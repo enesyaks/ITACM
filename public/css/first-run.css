@@ -49,3 +49,5 @@
  #onboarding-screen .onb-form {max-width:100%;min-width:0}
 }
 #onboarding-screen .onb-field [aria-invalid='true'] {border-color:var(--rose-600,#e11d48);box-shadow:0 0 0 1px var(--rose-600,#e11d48)}
+#onboarding-screen .onb-field-error {margin:6px 0 0;font-size:13px;font-weight:600;line-height:1.45;color:var(--rose-700,#be123c)}
+[data-theme='dark'] #onboarding-screen .onb-field-error {color:#fda4af}

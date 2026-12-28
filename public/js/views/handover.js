@@ -1042,7 +1042,7 @@ async function printHandover(h) {
 
   openModal({
     title: t('handover.printPreview'),
-    wide: true,
+    xwide: true,
     body: `
       ${handoverTplSelectHtml(selectedTplId, frozen)}
       <div class="edit-hint"><span class="ms ms-sm">edit</span>
@@ -1058,6 +1058,19 @@ async function printHandover(h) {
         ? `<button class="btn btn-outline" id="do-download"><span class="ms">download</span> ${esc(t('common.download'))} PDF</button>` : ''}
       <button class="btn btn-primary" id="do-print"><span class="ms">print</span> ${esc(t('common.print'))}</button>`,
     onMount(overlay) {
+      // The sheet is a fixed A4 width: shrink it when the window is narrower, so
+      // the last column is not cut off. Screen only, the printed copy is unscaled.
+      const stage = $('#ho-preview-scroll', overlay);
+      const fit = () => {
+        const { paddingLeft, paddingRight } = getComputedStyle(stage);
+        const room = stage.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+        const sheets = [...stage.querySelectorAll('.preview-paper')];
+        sheets.forEach((sheet) => { sheet.style.zoom = ''; });
+        const width = Math.max(0, ...sheets.map((sheet) => sheet.offsetWidth));
+        if (room > 0 && width > room) sheets.forEach((sheet) => { sheet.style.zoom = room / width; });
+      };
+      new ResizeObserver(fit).observe(stage);
+      fit();
       const refreshPreview = () => {
         const sel = $('#ho-tpl-select', overlay);
         buildPrintRoot(sel ? sel.value : selectedTplId);
@@ -1066,6 +1079,7 @@ async function printHandover(h) {
           scroll.innerHTML = pages.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
             $('#print-root').children[gi].outerHTML
           }</div>`).join('');
+          fit();
         }
       };
       const sel = $('#ho-tpl-select', overlay);

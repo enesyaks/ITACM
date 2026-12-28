@@ -1958,21 +1958,34 @@ function tourSpots(id) {
 /** Validate the current setup step's fields; on failure show an inline error + focus. */
 function validateObStep(step) {
   const err = $('#onboarding-error');
-  const f = $('#onboarding-form').elements;
+  const form = $('#onboarding-form');
+  const f = form.elements;
+  const clear = () => {
+    form.querySelectorAll('.onb-field-error').forEach((note) => note.remove());
+    form.querySelectorAll('[aria-invalid]').forEach((el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); });
+    if (err) err.classList.add('hidden');
+  };
+  // The reason goes right under the field: the line at the end of the form can
+  // be scrolled out of sight behind the buttons.
   const fail = (msg, el) => {
-    if (err) { err.textContent = msg; err.classList.remove('hidden'); }
-    if (el) {
-      el.setAttribute('aria-invalid', 'true');
-      if (err) el.setAttribute('aria-describedby', err.id);
-      el.addEventListener('input', () => { clear(el); if (err) err.classList.add('hidden'); }, { once: true });
-      try { el.focus(); } catch (e) { /* ignore */ }
+    if (!el) {
+      if (err) { err.textContent = msg; err.classList.remove('hidden'); }
+      return false;
     }
+    const note = document.createElement('p');
+    note.id = 'ob-field-error';
+    note.className = 'onb-field-error';
+    note.setAttribute('role', 'alert');
+    note.textContent = msg;
+    el.after(note);
+    el.setAttribute('aria-invalid', 'true');
+    el.setAttribute('aria-describedby', note.id);
+    el.addEventListener('input', clear, { once: true });
+    try { el.focus(); } catch (e) { /* ignore */ }
     return false;
   };
-  const clear = (el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); };
   const required = (label) => t('ob.err.required').replace('{field}', label);
-  $('#onboarding-form').querySelectorAll('[aria-invalid]').forEach(clear);
-  if (err) err.classList.add('hidden');
+  clear();
   if (step === 0) {
     if (!f.companyName.value.trim()) return fail(required(t('ob.companyNameLabel')), f.companyName);
     if (f.assetTagPrefix) {
@@ -2154,7 +2167,8 @@ function renderObSetupStep() {
   const rail = $('#onb-tour-rail'); if (rail) rail.classList.add('hidden');
   const asideBody = $('.onb-aside-body'); if (asideBody) asideBody.classList.remove('hidden');
   setObIndicator();
-  const focusable = form.querySelector(`.onb-step[data-step="${obStep}"] input:not([type=file]), .onb-step[data-step="${obStep}"] select`);
+  const focusable = form.querySelector(`.onb-step[data-step="${obStep}"] [aria-invalid]`)
+    || form.querySelector(`.onb-step[data-step="${obStep}"] input:not([type=file]), .onb-step[data-step="${obStep}"] select`);
   if (focusable) setTimeout(() => { try { focusable.focus(); } catch (e) { /* ignore */ } }, 90);
 }
 

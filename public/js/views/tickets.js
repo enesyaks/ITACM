@@ -48,11 +48,13 @@ function ticketApprovalSummary(ticket) {
 function confirmApproval(a, onYes) {
   const amount = a.payload && a.payload.amount;
   const steps = Array.isArray(a.levels) ? a.levels.length : 0;
+  const kind = { asset_scrap: 'lc.scrap', asset_sale: 'lc.sale', purchase_request: 'ws.purchase', loan_extension: 'lc.extension' }[a.type];
   const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
   confirmModal(t('mtk.apConfirm'), onYes, {
     title: t('mtk.apGeneric'), okText: t('ch.approve'), danger: false, stack: true,
     html: `<p style="margin:0 0 12px"><strong>${esc(a.summary || a.resourceRef || '')}</strong></p>
       <div class="form-grid" style="margin-bottom:14px">
+        ${kind ? row(t('tk.type'), t(kind)) : ''}
         ${row(t('tk.requester'), a.requesterName || '—')}
         ${amount != null ? row(t('mtk.amount').replace('₺', a.payload.currency || 'TRY'), fmtMoney(amount, a.payload.currency || 'TRY')) : ''}
         ${steps > 1 ? row(t('tk.approval'), `${(a.currentLevel || 0) + 1} / ${steps}`) : ''}

@@ -211,3 +211,6 @@
   .te-proof .studio-bar { gap:4px; }
   .modal:has(.template-editor) .modal-foot { display:flex; flex-direction:row; }
 }
+
+/* The sheet is white paper in every theme; the dark theme's window heading colour is not for it. */
+[data-theme='dark'] .modal .handover-sheet .sheet-title h2 { color: var(--r-text); }
