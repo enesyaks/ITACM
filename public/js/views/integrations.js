@@ -30,7 +30,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   // placeholders — no local copy of the list to drift out of sync.
   const tpls = emailTemplates || {};
   const tplKeys = Object.keys(tpls);
-  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
+  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',equipment_manager:'teamCheck',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
   const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (tpls[k] && tpls[k].label) || k;
   const tplPhOf = (k) => (tpls[k] && tpls[k].placeholders) || [];
   const emptyTpl = { subject: '', bodyHtml: '', bodyText: '', isCustom: false };

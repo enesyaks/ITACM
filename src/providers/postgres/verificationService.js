@@ -313,11 +313,11 @@ async function mine(user) {
     const checks = await c.query({ name: 'itacm-verification-checks', text: `SELECT i.id,i.label,i.kind,r.due,CASE WHEN i.kind LIKE '%_manager' THEN holder.full_name END AS holder
       FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN employees holder ON holder.id=i.employee_id
       WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND ${answerable} AND i.result IS NULL AND r.due>now() ORDER BY r.due,i.label`, values: [e.id] });
-    const history = await c.query({ name: 'itacm-verification-history', text: `SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label,false AS team FROM receipt_units
+    const history = await c.query({ name: 'itacm-verification-history', text: `SELECT receipt_id AS id,coalesce(ack_at,disputed_at) AS at,CASE WHEN ack_at IS NULL THEN 'dispute' ELSE 'accept' END AS result,coalesce(items->0->>'phoneNumber',items->0->>'assetTag') AS label,false AS team,NULL AS kind FROM receipt_units
       WHERE employee_id=$1 AND (ack_at IS NOT NULL OR disputed_at IS NOT NULL)
-      UNION ALL SELECT h.receipt_id,(d->>'at')::timestamptz,'dispute',coalesce(h.items->0->>'phoneNumber',h.items->0->>'assetTag'),false
+      UNION ALL SELECT h.receipt_id,(d->>'at')::timestamptz,'dispute',coalesce(h.items->0->>'phoneNumber',h.items->0->>'assetTag'),false,NULL
         FROM receipt_units h CROSS JOIN LATERAL jsonb_array_elements(h.dispute_log) d WHERE h.employee_id=$1
-      UNION ALL SELECT i.id,i.answered,i.result,CASE WHEN i.kind LIKE '%_manager' THEN concat_ws(' · ',h.full_name,i.label) ELSE i.label END,i.kind LIKE '%_manager'
+      UNION ALL SELECT i.id,i.answered,i.result,CASE WHEN i.kind LIKE '%_manager' THEN concat_ws(' · ',h.full_name,i.label) ELSE i.label END,i.kind LIKE '%_manager',i.kind
       FROM verification_items i LEFT JOIN employees h ON h.id=i.employee_id
       WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND i.response_user=$2 ORDER BY at DESC LIMIT 20`, values: [e.id,user.uid] });
     return { receipts: receipts.rows.map(r=>({id:r.id,receiptId:r.receipt_id,date:r.transaction_date,labels:r.items.map(i=>[i.assetTag || i.phoneNumber,i.brand,i.model,i.serialNumber,i.conditionNote].filter(Boolean).join(' · '))})), checks:checks.rows, history:history.rows };
