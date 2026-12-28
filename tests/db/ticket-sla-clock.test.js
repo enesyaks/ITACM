@@ -29,7 +29,8 @@ test('ticket resolution clock', db.skipReason ? { skip: db.skipReason } : {}, as
   await settings.saveSettings({ approvals: { enabled: true } });
 
   const read = async (id) => (await query('SELECT * FROM tickets WHERE id = $1', [id])).rows[0];
-  const move = (id, status) => svc.updateTicket(id, { status }, ACTOR);
+  const move = (id, status) => svc.updateTicket(id, status === 'resolved'
+    ? { status, resolutionCode: 'fixed', resolutionNote: 'Cozuldu' } : { status }, ACTOR);
   const near = (actual, expected, msg) => assert.ok(Math.abs(actual - expected) < 60000,
     `${msg}: ${actual} is not within a minute of ${expected}`);
   /** Push everything that has happened to a ticket further into the past. */
@@ -213,10 +214,10 @@ test('ticket resolution clock', db.skipReason ? { skip: db.skipReason } : {}, as
 
   await t.test('moving the ticket about does not restart the clock while approval is out', async () => {
     const a = await awaiting();
-    for (const s of ['open', 'pending', 'in_progress']) await move(a.tk.id, s);
+    for (const s of ['open', 'pending']) await move(a.tk.id, s);
+    await assert.rejects(move(a.tk.id, 'in_progress'), /waiting for approval/);
     assert.ok((await read(a.tk.id)).sla_paused_at);
     // Two overlapping waits are one stretch of time, ending with the later one.
-    await move(a.tk.id, 'pending');
     await age(a.tk.id, DAY);
     await decide(a, 'approved');
     assert.ok((await read(a.tk.id)).sla_paused_at, 'still waiting for the requester');

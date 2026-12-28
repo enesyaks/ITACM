@@ -32,6 +32,8 @@ const pct = (met, measurable) => (Number(measurable)
  * Tickets as the reports count them. A period reports the FIRST time a ticket was
  * resolved, against the target it had then: reopening it later must not change a
  * month that was already read out. `current` gives today's values instead.
+ *
+ * Volume counts every ticket; the SLA is measured on `measuredRows`.
  */
 const ticketRows = (current = false) => {
   const first = (col, live) => (current ? live : `CASE WHEN first_resolved_at IS NULL THEN ${live} ELSE ${col} END`);
@@ -46,19 +48,36 @@ const ticketRows = (current = false) => {
 };
 const reported = ticketRows();
 
+/**
+ * The resolutions the SLA is measured on: every ticket's own, except that one
+ * linked to another is left to its master, unless it was solved by itself after
+ * the master was done. It then stands with that resolution, not the shared one.
+ */
+const measuredRows = `(SELECT r.id, r.number, r.type, r.subject, r.category, r.priority, r.impact, r.urgency, r.status,
+      r.requester_employee_id, r.assignee_user_id, r.linked_to_id, r.created_at, r.first_response_at, r.response_due_at,
+      r.response_breached_at, r.resolve_breached_at, r.sla_paused_at, r.resolution_code, r.csat_rating, r.csat_comment, r.reopened_count,
+      CASE WHEN r.linked_to_id IS NULL THEN r.resolved_at ELSE a.alone_resolved_at END AS resolved_at,
+      r.closed_at,
+      CASE WHEN r.linked_to_id IS NULL THEN r.resolve_due_at ELSE a.alone_resolve_due_at END AS resolve_due_at,
+      CASE WHEN r.linked_to_id IS NULL THEN r.sla_pause_ms ELSE a.alone_sla_pause_ms END AS sla_pause_ms
+    FROM ${reported} r JOIN tickets a ON a.id = r.id
+   WHERE r.linked_to_id IS NULL OR a.alone_resolved_at IS NOT NULL)`;
+/** Both at once: `sla` tells a measured resolution from one that is only counted. */
+const countedRows = `(SELECT r.*, false AS sla FROM ${reported} r UNION ALL SELECT m.*, true FROM ${measuredRows} m)`;
+
 /* ------------------------------- SLA depth ------------------------------- */
 
 /**
  * Compliance sliced three ways. `measurable` is carried alongside every
  * percentage: 100% of two tickets and 100% of two hundred are not the same
  * claim, and a bare percentage hides which one you are looking at. A ticket linked
- * to another counts as resolved, but only its master is measured.
+ * to another counts as resolved, but is measured through its master.
  */
 async function slaBreakdown(params) {
-  const met = `COUNT(*) FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at)::int`;
-  const meas = `COUNT(*) FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL)::int`;
+  const met = `COUNT(*) FILTER (WHERE t.sla AND t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at)::int`;
+  const meas = `COUNT(*) FILTER (WHERE t.sla AND t.resolve_due_at IS NOT NULL)::int`;
   const over = `ROUND(AVG(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)
-                  FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at))::int`;
+                  FILTER (WHERE t.sla AND t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at))::int`;
   const shape = (rows, key) => rows.map((r) => ({
     key: r[key] || '—',
     resolved: Number(r.resolved) || 0,
@@ -69,9 +88,9 @@ async function slaBreakdown(params) {
   }));
 
   const sel = (groupCol, joinSql = '') => `
-    SELECT ${groupCol} AS k, COUNT(*)::int AS resolved, ${meas} AS measurable,
+    SELECT ${groupCol} AS k, COUNT(*) FILTER (WHERE NOT t.sla)::int AS resolved, ${meas} AS measurable,
            ${met} AS met, ${over} AS avg_over_minutes
-      FROM ${reported} t ${joinSql}
+      FROM ${countedRows} t ${joinSql}
      WHERE t.resolved_at BETWEEN $1 AND $2
      GROUP BY 1 ORDER BY resolved DESC`;
 
@@ -88,10 +107,10 @@ async function slaBreakdown(params) {
            re.full_name AS requester, COALESCE(au.username,'—') AS assignee,
            ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)::int AS over_minutes,
            ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 1) AS resolution_hours
-      FROM ${reported} t
+      FROM ${measuredRows} t
       LEFT JOIN employees re ON re.id = t.requester_employee_id
       LEFT JOIN users au ON au.id = t.assignee_user_id
-     WHERE t.resolved_at BETWEEN $1 AND $2 AND t.linked_to_id IS NULL
+     WHERE t.resolved_at BETWEEN $1 AND $2
        AND t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at
      ORDER BY over_minutes DESC LIMIT 20`, params);
 
@@ -256,4 +275,4 @@ async function advancedReport({ from, to, sections = {} } = {}) {
   return out;
 }
 
-module.exports = { advancedReport, reportRange: range, ticketRows };
+module.exports = { advancedReport, reportRange: range, ticketRows, measuredRows, countedRows };

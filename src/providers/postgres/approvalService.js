@@ -356,6 +356,9 @@ const DECIDING = "COALESCE(deciding_at > now() - interval '5 minutes', false)";
 
 const STEP_CHANGED = 'This request has changed in the meantime. Reload it and check the current step.';
 
+/** A ticket's requester may withdraw it but not sign for it, whoever they are. */
+const isOwnTicketRequest = (req, employeeId) => req.type === 'ticket_request' && !!employeeId && req.requesterEmployeeId === employeeId;
+
 /**
  * Decide a pending request. On the final approval level the underlying action is
  * replayed via dispatch(). Multi-level policies advance to the next approver.
@@ -389,6 +392,10 @@ async function decide(id, { decision, deciderUserId, note = '', deciderName = ''
     isAdmin=false;
   }
   if (req.hrRequestId) return require('./hrApproval').decide(req,deciderUserId,decision,note);
+  // Being Owner or Admin decides for others, never for oneself.
+  if (isOwnTicketRequest(req, deciderEmployeeId)) {
+    throw HttpError.forbidden('You cannot decide on your own request', { code: 'approval_own_request' });
+  }
   if (req.type === 'ticket_request' && !req.approverEmployeeId && !req.stepState?.length) {
     throw HttpError.badRequest('Assign an approver before deciding this ticket');
   }
@@ -703,6 +710,10 @@ async function routeWaitingTicket(ticketId, override = null, exclude = null) {
 }
 
 async function retryWaitingTickets() {
+  // One that is addressed to its own requester can never be signed: ask again.
+  await query(`UPDATE approval_requests SET approver_employee_id = NULL, approver_name = NULL
+    WHERE type = 'ticket_request' AND status = 'pending' AND step_state IS NULL
+      AND approver_employee_id = requester_employee_id AND NOT ${DECIDING}`);
   const { rows } = await query(`SELECT t.id FROM tickets t JOIN approval_requests ar ON ar.id=t.approval_request_id
     WHERE ar.type='ticket_request' AND ar.status='pending' AND ar.approver_employee_id IS NULL
       AND ar.step_state IS NULL AND t.status NOT IN ('cancelled','resolved','closed')`);
@@ -769,7 +780,7 @@ module.exports = {
   listPending,
   listMine,
   listAllPending,
-  decide,
+  decide, isOwnTicketRequest,
   cancel,
   cancelByRequester,
   sweepReminders,

@@ -79,7 +79,7 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     const { defaults } = await svc.getWorkflow();
     await svc.saveWorkflow({ transitions: { ...defaults, new: ['closed', 'open'] } });
     try {
-      await svc.updateTicket(master.id, { status: 'closed', assigneeUserId: owner.id }, ACTOR);
+      await svc.updateTicket(master.id, { status: 'closed', assigneeUserId: owner.id, resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     } finally { await svc.resetWorkflow(); }
     const row = await read(follower.id);
     assert.equal(row.status, 'closed');
@@ -114,7 +114,7 @@ test('service desk SLA reporting', db.skipReason ? { skip: db.skipReason } : {},
     const resolvedAt = (await read(met.id)).resolved_at;
     for (const tk of [met, missed]) await svc.updateTicket(tk.id, { status: 'in_progress' }, ACTOR);
     assert.equal(await figures(), before, 'while the work goes on');
-    for (const tk of [met, missed]) await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    for (const tk of [met, missed]) await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     await svc.updateTicket(met.id, { status: 'closed' }, ACTOR);
     await svc.updateTicket(met.id, { status: 'in_progress' }, ACTOR);
     assert.equal(await figures(), before, 'after it was resolved and reopened again');

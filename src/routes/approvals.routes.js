@@ -53,6 +53,7 @@ router.get('/pending', asyncHandler(async (req, res) => {
     const uid = req.user.uid || req.user.id;
     const data = (await approvalService.listAllPending()).filter(a => !a.hrRequestId || a.payload.reviewerId === uid);
     for (const a of data) {
+      if (approvalService.isOwnTicketRequest(a, emp && emp.id)) { a.canDecide = false; continue; }
       if (a.type !== 'asset_sale' && !(a.type==='purchase_request' && a.payload?.snapshot)) continue;
       a.canDecide = !!emp && a.payload?.itUser?.uid !== uid && (a.stepState?.length
         ? a.stepState.some(e => e.status === 'pending' && e.employeeId === emp.id)
