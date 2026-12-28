@@ -231,8 +231,12 @@ function createApp() {
   app.get('/api/config', async (req, res) => {
     let settings = { companyName: 'IT Asset Control Pro', companyLogo: null, onboarded: false };
     let configError = null;
+    let reachable = false;
     try {
-      const { settingsService } = require('./providers');
+      const { settingsService, probe } = require('./providers');
+      // The login page waits for this answer: ask first, with the health check's limit.
+      await probe();
+      reachable = true;
       settings = await settingsService.getSettings();
       // Ensure a setup key exists (logged once) before UI loads — never return it here.
       if (!settings.onboarded) await settingsService.ensureSetupToken();
@@ -253,7 +257,7 @@ function createApp() {
     // Whether to show the SSO button on the login screen (no secrets — just a
     // flag + label). Resolved from the store (DB config wins, else env).
     let sso = { enabled: false, label: '' };
-    try {
+    if (reachable) try {
       const ssoCfg = await require('./providers/postgres/ssoService').getSsoConfig();
       if (ssoCfg.ready) sso = { enabled: true, label: ssoCfg.buttonLabel };
     } catch { /* SSO stays off if it can't be resolved */ }
@@ -262,7 +266,7 @@ function createApp() {
     let signedIn = false;
     try {
       const [scheme, token] = String(req.headers.authorization || '').split(' ');
-      if (scheme === 'Bearer' && token) {
+      if (reachable && scheme === 'Bearer' && token) {
         if (token.startsWith('itacm_')) {
           signedIn = !!(await require('./providers/postgres/apiKeyService').verifyRawKey(token));
         } else {
@@ -286,7 +290,7 @@ function createApp() {
         configError,
         onboardingVideoUrl,
         ownerMfaRequired,
-        entraEnabled: await require('./providers/postgres/entraService').loginConfig().then(()=>true,()=>false),
+        entraEnabled: reachable && await require('./providers/postgres/entraService').loginConfig().then(()=>true,()=>false),
         sso,
         // Which answer this is. The client uses it to notice it is holding the
         // anonymous one and fetch again once it has a session.
