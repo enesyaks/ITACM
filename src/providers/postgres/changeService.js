@@ -112,6 +112,15 @@ async function updateChange(id, patch, user) {
   if (patch.scheduledStart !== undefined) set('scheduled_start', patch.scheduledStart ? new Date(patch.scheduledStart) : null);
   if (patch.scheduledEnd !== undefined) set('scheduled_end', patch.scheduledEnd ? new Date(patch.scheduledEnd) : null);
 
+  if (patch.scheduledStart !== undefined || patch.scheduledEnd !== undefined) {
+    const at = (value, saved) => (value === undefined ? saved : value && new Date(value));
+    const start = at(patch.scheduledStart, cur.scheduled_start);
+    const end = at(patch.scheduledEnd, cur.scheduled_end);
+    if (start && end && end < start) {
+      throw HttpError.badRequest('The planned end cannot be before the planned start', { code: 'change_end_before_start' });
+    }
+  }
+
   if (patch.status !== undefined && patch.status !== cur.status) {
     if (!STATUSES.has(patch.status)) throw HttpError.badRequest('Invalid status');
     const allowed = TRANSITIONS[cur.status] || [];

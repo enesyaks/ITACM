@@ -360,6 +360,33 @@ async function requireApproval(run, approvalId) {
   if (!result.rowCount) throw HttpError.badRequest('Approval required before resolution', { code: 'ticket_approval_required' });
 }
 
+/** Work on a request starts when its approval is over, not while the portal still says "waiting". */
+async function requireNoPendingApproval(run, approvalId) {
+  if (!approvalId) return;
+  const { rowCount } = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='pending'", [approvalId]);
+  if (rowCount) throw HttpError.badRequest('This ticket is waiting for approval; work can start when it is approved', { code: 'ticket_approval_pending' });
+}
+
+/**
+ * A solved ticket says how it was solved: both a code and a note, when it gets
+ * there and for as long as it stays. Tickets solved before this rule may lack
+ * them; those can still be closed, and what they do have cannot be removed.
+ */
+function requireResolution(cur, patch) {
+  const solved = (status) => status === 'resolved' || status === 'closed';
+  const next = patch.status !== undefined ? patch.status : cur.status;
+  if (!solved(next)) return;
+  const entering = !solved(cur.status);
+  const missing = [['resolutionCode', 'resolution_code'], ['resolutionNote', 'resolution_note']].filter(([key, column]) => {
+    const had = String(cur[column] || '').trim();
+    const has = patch[key] === undefined ? had : String(patch[key] || '').trim();
+    return !has && (entering || had);
+  }).map(([key]) => key);
+  if (missing.length) {
+    throw HttpError.badRequest('A resolved ticket needs a resolution code and a resolution note', { code: 'ticket_resolution_required', fields: missing });
+  }
+}
+
 /**
  * Creation-time automation: run the enabled rules against the new ticket and
  * apply the merged outcome (category / impact / urgency / priority / assignee /
@@ -1518,6 +1545,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
             throw HttpError.badRequest(`Set ${missing.join(', ')} before resolving or closing the ticket`, { code: 'ticket_required_fields', fields: missing });
           }
         }
+        if (patch.status === 'in_progress') await requireNoPendingApproval(t.query.bind(t), cur.approval_request_id);
         set('status', patch.status);
         acts.push(['status', `${cur.status} → ${patch.status}`]);
         statusTo = patch.status;
@@ -1549,6 +1577,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null}={}) {
         }
       }
     }
+    requireResolution(cur, patch);
     if (resolveDueNext !== undefined) set('resolve_due_at', resolveDueNext);
     if (!sets.length) return;
 

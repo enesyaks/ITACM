@@ -164,7 +164,7 @@ test('ticket approval skip reasons', db.skipReason ? { skip: db.skipReason } : {
       master.id,
       owner.id,
     ]);
-    await svc.updateTicket(master.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(master.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     assert.equal((await svc.getTicket(tk.id, ACTOR)).status, 'new');
     await assert.rejects(svc.markSpam(tk.id, {}, ACTOR), /Approval required/);
     const {
