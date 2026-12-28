@@ -89,7 +89,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
     <div class="settings-shell">
 
       <section class="card card-pad int-pane" data-int="ai" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">auto_awesome</span> AI Assistant</h3>
+        <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">auto_awesome</span> ${esc(t('ai.title'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
           Multi-provider ask-and-get assistant (Ollama local-first, then DeepSeek / OpenAI / Anthropic / Groq…).
           Tools are read-only and respect IAM. Open with the sparkles button or <kbd>Cmd/Ctrl+J</kbd>.
@@ -126,7 +126,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="smtp" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">SMTP &amp; alert digest</h3>
+        <h3 style="margin:0 0 8px">${esc(t('int.h.smtp'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${t('int.smtp.hint')}</p>
         ${smtp.passCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">${esc(t('int.smtp.passCorrupt'))}</p>` : ''}
         <div class="form-grid">
@@ -453,7 +453,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="apikeys" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">API keys</h3>
+        <h3 style="margin:0 0 8px">${esc(t('int.h.apikeys'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">Use <code>Authorization: Bearer itacm_…</code> or <code>X-Api-Key</code> for HR / discovery sync.</p>
         ${canManage ? `<div class="form-grid" style="margin-bottom:12px">
           <div class="form-field"><label>Name</label><input id="int-key-name" placeholder="HR sync"></div>
@@ -503,7 +503,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="customfields" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">Custom fields</h3>
+        <h3 style="margin:0 0 8px">${esc(t('hw.d.secCustom'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
           Fields you add here appear on the matching create/edit forms:
           <strong>asset</strong> → Hardware / Network device form,
@@ -584,7 +584,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="sync">
-        <h3 style="margin:0 0 8px">Sync connectors (API)</h3>
+        <h3 style="margin:0 0 8px">${esc(t('int.h.sync'))}</h3>
         <pre class="mono" style="white-space:pre-wrap;font-size:12px;background:#f6f5fa;padding:12px;border-radius:10px;overflow:auto">POST /api/integrations/sync/employees
 { "items": [{ "email":"a@x.com", "fullName":"Ada", "department":"IT" }] }
 
@@ -928,7 +928,7 @@ GET /api/integrations/licenses/:id/sam
   $('#int-ai-clear', el)?.addEventListener('click', () => {
     confirmModal('Clear AI provider settings (API key + model)?', async () => {
       await api('/ai/config', { method: 'DELETE' });
-      toast('AI settings cleared', 'success');
+      toast(t('int.t.aiCleared'), 'success');
       if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
       Views.integrations(el);
     });
@@ -1371,7 +1371,7 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('SMTP settings saved', 'success');
+      toast(t('int.t.smtpSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1437,7 +1437,7 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('Test email sent — check inbox', 'success');
+      toast(t('int.t.testSent'), 'success');
     } catch (err) { toast(err.message, 'error'); }
     finally { btn.disabled = false; }
   });
@@ -1454,7 +1454,7 @@ GET /api/integrations/licenses/:id/sam
       'Clear SMTP host/credentials and all notification recipients / toggles?',
       async () => {
         await api('/integrations/notifications', { method: 'DELETE' });
-        toast('SMTP & notification settings cleared', 'success');
+        toast(t('int.t.smtpCleared'), 'success');
         Views.integrations(el);
       }
     );
@@ -1684,7 +1684,7 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('Email template saved', 'success');
+      toast(t('int.t.tplSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1696,7 +1696,7 @@ GET /api/integrations/licenses/:id/sam
         method: 'PUT',
         body: { reset: [key] },
       });
-      toast('Template reset to default', 'success');
+      toast(t('int.t.tplReset'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1722,7 +1722,7 @@ GET /api/integrations/licenses/:id/sam
     btn.addEventListener('click', () => {
       confirmModal('Revoke this API key? It will stop working immediately.', async () => {
         await api('/integrations/api-keys/' + btn.dataset.keyRevoke, { method: 'DELETE' });
-        toast('Key revoked', 'success');
+        toast(t('int.t.keyRevoked'), 'success');
         Views.integrations(el);
       });
     });
@@ -1752,7 +1752,7 @@ GET /api/integrations/licenses/:id/sam
         active: $('[data-h=active]', row).checked,
       })).filter((w) => w.url);
       await api('/integrations/webhooks', { method: 'PUT', body: { webhooks } });
-      toast('Webhooks saved', 'success');
+      toast(t('int.t.hooksSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1774,7 +1774,7 @@ GET /api/integrations/licenses/:id/sam
           options: fieldType === 'select' ? optionsRaw : [],
         },
       });
-      toast('Field saved — it will show on the matching form', 'success');
+      toast(t('int.t.fieldSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1792,7 +1792,7 @@ GET /api/integrations/licenses/:id/sam
       const [entity, key] = btn.dataset.cfDel.split(':');
       confirmModal(`Delete custom field “${key}”? Stored values for this field will be removed.`, async () => {
         await api(`/integrations/custom-fields/${entity}/${key}`, { method: 'DELETE' });
-        toast('Deleted', 'success');
+        toast(t('usr.act.deleted'), 'success');
         Views.integrations(el);
       });
     });

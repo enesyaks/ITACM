@@ -959,7 +959,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         upFile.addEventListener('change', async () => {
           const file = upFile.files[0];
           if (!file) return;
-          if (file.size > 8 * 1024 * 1024) { toast('File too large — max 8MB (PDF, PNG, JPEG, WebP)', 'error'); return; }
+          if (file.size > 8 * 1024 * 1024) { toast(t('doc.tooLarge'), 'error'); return; }
           upBtn.disabled = true;
           try {
             const base64 = await new Promise((res, rej) => {
@@ -973,7 +973,7 @@ async function showEmployeeDetail(emp, stacked = false) {
               body: { filename: file.name, mime: file.type || 'application/pdf', base64, employeeName: emp.fullName },
             });
             if(saved?.duplicate)toast(t('storage.duplicate'),'info');
-            else toast(`"${file.name}" uploaded to ${emp.fullName}'s archive`, 'success');
+            else toast(t('doc.uploadedTo').replace('{file}', file.name).replace('{name}', emp.fullName), 'success');
             showEmployeeDetail(emp);
           } catch (err) { toast(err.message, 'error'); upBtn.disabled = false; }
         });
@@ -981,9 +981,9 @@ async function showEmployeeDetail(emp, stacked = false) {
 
       // Delete an archived document.
       overlay.querySelectorAll('[data-doc-del]').forEach((b) => b.addEventListener('click', () => {
-        confirmModal('Delete this archived document permanently?', async () => {
+        confirmModal(t('doc.deleteForever'), async () => {
           await api('/documents/' + b.dataset.docDel, { method: 'DELETE' });
-          toast('Document deleted', 'success');
+          toast(t('doc.deleted'), 'success');
           showEmployeeDetail(emp);
         });
       }));
@@ -994,23 +994,21 @@ async function showEmployeeDetail(emp, stacked = false) {
         const licenses = (await api('/licenses')).filter((l) =>
           l.lifecycle !== 'cancelled' && l.usedSeats < l.totalSeats);
         formModal({
-          title: `Assign software to ${emp.fullName}`,
+          title: t('emp.assignSwTitle').replace('{name}', emp.fullName),
           fields: [{
-            name: 'licenseId', label: 'Software / License *', type: 'select', required: true,
-            options: [{ value: '', label: licenses.length ? 'Select software…' : 'No licenses with free seats' },
-              ...licenses.map((l) => ({ value: l.id, label: `${l.softwareName} (${l.usedSeats}/${l.totalSeats} seats)` }))],
+            name: 'licenseId', label: 'emp.swField', type: 'select', required: true,
+            options: [{ value: '', label: t(licenses.length ? 'emp.pickSoftware' : 'emp.noFreeSeats') },
+              ...licenses.map((l) => ({ value: l.id, label: `${l.softwareName} (${t('emp.seats').replace('{used}', l.usedSeats).replace('{total}', l.totalSeats)})` }))],
             full: true,
           }],
-          submitLabel: 'Assign software',
+          submitLabel: 'lic.assignSoftware',
           async onSubmit(d) {
-            if (!d.licenseId) throw new Error('Select a license');
+            if (!d.licenseId) throw new Error(t('emp.errLicense'));
             const r = await api(`/licenses/${d.licenseId}/assign`, { method: 'POST', body: { employeeId: emp.id } });
             if (r && r.pendingApproval) {
-              toast((window.i18nLang && window.i18nLang() === 'tr')
-                ? 'Onaya gönderildi — yönetici onayından sonra atanacak'
-                : 'Sent for approval — will be assigned after manager approval', 'info');
+              toast(t('emp.sentForApproval'), 'info');
             } else {
-              toast(`${r.softwareName} assigned to ${r.employeeName}`, 'success');
+              toast(t('lic.assignedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
             }
             showEmployeeDetail(emp);
           },
@@ -1021,7 +1019,7 @@ async function showEmployeeDetail(emp, stacked = false) {
       overlay.querySelectorAll('[data-revoke-sw]').forEach((rb) => rb.addEventListener('click', async () => {
         try {
           const r = await api(`/licenses/assignments/${rb.dataset.revokeSw}/revoke`, { method: 'POST' });
-          toast(`${r.softwareName} revoked from ${r.employeeName}`, 'success');
+          toast(t('lic.revokedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
           showEmployeeDetail(emp);
         } catch (err) { toast(err.message, 'error'); }
       }));
@@ -1033,20 +1031,20 @@ async function showEmployeeDetail(emp, stacked = false) {
         if(!lines||!overlay.isConnected)return;
         const free = lines.filter(l=>!l.currentEmployeeId && (!l.reservedForEmployeeId || l.reservedForEmployeeId===emp.id));
         formModal({
-          title: `Assign mobile line to ${emp.fullName}`,
+          title: t('emp.assignLineTitle').replace('{name}', emp.fullName),
           fields: [{
-            name: 'lineId', label: 'Mobile line *', type: 'select', required: true, full: true,
-            options: [{ value: '', label: free.length ? 'Select a line…' : 'No unassigned Active lines' },
+            name: 'lineId', label: 'emp.lineField', type: 'select', required: true, full: true,
+            options: [{ value: '', label: t(free.length ? 'emp.pickLine' : 'emp.noFreeLines') },
               ...free.map((l) => ({
                 value: l.id,
                 label: `${l.phoneNumber}${l.operator ? ' · ' + l.operator : ''}${l.plan ? ' · ' + l.plan : ''}`,
               }))],
           }],
-          submitLabel: 'Assign line',
+          submitLabel: 'emp.assignLine',
           async onSubmit(d) {
-            if (!d.lineId) throw new Error('Select a line');
+            if (!d.lineId) throw new Error(t('emp.errLine'));
             const r = await api(`/lines/${d.lineId}/assign`, { method: 'POST', body: { employeeId: emp.id } });
-            toast(`${r.phoneNumber} assigned to ${r.currentEmployeeName}`, 'success');
+            toast(t('lic.assignedToast').replace('{name}', r.phoneNumber).replace('{emp}', r.currentEmployeeName), 'success');
             showEmployeeDetail(emp);
           },
         });
@@ -1057,9 +1055,9 @@ async function showEmployeeDetail(emp, stacked = false) {
         const lineBtn = e.target.closest('[data-return-line]');
         if (lineBtn) {
           const line = lines.find((x) => x.id === lineBtn.dataset.returnLine);
-          confirmModal(`Unassign ${line ? line.phoneNumber : 'this line'} from ${emp.fullName}?`, async () => {
+          confirmModal(t('emp.unassignLineConfirm').replace('{line}', line?.phoneNumber || '').replace('{name}', emp.fullName), async () => {
             await api(`/lines/${lineBtn.dataset.returnLine}/unassign`, { method: 'POST' });
-            toast('Mobile line returned', 'success');
+            toast(t('emp.lineReturned'), 'success');
             showEmployeeDetail(emp);
           });
           return;
@@ -1069,15 +1067,15 @@ async function showEmployeeDetail(emp, stacked = false) {
         const a = assets.find((x) => x.id === assetBtn.dataset.returnAsset);
         if (!a) return;
         formModal({
-          title: `Return ${a.assetTag} — ${a.brand} ${a.model}`,
+          title: `${t('hw.d.returnTitle').replace('{tag}', a.assetTag)} — ${a.brand} ${a.model}`,
           fields: [{
-            name: 'conditionNote', label: 'Return condition note', type: 'textarea', full: true,
-            placeholder: 'e.g. Returned in working condition / Çalışır durumda iade edildi',
+            name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true,
+            placeholder: t('emp.returnPh'),
           }],
-          submitLabel: 'Return to stock',
+          submitLabel: 'hw.d.returnToStock',
           async onSubmit(d) {
             await api(`/assets/${a.id}/return`, { method: 'POST', body: d });
-            toast(`${a.assetTag} returned to stock — removed from ${emp.fullName}`, 'success');
+            toast(t('hw.d.returnedToast').replace('{tag}', a.assetTag), 'success');
             if (location.hash === '#/employees') Views.employees($('#view'));
             const fresh = await api(`/employees/${emp.id}`).catch(() => emp);
             showEmployeeDetail(fresh);
@@ -1662,7 +1660,7 @@ async function employeeForm(emp, done) {
         id = saved?.id;
       }
       if (cfDefs.length && id) await saveCustomFieldValues('employee', id, values);
-      toast(emp ? 'Employee updated' : 'Employee created', 'success');
+      toast(t(emp ? 'emp.updated' : 'emp.created'), 'success');
       if (grant && id) {
         // Employee exists at this point, so a grant failure must not fail the
         // whole submit — surface it and leave the detail-view button as retry.

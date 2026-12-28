@@ -18,6 +18,11 @@ function notificationTitle(n) {
   return title;
 }
 
+const NOTIF_KINDS = ['approval', 'approval_request', 'approval_waiting', 'approval_approved', 'approval_rejected', 'ticket_reply',
+  'ticket_status', 'ticket_assigned', 'loan_extension', 'hr_request', 'hr_status', 'handover', 'handover_dispute', 'verification',
+  'operations', 'storage', 'sla', 'line_commitment', 'security', 'integration'];
+const notifKindLabel = (k) => NOTIF_KINDS.includes(k) ? t('notif.k.' + k) : k.replaceAll('_', ' ');
+
 Views.notifications = async function (el) {
   const navGen = el.dataset.navGen;
   let type='', unreadOnly = false,
@@ -49,9 +54,9 @@ Views.notifications = async function (el) {
     el.innerHTML = `${pageHead(t('notif.title'), t('notif.subtitle'), data.unread ? `<button class="btn btn-outline" id="ntf-readall"><span class="ms">done_all</span>${esc(t('notif.markAllRead'))}</button>` : '')}
     <div class="vf-actions" style="margin-bottom:14px">
       <select id="ntf-kind" aria-label="${esc(t('notif.title'))}" class="ops-select"><option value="">${esc(t('ops.all'))}</option>
-      ${[...new Set([...data.types,...data.muted.filter(m=>m!=='*'),type])].filter(Boolean).map(k=>`<option value="${esc(k)}" ${k===type?'selected':''}>${esc(k.replaceAll('_',' '))}</option>`).join('')}</select>
+      ${[...new Set([...data.types,...data.muted.filter(m=>m!=='*'),type])].filter(Boolean).map(k=>`<option value="${esc(k)}" ${k===type?'selected':''}>${esc(notifKindLabel(k))}</option>`).join('')}</select>
       <button class="btn btn-outline" id="ntf-mute" aria-pressed="${data.muted.includes(type||'*')}"><span class="ms">notifications_off</span>
-       ${esc(t(data.muted.includes(type||'*')?'live.unmute':'live.mute'))} · ${esc(type||t('ops.all'))}</button>
+       ${esc(t(data.muted.includes(type||'*')?'live.unmute':'live.mute'))} · ${esc(type?notifKindLabel(type):t('ops.all'))}</button>
       ${NotificationSound.button()}</div>
     <div class="card ops-feed"><div class="ops-sizes">
     ${[false, true].map((flag) => `<button class="btn btn-outline" aria-pressed="${unreadOnly === flag}" data-unread="${flag}">${esc(t(flag ? 'ops.unread' : 'ops.all'))} ${flag ? data.unread : ''}</button>`).join('')}</div>

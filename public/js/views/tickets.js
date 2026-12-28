@@ -20,6 +20,21 @@ const tkStars = (n) => `<span class="tk-stars" title="${n}/5">${'★'.repeat(n)}
 const tkStatusLabel = (s) => t('tk.status.' + s) || s;
 const tkPriorityLabel = (p) => t('tk.priority.' + p) || p;
 const tkTypeLabel = (ty) => t('tk.type.' + ty) || ty;
+/* Codes whose label already says everything the stored English detail says. */
+const TK_ACTS_PLAIN = ['request_approved', 'request_rejected', 'request_withdrawn', 'closed_by_problem', 'sla_response', 'sla_resolve'];
+const TK_ACTS = [...TK_ACTS_PLAIN, 'created', 'status', 'priority', 'assigned', 'linked', 'asset', 'problem', 'batch', 'blocked',
+  'rule_applied', 'approval_requested', 'approval_waiting', 'approval_skipped', 'auto_closed', 'task_created', 'task_done',
+  'task_reopened', 'csat', 'escalated'];
+/** One history line in the reader's language; codes inside the detail are translated, free text is kept. */
+function tkActivityText({ action, detail }) {
+  const label = TK_ACTS.includes(action) ? t('tk.act.' + action) : action;
+  if (!detail || TK_ACTS_PLAIN.includes(action)) return label;
+  const known = (prefix, code) => { const key = prefix + code, text = t(key); return text === key ? code : text; };
+  let text = detail;
+  if (action === 'created') text = detail.split(' · ').map((x, i) => known(i ? 'tk.priority.' : 'tk.type.', x)).join(' · ');
+  else if (action === 'status' || action === 'priority') text = detail.split(' → ').map((x) => known(`tk.${action}.`, x)).join(' → ');
+  return `${label} (${text})`;
+}
 // Readable label for an approval-chain level token (manager / manager2 /
 // department / role:<team> / emp:<uuid> fixed approver).
 const lvlLabel = (lv) => {
@@ -2225,7 +2240,7 @@ Views.tickets = async function (el, params = {}) {
         <div>${esc(c.body).replace(/\n/g, '<br>')}</div>
         ${commentDocs(c.documents)}
       </div>`).join('') || `<p class="cell-sub">${esc(t('tk.noComments'))}</p>`;
-    const activity = (tk.activity || []).map((a) => `<li><span class="cell-sub">${esc(String(a.createdAt || '').replace('T', ' ').slice(0, 16))}</span> · ${esc(a.actorName || '')} — ${esc(a.action)}${a.detail ? ' (' + esc(a.detail) + ')' : ''}</li>`).join('');
+    const activity = (tk.activity || []).map((a) => `<li><span class="cell-sub">${esc(String(a.createdAt || '').replace('T', ' ').slice(0, 16))}</span> · ${esc(a.actorName || '')} — ${esc(tkActivityText(a))}</li>`).join('');
 
     // Duplicates. The same problem arrives twice all the time — someone writes
     // in again after hearing nothing, four people report one dead printer — so

@@ -240,7 +240,7 @@ Views.assets = async function (el, params = {}) {
     },
     columns: [
       { key: 'assetTag', label: t('hw.colAssetId') || 'Asset ID', mandatory: true, sortKey: 'assetTag', thClass: 'hw-col-id', tdClass: 'hw-col-id',
-        render: (x) => `<div class="hw-id-cell"><button type="button" class="hw-qr" data-qr="${esc(x.id)}" title="Show QR code" aria-label="Show QR code"><span class="ms">qr_code_2</span></button><span class="mono hw-tag">${esc(x.assetTag)}</span></div>`,
+        render: (x) => `<div class="hw-id-cell"><button type="button" class="hw-qr" data-qr="${esc(x.id)}" title="${esc(t('asset.qrShow'))}" aria-label="${esc(t('asset.qrShow'))}"><span class="ms">qr_code_2</span></button><span class="mono hw-tag">${esc(x.assetTag)}</span></div>`,
         csv: (x) => x.assetTag },
       { key: 'brandModel', label: t('hw.colBrandModel') || 'Brand & Model', sortKey: 'brand',
         render: (x) => { const s = x.specs ? [x.specs.cpu, x.specs.ram].filter(Boolean).join(', ') : ''; return `<div class="hw-product"><span class="hw-cat" title="${esc(x.category)}"><span class="ms">${esc(catIcon(x.category))}</span></span><div class="hw-product-text"><div class="cell-title">${esc(x.brand)} ${esc(x.model)}</div><div class="cell-sub">${esc(x.category)}${s ? ' · ' + esc(s) : ''}</div></div></div>`; },
@@ -676,12 +676,12 @@ Views.assets = async function (el, params = {}) {
     if (b.dataset.return) {
       const x = byId(b.dataset.return);
       formModal({
-        title: `Return ${x.assetTag} to stock`,
-        fields: [{ name: 'conditionNote', label: 'Condition note', type: 'textarea', full: true }],
-        submitLabel: 'Return to stock',
+        title: t('hw.d.returnTitle').replace('{tag}', x.assetTag),
+        fields: [{ name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true }],
+        submitLabel: 'hw.d.returnToStock',
         async onSubmit(d) {
           await api(`/assets/${x.id}/return`, { method: 'POST', body: d });
-          toast(`${x.assetTag} returned to stock`, 'success');
+          toast(t('hw.d.returnedToast').replace('{tag}', x.assetTag), 'success');
           rerender({});
         },
       });
@@ -689,17 +689,17 @@ Views.assets = async function (el, params = {}) {
     if (b.dataset.repair) {
       const x = byId(b.dataset.repair);
       formModal({
-        title: `Send ${x.assetTag} to repair`,
+        title: t('asset.repairTitle').replace('{tag}', x.assetTag),
         // Cost is intentionally NOT collected here — the repair bill is only known
         // later. It is entered when the repair is closed (Maintenance → Close).
         fields: [
-          { name: 'serviceCompany', label: 'Service company', required: true },
-          { name: 'issueDescription', label: 'Issue description', type: 'textarea', required: true, full: true },
+          { name: 'serviceCompany', label: 'qs.serviceCompany', required: true },
+          { name: 'issueDescription', label: 'qs.issue', type: 'textarea', required: true, full: true },
         ],
-        submitLabel: 'Send to repair',
+        submitLabel: 'network.bulkRepair',
         async onSubmit(d) {
           await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } });
-          toast(`${x.assetTag} sent to repair`, 'success');
+          toast(t('asset.sentToRepair').replace('{tag}', x.assetTag), 'success');
           rerender({});
         },
       });
@@ -1168,9 +1168,9 @@ async function assetForm(asset, done) {
         if (!loc || !rack) {
           slot.innerHTML = `
             <select name="rackUStart" id="af-u-start" disabled>
-              <option value="">Select location &amp; cabinet first…</option>
+              <option value="">${esc(t('asset.pickLocCab'))}</option>
             </select>
-            <div class="cell-sub" style="margin-top:6px">U1 is the bottom of the cabinet; pick the lowest U this device occupies.</div>`;
+            <div class="cell-sub" style="margin-top:6px">${esc(t('asset.uHint'))}</div>`;
           return;
         }
 
@@ -1227,8 +1227,8 @@ async function assetForm(asset, done) {
 
         if (!loc) {
           slot.innerHTML = `
-            <div class="cell-sub" style="margin-bottom:6px">Select a location to list cabinets at that site — or type a new name.</div>
-            <input id="af-rack-text" placeholder="e.g. RACK-A1" value="${esc(cur)}">`;
+            <div class="cell-sub" style="margin-bottom:6px">${esc(t('asset.pickLocHint'))}</div>
+            <input id="af-rack-text" placeholder="${esc(t('common.eg').replace('{x}', 'RACK-A1'))}" value="${esc(cur)}">`;
           const rt = $('#af-rack-text', overlay);
           if (rt) {
             rt.addEventListener('input', (e) => {
@@ -1242,15 +1242,15 @@ async function assetForm(asset, done) {
 
         slot.innerHTML = `
           <select id="af-rack">
-            <option value="">— No cabinet —</option>
+            <option value="">${esc(t('asset.noCabinet'))}</option>
             ${known.map((r) => `<option value="${esc(r)}" ${cur === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
-            <option value="${OTHER}" ${cur && !inList ? 'selected' : ''}>Other (new cabinet)…</option>
+            <option value="${OTHER}" ${cur && !inList ? 'selected' : ''}>${esc(t('asset.otherCabinet'))}</option>
           </select>
           <input id="af-rack-text" class="${cur && !inList ? '' : 'hidden'}" style="margin-top:6px"
             placeholder="${esc(t('asset.f.newCabinetPh'))}" value="${inList ? '' : esc(cur)}">
           ${known.length
-            ? `<div class="cell-sub" style="margin-top:6px">${known.length} cabinet${known.length === 1 ? '' : 's'} at ${esc(loc)}</div>`
-            : `<div class="cell-sub" style="margin-top:6px">No cabinets at this location yet — choose Other to create one.</div>`}`;
+            ? `<div class="cell-sub" style="margin-top:6px">${esc(t('asset.cabinetCount').replace('{n}', known.length).replace('{loc}', loc))}</div>`
+            : `<div class="cell-sub" style="margin-top:6px">${esc(t('asset.noCabinetsYet'))}</div>`}`;
 
         const sel = $('#af-rack', overlay);
         const rt = $('#af-rack-text', overlay);
@@ -1424,11 +1424,11 @@ async function assetForm(asset, done) {
             return hay.includes(term);
           });
           if (!all.length) {
-            box.innerHTML = '<div class="af-license-empty">No licenses in catalog yet.</div>';
+            box.innerHTML = `<div class="af-license-empty">${esc(t('asset.noLicCatalog'))}</div>`;
             return;
           }
           if (!rows.length) {
-            box.innerHTML = '<div class="af-license-empty">No matching licenses.</div>';
+            box.innerHTML = `<div class="af-license-empty">${esc(t('asset.noLicMatch'))}</div>`;
             return;
           }
           box.innerHTML = rows.map((l) => `
@@ -1519,15 +1519,15 @@ async function assetForm(asset, done) {
           });
         }
         if (!infraDevices.length) {
-          box.innerHTML = '<div class="af-parent-empty">No other Network/Server devices yet.</div>';
+          box.innerHTML = `<div class="af-parent-empty">${esc(t('asset.noInfra'))}</div>`;
           return;
         }
         if (loc && !candidates.length) {
-          box.innerHTML = `<div class="af-parent-empty">No Network/Server devices at ${esc(loc)}.</div>`;
+          box.innerHTML = `<div class="af-parent-empty">${esc(t('asset.noInfraAt').replace('{loc}', loc))}</div>`;
           return;
         }
         if (!candidates.length) {
-          box.innerHTML = '<div class="af-parent-empty">No other Network/Server devices yet.</div>';
+          box.innerHTML = `<div class="af-parent-empty">${esc(t('asset.noInfra'))}</div>`;
           return;
         }
         // Div rows (not <label>/<button>+input): pointerdown preventDefault
@@ -1663,7 +1663,7 @@ async function assetForm(asset, done) {
         try {
           if (!infraMode && state.category === 'Other') {
             if (!resolvedCategory) {
-              throw new Error('Type a custom category name, or pick another category from the list');
+              throw new Error(t('asset.errCategory'));
             }
             if (HW_CATS.includes(resolvedCategory) && resolvedCategory !== 'Other') {
               body.category = resolvedCategory;
@@ -1672,13 +1672,13 @@ async function assetForm(asset, done) {
             }
           }
           if (!body.brand || !body.model) {
-            throw new Error('Brand and model are required — pick from the catalog or choose "Other" and type them');
+            throw new Error(t('asset.errBrand'));
           }
           if (infraMode || state.category === 'Network' || state.category === 'Server') {
             if (!isEdit && !body.assetTag) {
-              throw new Error('Asset tag is required for Network/Server — enter it manually');
+              throw new Error(t('asset.errTagInfra'));
             }
-            if (!body.location) throw new Error('Location is required for Network/Server equipment');
+            if (!body.location) throw new Error(t('asset.errLocInfra'));
             if (responsiblePicker && !responsiblePicker.validate()) {
               throw new Error(t('network.ownerRequired') || 'Responsible person is required for Network/Server equipment');
             }
@@ -1705,7 +1705,7 @@ async function assetForm(asset, done) {
           // (reports filter on these fields).
           for (const k of ['cpu', 'ram', 'storage']) {
             if (allowed.includes(k) && !body.specs[k]) {
-              throw new Error(`${k.toUpperCase()} is required for ${state.category} — pick one from the list (manage lists in Product Catalog)`);
+              throw new Error(t('asset.errSpec').replace('{spec}', k.toUpperCase()).replace('{category}', state.category));
             }
           }
           let created;
@@ -1730,10 +1730,10 @@ async function assetForm(asset, done) {
           }
           toast(
             isEdit
-              ? 'Asset updated'
+              ? t('asset.updated')
               : (infraMode
-                ? `Device created — tag ${created.assetTag}`
-                : `Asset created — tag ${created.assetTag} assigned automatically`),
+                ? t('asset.deviceCreated').replace('{tag}', created.assetTag)
+                : t('asset.created').replace('{tag}', created.assetTag)),
             'success'
           );
           closeModal();
@@ -1764,13 +1764,13 @@ async function showQrModal(asset) {
     body: `
       <div style="text-align:center">
         <div id="qr-canvas-wrap" style="display:inline-block;background:#fff;padding:12px;border:1px solid var(--outline-variant);border-radius:8px">
-          <div class="cell-sub">Generating…</div>
+          <div class="cell-sub">${esc(t('asset.qrGenerating'))}</div>
         </div>
         <div class="mono" style="margin-top:10px">${esc(asset.qrCodeString || '')}</div>
         <div class="cell-sub" style="margin-top:4px">${esc(asset.brand)} ${esc(asset.model)} · ${esc(asset.serialNumber)}</div>
       </div>`,
-    foot: `<button class="btn btn-outline" data-close>Close</button>
-           <button class="btn btn-primary" id="qr-download" disabled><span class="ms">download</span> Download PNG</button>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+           <button class="btn btn-primary" id="qr-download" disabled><span class="ms">download</span> ${esc(t('asset.qrDownload'))}</button>`,
     async onMount(overlay) {
       const wrap = $('#qr-canvas-wrap', overlay);
       try {
@@ -2146,16 +2146,16 @@ async function showAssetDetail(id, onChange, stacked = false) {
       }));
       const adRepair = $('#dv-repair', overlay);
       if (adRepair) adRepair.addEventListener('click', () => formModal({
-        title: `Send ${x.assetTag} to repair`,
+        title: t('asset.repairTitle').replace('{tag}', x.assetTag),
         // Cost is entered later when the repair is closed (it isn't known yet).
         fields: [
-          { name: 'serviceCompany', label: 'Service company *', required: true },
-          { name: 'issueDescription', label: 'Issue description *', type: 'textarea', required: true, full: true },
+          { name: 'serviceCompany', label: t('qs.serviceCompany') + ' *', required: true },
+          { name: 'issueDescription', label: t('qs.issue') + ' *', type: 'textarea', required: true, full: true },
         ],
-        submitLabel: 'Send to repair',
+        submitLabel: 'network.bulkRepair',
         async onSubmit(d) {
           await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } });
-          toast(`${x.assetTag} sent to repair`, 'success');
+          toast(t('asset.sentToRepair').replace('{tag}', x.assetTag), 'success');
           refresh();
           showAssetDetail(id, onChange);
         },

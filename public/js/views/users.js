@@ -1178,7 +1178,7 @@ Views.users = async function (el) {
   el.querySelectorAll('select[data-role]').forEach((s) => s.addEventListener('change', async () => {
     try {
       await api(`/auth/users/${s.dataset.role}/role`, { method: 'PUT', body: { role: s.value } });
-      toast('Role updated', 'success');
+      toast(t('usr.roleUpdated'), 'success');
     } catch (err) {
       toast(err.message, 'error');
       Views.users(el);
@@ -1191,34 +1191,37 @@ Views.users = async function (el) {
         method: 'PUT',
         body: { groupId: s.value || null },
       });
-      toast('Permission group updated', 'success');
+      toast(t('usr.groupSet'), 'success');
     } catch (err) {
       toast(err.message, 'error');
       Views.users(el);
     }
   }));
 
+  // Recorded account actions that have a label; anything newer shows its raw code.
+  const ACCOUNT_ACTIONS = ['deleted', 'disabled', 'enabled', 'role_changed', 'ownership_granted', 'ownership_transferred',
+    'portal_access_granted', 'portal_access_reset', 'portal_access_revoked'];
   el.querySelectorAll('button[data-logins]').forEach((b) => b.addEventListener('click', async () => {
     const [logs, adminLogs] = await Promise.all([
       api(`/auth/users/${b.dataset.logins}/logins`),
       api(`/auth/users/admin-logs?email=${encodeURIComponent(b.dataset.uemail || '')}`).catch(() => []),
     ]);
     openModal({
-      title: `Account history — ${b.dataset.uname}`,
+      title: `${t('usr.accountHistory')} — ${b.dataset.uname}`,
       body: `
         ${adminLogs.length === 0 ? '' : `
-        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">Admin actions</h3>
+        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">${esc(t('usr.adminActions'))}</h3>
         ${adminLogs.map((a) => `
         <div class="history-item">
           <span class="when">${fmtDateTime(a.timestamp)}</span>
-          <span class="pill ${a.action === 'deleted' || a.action === 'disabled' ? 'pill-rose' : a.action === 'enabled' ? 'pill-emerald' : 'pill-indigo'}">${esc(a.action)}</span>
+          <span class="pill ${a.action === 'deleted' || a.action === 'disabled' ? 'pill-rose' : a.action === 'enabled' ? 'pill-emerald' : 'pill-indigo'}">${esc(ACCOUNT_ACTIONS.includes(a.action) ? t('usr.act.' + a.action) : a.action)}</span>
           ${a.detail ? `<span class="cell-sub">${esc(a.detail)}</span>` : ''}
-          <span class="cell-sub">by ${esc(a.byName)}</span>
+          <span class="cell-sub">· ${esc(a.byName)}</span>
         </div>`).join('')}
-        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:14px 0 6px">Logins</h3>`}
-        ${logs.length === 0 ? '<div class="cell-sub">No logins recorded yet.</div>' : `
+        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:14px 0 6px">${esc(t('usr.loginHistory'))}</h3>`}
+        ${logs.length === 0 ? `<div class="cell-sub">${esc(t('usr.noLogins'))}</div>` : `
         <div class="table-wrap"><table class="data">
-          <thead><tr><th>When</th><th>IP</th><th>Client</th></tr></thead>
+          <thead><tr><th>${esc(t('audit.when'))}</th><th>IP</th><th>${esc(t('usr.client'))}</th></tr></thead>
           <tbody>
             ${logs.map((l) => `
             <tr>
@@ -1237,15 +1240,15 @@ Views.users = async function (el) {
     const next = b.dataset.cur === 'Disabled' ? 'Active' : 'Disabled';
     try {
       await api(`/auth/users/${b.dataset.toggleStatus}/status`, { method: 'PUT', body: { status: next } });
-      toast(next === 'Disabled' ? 'Account disabled — sign-in blocked' : 'Account re-enabled', 'success');
+      toast(t(next === 'Disabled' ? 'usr.disabledToast' : 'usr.enabledToast'), 'success');
       Views.users(el);
     } catch (err) { toast(err.message, 'error'); }
   }));
   el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click', () => {
-    confirmModal(`Permanently delete the account "${b.dataset.uname}"? Their handover history is kept.`, async () => {
+    confirmModal(t('usr.deleteConfirm').replace('{name}', b.dataset.uname), async () => {
       try {
         await api(`/auth/users/${b.dataset.delUser}`, { method: 'DELETE' });
-        toast('Account deleted — recorded in the audit log', 'success');
+        toast(t('usr.deletedToast'), 'success');
         Views.users(el);
       } catch (err) { toast(err.message, 'error'); }
     });

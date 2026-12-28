@@ -56,7 +56,7 @@ Views.licenses = async function (el,params={}) {
     return `<div class="actions" style="display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap">
       <button class="btn btn-outline btn-sm" data-holders="${esc(l.id)}" title="${esc(t('lic.tHolders'))}"><span class="ms">group</span></button>
       ${Number(l.discoveredInstalls) > 0
-        ? `<button class="btn btn-outline btn-sm" data-sam="${esc(l.id)}" title="SAM — discovered installs (${Number(l.discoveredInstalls)})"><span class="ms">analytics</span></button>` : ''}
+        ? `<button class="btn btn-outline btn-sm" data-sam="${esc(l.id)}" title="${esc(t('lic.samTitle').replace('{n}', Number(l.discoveredInstalls)))}"><span class="ms">analytics</span></button>` : ''}
       ${(canReadDocs || canUploadDocs) ? `<button class="btn btn-outline btn-sm" data-docs="${esc(l.id)}" title="${esc(t('common.documents'))}"><span class="ms">attach_file</span>${canReadDocs && l.documentCount ? ` ${l.documentCount}` : ''}</button>` : ''}
         ${canCreateLic ? `<button class="btn btn-outline btn-sm" data-duplicate="${esc(l.id)}" title="${esc(t('common.duplicate'))}"><span class="ms">content_copy</span></button>` : ''}
       ${canEdit ? `<button class="btn btn-outline btn-sm" data-edit="${esc(l.id)}" title="${esc(t('common.edit'))}"><span class="ms">edit</span></button>
@@ -171,13 +171,13 @@ Views.licenses = async function (el,params={}) {
         openModal({
           title: `SAM — ${esc(report.softwareName)}`,
           body: `
-            <p class="cell-sub">Seats ${report.totalSeats} · assigned ${report.assignedSeats} · discovered installs ${report.installedCount}
-              ${report.overInstalled ? ' · <span class="pill pill-rose">Over-installed</span>' : ''}</p>
+            <p class="cell-sub">${esc(t('lic.samSummary').replace('{total}', report.totalSeats).replace('{assigned}', report.assignedSeats).replace('{found}', report.installedCount))}
+              ${report.overInstalled ? ` · <span class="pill pill-rose">${esc(t('lic.samOver'))}</span>` : ''}</p>
             <div class="table-wrap"><table class="data">
-              <thead><tr><th>Host / tag</th><th>Version</th><th>Seen</th></tr></thead>
+              <thead><tr><th>${esc(t('lic.samHost'))}</th><th>${esc(t('lic.samVersion'))}</th><th>${esc(t('lic.samSeen'))}</th></tr></thead>
               <tbody>
                 ${(report.installs || []).length === 0
-                  ? '<tr><td colspan="3" class="table-empty">No installs synced yet. POST /api/integrations/sync/software-installs</td></tr>'
+                  ? `<tr><td colspan="3" class="table-empty">${esc(t('lic.samEmpty'))} POST /api/integrations/sync/software-installs</td></tr>`
                   : report.installs.map((x) => `<tr>
                       <td>${esc(x.hostname || x.assetTag || '—')}</td>
                       <td class="mono">${esc(x.version || '—')}</td>
@@ -185,7 +185,7 @@ Views.licenses = async function (el,params={}) {
                     </tr>`).join('')}
               </tbody>
             </table></div>`,
-          foot: '<button class="btn btn-outline" data-close>Close</button>',
+          foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
         });
       } catch (err) { toast(err.message, 'error'); }
       return;
@@ -194,7 +194,7 @@ Views.licenses = async function (el,params={}) {
     if (b.dataset.seat && canEdit) {
       try {
         await api(`/licenses/${b.dataset.seat}/seats`, { method: 'POST', body: { delta: Number(b.dataset.delta) } });
-        toast('Seat pool updated', 'success');
+        toast(t('lic.seatsUpdated'), 'success');
         Views.licenses(el);
       } catch (err) { toast(err.message, 'error'); }
     }
@@ -219,7 +219,7 @@ Views.licenses = async function (el,params={}) {
         ],
         submitLabel: t('lic.markRenewed'),
         async onSubmit(d) {
-          if (!d.expirationDate) throw new Error('Expiration date is required');
+          if (!d.expirationDate) throw new Error(t('lic.errExpiry'));
           if(l.lifecycle!=='cancelled' && d.expirationDate<=String(l.expirationDate||'').slice(0,10))throw new Error(t('ops.renewAfter'));
           const body = { expirationDate: d.expirationDate };
           if (d.licenseKey && String(d.licenseKey).trim()) body.licenseKey = String(d.licenseKey).trim();
@@ -280,7 +280,7 @@ Views.licenses = async function (el,params={}) {
         }],
         submitLabel: t('lic.assignSoftware'),
         async onSubmit(d) {
-          if (!d.employeeId) throw new Error('Select an employee');
+          if (!d.employeeId) throw new Error(t('lic.errEmployee'));
           const r = await api(`/licenses/${l.id}/assign`, { method: 'POST', body: { employeeId: d.employeeId } });
           toast((t('lic.assignedToast') || '{name} assigned to {emp}').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
           Views.licenses(el);
@@ -361,7 +361,7 @@ Views.licenses = async function (el,params={}) {
           overlay.querySelectorAll('[data-revoke-lic]').forEach((rb) => rb.addEventListener('click', async () => {
             try {
               const r = await api(`/licenses/assignments/${rb.dataset.revokeLic}/revoke`, { method: 'POST' });
-              toast(`${r.softwareName} revoked from ${r.employeeName}`, 'success');
+              toast(t('lic.revokedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
               closeModal();
               Views.licenses(el);
             } catch (err) { toast(err.message, 'error'); }
@@ -388,7 +388,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
   const canCosts = Auth.canIam('license', 'view_confidential') || Auth.can('canViewLicenseCosts');
 
   const providerOptionsHtml = (selectedId) => `
-              <option value="">— Select provider —</option>
+              <option value="">${esc(t('ctr.f.selectProvider'))}</option>
               ${providerList.map((p) =>
                 `<option value="${esc(p.id)}" ${selectedId === p.id ? 'selected' : ''}>${esc(p.name)}${p.category ? ' · ' + esc(p.category) : ''}</option>`
               ).join('')}
@@ -503,11 +503,11 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
         if (pid === OTHER_PROVIDER) return;
         const opts = contracts.filter((c) => !pid || c.providerId === pid);
         const cur = contractSel.value || src?.contractId || '';
-        contractSel.innerHTML = `<option value="">— Select contract —</option>` + (opts.length
+        contractSel.innerHTML = `<option value="">${esc(t('lic.f.selectContract'))}</option>` + (opts.length
           ? opts.map((c) =>
             `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.title)}${c.contractNumber ? ' · ' + esc(c.contractNumber) : ''} (${esc(c.status || '')})</option>`
           ).join('')
-          : `<option value="" disabled>${pid ? 'No contracts for this provider' : 'Select a provider first'}</option>`);
+          : `<option value="" disabled>${esc(t(pid ? 'lic.noContracts' : 'lic.pickProviderFirst'))}</option>`);
       }
 
       /** Contract XOR invoice — only the path that matches purchase type is shown. */
@@ -539,7 +539,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
           const restore = prevProviderId;
           providerSel.value = restore;
           if (typeof openProviderForm !== 'function') {
-            toast('Provider form unavailable — open Providers to create one.', 'error');
+            toast(t('lic.providerFormMissing'), 'error');
             return;
           }
           let saved = false;
@@ -572,7 +572,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
         const contractId = purchaseType === 'contract' ? (fd.get('contractId') || null) : null;
         const invoiceNumber = purchaseType === 'invoice' ? (fd.get('invoiceNumber') || null) : null;
         if (purchaseType === 'contract' && !contractId) {
-          toast('Select a linked contract, or switch purchase type to Invoice.', 'error');
+          toast(t('lic.pickContract'), 'error');
           return;
         }
         const typedKey = String(fd.get('licenseKey') || '').trim();
@@ -601,7 +601,7 @@ function openLicenseForm({ license = null, seed = null, providers = [], contract
         try {
           if (license) await api(`/licenses/${license.id}`, { method: 'PATCH', body });
           else await api('/licenses', { method: 'POST', body });
-          toast(license ? 'License updated' : 'License created', 'success');
+          toast(t(license ? 'lic.updated' : 'lic.created'), 'success');
           closeModal();
           if (onDone) onDone();
         } catch (err) {
@@ -629,37 +629,37 @@ async function openLicenseDocs({ license, onDone }) {
   try {
     const documents = canRead ? await api(`/licenses/${license.id}/documents`).catch(() => []) : [];
     openModal({
-      title: `${license.softwareName} — Documents (${documents.length})`,
+      title: `${license.softwareName} — ${t('mnt.documents').replace('{n}', documents.length)}`,
       wide: true,
       body: `
         <div class="cell-sub" style="margin-bottom:10px">
-          ${license.providerName ? `Provider: <strong>${esc(license.providerName)}</strong> · ` : ''}
+          ${license.providerName ? `${esc(t('lic.f.provider'))}: <strong>${esc(license.providerName)}</strong> · ` : ''}
           ${license.purchaseType === 'contract' && license.contractTitle
-            ? `Contract: <strong>${esc(license.contractTitle)}</strong>. `
+            ? `${esc(t('lic.contract'))}: <strong>${esc(license.contractTitle)}</strong>. `
             : ''}
-          Upload invoice PDF or signed agreement (PDF, PNG, JPEG, WebP — max 8MB).
+          ${esc(t('lic.docsHint'))}
         </div>
         <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center">
           ${canUpload ? `
           <select id="lic-doc-kind" style="max-width:160px">
-            <option value="invoice">Invoice</option>
-            <option value="contract">Contract</option>
-            <option value="other">Other</option>
+            <option value="invoice">${esc(t('lic.invoice'))}</option>
+            <option value="contract">${esc(t('lic.contract'))}</option>
+            <option value="other">${esc(t('mtk.other'))}</option>
           </select>
-          <button class="btn btn-primary btn-sm" id="lic-doc-upload"><span class="ms">upload_file</span> Upload</button>` : ''}
+          <button class="btn btn-primary btn-sm" id="lic-doc-upload"><span class="ms">upload_file</span> ${esc(t('common.upload'))}</button>` : ''}
         </div>
         <input type="file" id="lic-doc-file" accept="application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp" class="hidden">
         ${!canRead
-          ? '<div class="table-empty">Upload allowed — viewing requires document:read.</div>'
+          ? `<div class="table-empty">${esc(t('doc.uploadOnly'))}</div>`
           : (documents.length === 0
-          ? '<div class="table-empty">No documents yet.</div>'
+          ? `<div class="table-empty">${esc(t('providers.docsEmpty'))}</div>`
           : `<div class="table-wrap" style="border:1px solid var(--outline-variant);border-radius:var(--radius-lg)"><table class="data">
-              <thead><tr><th>Document</th><th>Type</th><th>Size</th><th>Added</th><th style="text-align:right"></th></tr></thead>
+              <thead><tr><th>${esc(t('emp.docColName'))}</th><th>${esc(t('licenses.colType'))}</th><th>${esc(t('emp.docColSize'))}</th><th>${esc(t('emp.docColAdded'))}</th><th style="text-align:right"></th></tr></thead>
               <tbody>
                 ${documents.map((d) => `
                 <tr>
                   <td>${docFileLabel(d, { canDownload, viewAttr: 'data-lic-view' })}</td>
-                  <td><span class="pill pill-slate">${esc(d.kind || 'other')}</span></td>
+                  <td><span class="pill pill-slate">${esc(t({ invoice: 'lic.invoice', contract: 'lic.contract' }[d.kind] || 'mtk.other'))}</span></td>
                   <td class="cell-sub">${fmtKB(d.byteSize || 0)}</td>
                   <td class="cell-sub">${fmtDateTime(d.createdAt)}${d.uploadedByName ? ' · ' + esc(d.uploadedByName) : ''}</td>
                   <td class="actions">
@@ -668,7 +668,7 @@ async function openLicenseDocs({ license, onDone }) {
                 </tr>`).join('')}
               </tbody>
             </table></div>`)}`,
-      foot: `<button class="btn btn-outline" data-close>Close</button>`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(overlay) {
         overlay.querySelectorAll('[data-lic-view]').forEach((a) => a.addEventListener('click', (e) => {
           e.preventDefault();
@@ -679,10 +679,10 @@ async function openLicenseDocs({ license, onDone }) {
           downloadAuthed(`/api/licenses/documents/${a.dataset.licDl}/download`);
         }));
         overlay.querySelectorAll('[data-lic-del]').forEach((btn) => btn.addEventListener('click', async () => {
-          if (!confirm('Delete this document?')) return;
+          if (!confirm(t('doc.deleteConfirm'))) return;
           try {
             await api(`/licenses/documents/${btn.dataset.licDel}`, { method: 'DELETE' });
-            toast('Document deleted', 'success');
+            toast(t('doc.deleted'), 'success');
             closeModal();
             openLicenseDocs({ license, onDone });
             if (onDone) onDone();
@@ -697,7 +697,7 @@ async function openLicenseDocs({ license, onDone }) {
             const file = upFile.files[0];
             if (!file) return;
             if (file.size > 8 * 1024 * 1024) {
-              toast('File too large — max 8MB', 'error');
+              toast(t('doc.tooLarge'), 'error');
               return;
             }
             upBtn.disabled = true;
@@ -713,7 +713,7 @@ async function openLicenseDocs({ license, onDone }) {
                 method: 'POST',
                 body: { filename: file.name, base64, kind },
               });
-              toast('Document uploaded', 'success');
+              toast(t('doc.uploaded'), 'success');
               closeModal();
               openLicenseDocs({ license, onDone });
               if (onDone) onDone();

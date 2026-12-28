@@ -120,6 +120,7 @@ Views.changes = async function (el) {
              <button class="btn btn-primary" id="ch-c-save">${esc(t('ch.create'))}</button>`,
       onMount(ov) {
         $('#ch-c-save', ov).addEventListener('click', async () => {
+          if (!$('#ch-c-title', ov).value.trim()) return toast(t('common.titleRequired'), 'error');
           try {
             await api('/changes', { method: 'POST', body: {
               type: $('#ch-c-type', ov).value, risk: $('#ch-c-risk', ov).value,
@@ -172,7 +173,7 @@ Views.changes = async function (el) {
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
         const patch = async (body) => {
-          try { await api('/changes/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('tk.saved'), 'success'); refresh(); }
+          try { await api('/changes/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('ch.saved'), 'success'); refresh(); }
           catch (err) { toast(err.message, 'error'); }
         };
         $('#ch-d-type', ov)?.addEventListener('change', (e) => patch({ type: e.target.value }));
