@@ -994,7 +994,7 @@ const CONFIRMS = {
   count: ['final', 'inventory', 'end', 2, 'cf.u.no'],
   article: ['final', 'delete_forever', 'del', 1, 'cf.u.no'],
   ai: ['caution', 'auto_awesome', 'del', 2],
-  mail: ['caution', 'mail', 'del', 2],
+  mail: ['caution', 'mail', 'del', 2, '', { ok: 'cf.ai.ok' }],
   apiKey: ['final', 'key_off', 'do', 1],
   field: ['final', 'delete_forever', 'del', 1, 'cf.u.no'],
   location: ['caution', 'location_off', 'del', 1],
@@ -1103,6 +1103,8 @@ function confirmAction(id, {
           box.hidden = true;
           locked.forEach((el) => { el.disabled = true; });
           ok.innerHTML = `<span class="btn-spin" aria-hidden="true"></span>${esc(t('cf.w.' + busyWord))}`;
+          // A disabled button drops the focus out of the window; the cross still works.
+          $('.modal-head [data-close]', overlay)?.focus();
           try {
             const result = await run(value);
             finished = true;

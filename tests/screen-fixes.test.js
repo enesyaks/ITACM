@@ -97,6 +97,7 @@ test('025: a second click while the work runs sends nothing', async () => {
   q.ok();
   assert.equal(q.part('[data-cfm-ok]').disabled, true);
   assert.equal(q.part('.modal-foot [data-close]').disabled, true);
+  assert.equal(q.part('.modal-head [data-close]').focused, true, 'focus stays inside the window');
   assert.match(q.part('[data-cfm-ok]').innerHTML, /btn-spin.*cf\.w\.del/);
   finish();
   await first;
