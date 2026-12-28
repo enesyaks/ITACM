@@ -890,13 +890,13 @@ function showLogin() {
   if (mfaErr) mfaErr.classList.add('hidden');
 }
 
-// Surface a server configuration problem (e.g. database unreachable) so the
-// user sees the real issue instead of a blank screen.
+// Say that the server cannot answer (e.g. database unreachable) instead of
+// showing a blank screen. The cause is in the server log only.
 function showConfigError(targetSel) {
   const box = $(targetSel);
   if (!box) return;
   if (AppConfig.configError) {
-    box.textContent = '⚠ ' + AppConfig.configError;
+    box.textContent = '⚠ ' + t('srv.unavailable');
     box.classList.remove('hidden');
   } else {
     box.classList.add('hidden');

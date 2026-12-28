@@ -42,6 +42,7 @@ module.exports = {
   hrRequestService: require('./hrRequestService'),
   aiConfigService: require('./aiConfigService'),
   ensureDatabase: () => require('./migrate').ensureDatabase(),
+  probe: (timeoutMs) => require('./pool').probe(timeoutMs),
   ping: (timeoutMs) => require('./pool').ping(timeoutMs),
   isAuthError: (err) => require('./pool').isAuthError(err),
 };

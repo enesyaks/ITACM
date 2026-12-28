@@ -1,4 +1,4 @@
-const { Pool } = require('pg');
+const { Pool, Client } = require('pg');
 const config = require('../../config');
 
 function sslConfig() {
@@ -11,7 +11,14 @@ function sslConfig() {
   return { rejectUnauthorized: true };
 }
 
+// Gives up on a connection that is never completed. Set on the client: the pool's
+// own option would also refuse requests that only wait for a free connection.
+class BoundedClient extends Client {
+  constructor(options) { super({ ...options, connectionTimeoutMillis: 10000 }); }
+}
+
 const pool = new Pool({
+  Client: BoundedClient,
   connectionString: config.databaseUrl,
   ssl: sslConfig(),
   max: 10,
@@ -29,19 +36,27 @@ const query = (text, params) => pool.query(text, params);
 /** True if a DB error is an authentication failure (wrong POSTGRES_PASSWORD). */
 const isAuthError = (err) => err && (err.code === '28P01' || /password authentication failed/i.test(err.message || ''));
 
-/** Lightweight liveness probe for the health endpoint. Resolves false (never throws)
- *  if the DB can't answer within `timeoutMs`. */
-async function ping(timeoutMs = 2000) {
+const PROBE_MS = 2000;
+let probing = null;
+
+/** Throws unless the DB answers within `timeoutMs`. A frozen DB takes connections
+ *  and never replies, so callers at the same moment share one query, and that
+ *  query's connection is closed when it runs out of time. */
+async function probe(timeoutMs = PROBE_MS) {
+  probing ||= pool.query({ text: 'SELECT 1', query_timeout: PROBE_MS }).finally(() => { probing = null; });
+  let timer;
   try {
     await Promise.race([
-      pool.query('SELECT 1'),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('db ping timeout')), timeoutMs)),
+      probing,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('the database did not answer in time')), timeoutMs); }),
     ]);
-    return true;
-  } catch {
-    return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+/** Lightweight liveness probe for the health endpoint: true or false, never throws. */
+const ping = (timeoutMs) => probe(timeoutMs).then(() => true, () => false);
 
 /** BEGIN/COMMIT/ROLLBACK wrapper — the Postgres equivalent of firestore.runTransaction(). */
 async function withTransaction(fn) {
@@ -59,4 +74,4 @@ async function withTransaction(fn) {
   }
 }
 
-module.exports = { pool, query, withTransaction, ping, isAuthError };
+module.exports = { pool, query, withTransaction, probe, ping, isAuthError };
