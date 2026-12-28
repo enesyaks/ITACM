@@ -374,10 +374,6 @@ async function change(b, u, portal = false) {
     }
     if (action === 'price') {
       check(
-        (await db.query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled FOR SHARE')).rowCount,
-        'Module disabled',
-      );
-      check(
         require('./renewalAccess').manages(u) &&
           Number.isFinite(b.price) &&
           b.price >= 0.01 &&

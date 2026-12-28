@@ -28,7 +28,7 @@ test('license reviews: routing, isolation, current assignments and manager chang
   await assert.rejects(start('employee',{departments:['Other']}));
   await assert.rejects(start('invalid',opts));
   await start('manager',opts);
-  assert.equal((await v.dashboard(null,true)).issues[0].result,'unrouted');
+  assert.equal((await v.dashboard(null,true)).review.items[0].result,'unrouted');
   await query('UPDATE employees SET manager_employee_id=$1 WHERE id=$2',[m.id,a.id]);
   await start('manager',{...opts,channel:'both'});
   await queue.drain();

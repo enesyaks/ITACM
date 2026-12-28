@@ -95,8 +95,22 @@ async function forPurchases(ids, { department = null, run = query } = {}) {
 }
 
 /**
- * Put the balance on purchase approvals. The approver of a request sees its
- * budget; anyone else only with access to budgets.
+ * Of these purchases, the ones paid by a department that is this employee's own:
+ * they work in it, lead it or a team in it, or manage the person asking there.
+ */
+async function ofOwnDepartment(ids, employeeId) {
+  const { rows } = await query(
+    `SELECT p.id FROM purchase_drafts p JOIN employees me ON me.id=$2
+     LEFT JOIN employees r ON r.id=p.requester_id AND r.department=p.department
+     WHERE p.id=ANY($1::uuid[]) AND (me.department=p.department OR r.manager_employee_id=me.id
+       OR EXISTS(SELECT FROM departments d LEFT JOIN teams t ON t.department_id=d.id
+         WHERE d.name=p.department AND me.id IN (d.manager_employee_id,t.lead_employee_id)))`, [ids, employeeId]);
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * Put the balance on purchase approvals. The approver of a request sees it when
+ * the department is their own; anyone else only with access to budgets.
  */
 async function addToApprovals(requests, user, employeeId) {
   const mine = (a) => !!employeeId && (a.stepState?.length
@@ -105,7 +119,9 @@ async function addToApprovals(requests, user, employeeId) {
   const purchases = requests.filter((a) => a.type === 'purchase_request' && a.payload?.purchaseId);
   if (!purchases.length) return requests;
   const all = await require('./renewalAccess').readsAllBudgets(user);
-  const shown = purchases.filter((a) => all || mine(a));
+  const asked = all ? purchases : purchases.filter(mine);
+  const own = all || !asked.length ? null : await ofOwnDepartment(asked.map((a) => a.payload.purchaseId), employeeId);
+  const shown = asked.filter((a) => all || own.has(a.payload.purchaseId));
   const found = await forPurchases(shown.map((a) => a.payload.purchaseId));
   for (const a of shown) a.balance = found.get(a.payload.purchaseId)?.balance || null;
   return requests;

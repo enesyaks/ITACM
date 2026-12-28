@@ -11,7 +11,7 @@ test('budget balance and who may set a budget (008)', db.skipReason ? { skip: db
   const { query, call } = app;
   const org = require('../../src/providers/postgres/orgService');
   const year = (await query('SELECT extract(year FROM now())::int AS y')).rows[0].y;
-  await query(`UPDATE app_settings SET approvals='{"enabled":true}', renewals_enabled=true, currency='TRY'`);
+  await query(`UPDATE app_settings SET approvals='{"enabled":true}', currency='TRY'`);
   for (const name of ['Sales', 'Ops', 'Finance', 'Old', 'New']) await org.addDepartment(name);
 
   const owner = await app.login('Owner');

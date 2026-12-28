@@ -64,6 +64,13 @@ router.get('/:id/sale-options',requireAnyPermission([['asset','sell']],getAssetC
   res.json({success:true,data:await sales.options(req.params.id,req.user)});
 }));
 async function disposalApprovalGate(req) {
+  // Until the data is verified as wiped the database refuses this; asking for an approval first would only delay it.
+  if (['Sold', 'Scrap'].includes(req.body?.status)) {
+    const { rows: [wipe] } = await dbQuery(
+      "SELECT state, purpose FROM asset_wipes WHERE asset_id::text = $1 AND state NOT IN ('cancelled','closed')", [req.params.id]);
+    if (wipe && (wipe.state !== 'verified' || wipe.purpose !== req.body.status))
+      throw HttpError.conflict('Pending disposal review', { code: 'disposal_pending' });
+  }
   if(req.body?.status==='Sold')return sales.submit(req.params.id,req.user,req.body);
   const next = req.body && req.body.status;
   if (next !== 'Scrap') return null;
@@ -93,8 +100,9 @@ async function getAssetContext(req) {
   if (!id) return {};
   try {
     const asset = await assetService.getAsset(id);
+    // `asset.department` is the holder's, shown in the lists. It is not passed on
+    // here: a department-bound grant on devices stays closed, as it always was.
     return {
-      department: asset.department,
       location: asset.location,
       category: asset.category,
       cost: asset.purchase_cost,
