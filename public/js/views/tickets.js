@@ -2394,7 +2394,7 @@ Views.tickets = async function (el, params = {}) {
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.requester'))}</span>
                 <div class="tkd-val">${esc(tk.requesterName || '—')}${tk.requesterVip ? ` <span class="pill pill-amber">${esc(t('emp.vip'))}</span>` : ''}</div></div>
               ${tk.approvalStatus ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('rt.approval'))}</span>
-                <div class="tkd-val">${pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t(tk.approvalStatus === 'waiting' ? 'mtk.apMissing' : 'mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1)))}${tk.approvalStatus === 'pending' && tk.approvalApprover ? ` <span class="cell-sub">· ${esc(tk.approvalApprover)}</span>` : ''}</div>
+                <div class="tkd-val">${pill({ pending: 'pill-amber', approved: 'pill-emerald', rejected: 'pill-rose' }[tk.approvalStatus] || 'pill-slate', t(tk.approvalStatus === 'waiting' ? 'mtk.apMissing' : 'mtk.ap' + tk.approvalStatus.charAt(0).toUpperCase() + tk.approvalStatus.slice(1)))}${tk.approvalStatus === 'pending' && tk.approvalApprover ? ` <span class="cell-sub">· ${esc(tk.approvalApprover)}</span>` : ''}${tk.approvalWaitReason === 'no_admin' ? `<div class="cell-sub">${esc(t('mtk.apNoAdmin'))}</div>` : ''}</div>
                 ${myAppr ? `<div class="tkd-appr-actions">
                   <button class="btn btn-primary btn-sm" id="tk-d-appr-approve"><span class="ms ms-sm">check</span> ${esc(t('ch.approve'))}</button>
                   <button class="btn btn-outline btn-sm" id="tk-d-appr-reject" style="color:var(--rose-700)"><span class="ms ms-sm">close</span> ${esc(t('ch.reject'))}</button>

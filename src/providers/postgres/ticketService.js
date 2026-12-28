@@ -759,6 +759,10 @@ async function getTicket(id, user, { ownEmployeeId = null, headerOnly = false } 
   if (ownEmployeeId && String(ticket.requesterEmployeeId || '') !== String(ownEmployeeId)) {
     throw HttpError.forbidden('Not allowed to view this ticket');
   }
+  if (ticket.approvalStatus === 'waiting') {
+    const reason = await require('./approvalService').waitReason(ticket.requesterEmployeeId);
+    if (reason) ticket.approvalWaitReason = reason;
+  }
   if (headerOnly) return ownEmployeeId ? stripSla(ticket) : decorateSla(ticket);
   const { rows: comments } = await query(
     `SELECT id, author_name AS "authorName", body, internal, staff_only AS "staffOnly", created_at AS "createdAt"

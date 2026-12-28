@@ -78,7 +78,7 @@ test('approvals without an approver, and the resolution note', db.skipReason ? {
   await t.test('S2: nobody approves their own request; the next active Owner is asked', async () => {
     const self = { id: await twin(first.email) };
     const alone = await open(self, ['manager']);
-    assert.equal((await svc.getTicket(alone.id, desk)).approvalStatus, 'waiting', 'the only Owner cannot sign for themselves');
+    assert.equal((await svc.getTicket(alone.id, desk)).approvalStatus, 'waiting', 'no other Owner and no Admin');
     const second = await app.login('Owner');
     await approvals.retryWaitingTickets();
     assert.equal((await alone.ar()).approver_employee_id, second.emp.id, 'waiting tickets are picked up by the sweep');
