@@ -7560,3 +7560,10 @@ th.tk-sortable.active { color: var(--primary); }
   .table-wrap.mcards tr:has(.zim-assign) .cell-title { white-space: normal; overflow-wrap: anywhere; }
   .table-wrap.mcards td[data-label=""] .btn { min-height: 40px; }
 }
+
+/* A choice that lowers security, and why a mail is where it is */
+.risk-note { display: flex; gap: 8px; margin: 8px 0 0; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--rose-100); color: var(--rose-800); font-weight: 500; }
+.risk-note[hidden] { display: none; }
+.risk-note .ms { flex: none; }
+.vf .mail-why { display: flex; gap: 6px; align-items: flex-start; }
+.vf .mail-why .ms { flex: none; }

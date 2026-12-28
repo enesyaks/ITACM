@@ -18,31 +18,48 @@
  * tests.
  */
 
+const SEPARATOR = /^-{2,}\s*(original message|originalnachricht|message d'origine|mensaje original|i̇letilen ileti|iletilen ileti|forwarded message)\s*-{2,}$/;
+
 /**
- * Lines that open a quoted original. Each must be anchored to a whole line and
- * must carry evidence it is an attribution — a date, an address, or the client's
- * own separator — so an ordinary sentence ending in "wrote:" survives.
+ * Does this line open a quoted original? It must carry evidence that a client
+ * wrote it — its own separator, or the fixed opening and ending of an
+ * attribution — so an ordinary sentence ending in "wrote:" survives.
+ *
+ * One line at a time, and only tests that read the line once: this runs on mail
+ * from anyone, and patterns over the whole text took seconds on blank lines.
  */
-const ATTRIBUTION = [
+function opensQuote(rawLine) {
+  const line = rawLine.trim().toLowerCase();
+  if (!line) return false;
+  if (/^_{10,}$/.test(line)) return true; // Outlook's rule above the repeated headers
+  if (line.startsWith('--')) return SEPARATOR.test(line);
+  const colon = line.endsWith(':');
+  const s = colon ? line.slice(0, -1).trimEnd() : line;
   // Gmail/Apple Mail, Turkish: "<a@b.com> adresine sahip kullanıcı 10 Eyl 2026 Per, 10:11 tarihinde şunu yazdı:"
-  /^[^\n]*\b\d{4}[^\n]*tarihinde[^\n]*yazdı\s*:?\s*$/im,
-  /^[^\n]*tarihinde[^\n]*(şunu\s+yazdı|yazdı)\s*:?\s*$/im,
-  // English: "On Wed, 10 Sep 2026 at 10:11, Someone <a@b.com> wrote:"
-  /^\s*On\b[^\n]*\bwrote\s*:\s*$/im,
-  // German / French / Spanish / Italian / Portuguese / Dutch / Polish / Russian
-  /^\s*Am\b[^\n]*schrieb[^\n]*:\s*$/im,
-  /^\s*Le\b[^\n]*a\s+écrit\s*:\s*$/im,
-  /^\s*El\b[^\n]*escribió\s*:\s*$/im,
-  /^\s*Il\b[^\n]*ha\s+scritto\s*:\s*$/im,
-  /^\s*Em\b[^\n]*escreveu\s*:\s*$/im,
-  /^\s*Op\b[^\n]*schreef[^\n]*:\s*$/im,
-  /^[^\n]*\bnapisał\(a\)\s*:\s*$/im,
-  /^[^\n]*\bнаписал\(а\)\s*:\s*$/im,
-  // Explicit separators, whatever the language
-  /^\s*-{2,}\s*(Original Message|Originalnachricht|Message d'origine|Mensaje original|İletilen ileti|Forwarded message)\s*-{2,}\s*$/im,
-  /^\s*_{10,}\s*$/m, // Outlook's rule above the repeated headers
-  /^\s*-{2,}\s*Forwarded message\s*-{2,}\s*$/im,
-];
+  if (s.endsWith('yazdı')) return s.includes('tarihinde');
+  if (!colon) return false;
+  return (/^on\b/.test(s) && /\bwrote$/.test(s)) // "On Wed, 10 Sep 2026 at 10:11, Someone <a@b.com> wrote:"
+    || (/^am\b/.test(s) && s.includes('schrieb'))
+    || (/^le\b/.test(s) && /\ba\s+écrit$/.test(s))
+    || (/^el\b/.test(s) && s.endsWith('escribió'))
+    || (/^il\b/.test(s) && /\bha\s+scritto$/.test(s))
+    || (/^em\b/.test(s) && s.endsWith('escreveu'))
+    || (/^op\b/.test(s) && s.includes('schreef'))
+    || s.endsWith('napisał(a)')
+    || s.endsWith('написал(а)');
+}
+
+/** Where the first such line starts, or -1. */
+function firstAttribution(text) {
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    // At 0 the message IS the quote: there is nothing to keep, and cutting there
+    // would throw the whole reply away.
+    if (offset > 0 && opensQuote(line)) return offset;
+    offset += line.length + 1;
+  }
+  return -1;
+}
 
 /** The first line of a '>' quote block, but only once real text precedes it. */
 function firstQuoteBlock(text) {
@@ -68,13 +85,7 @@ function stripQuotedReply(raw) {
   const text = String(raw == null ? '' : raw).replace(/\r\n/g, '\n');
   if (!text.trim()) return '';
 
-  let cut = -1;
-  for (const re of ATTRIBUTION) {
-    const m = re.exec(text);
-    // index 0 would mean the message IS the quote: there is nothing to keep, and
-    // cutting there would throw the whole reply away.
-    if (m && m.index > 0 && (cut === -1 || m.index < cut)) cut = m.index;
-  }
+  let cut = firstAttribution(text);
   const q = firstQuoteBlock(text);
   if (q > 0 && (cut === -1 || q < cut)) cut = q;
 

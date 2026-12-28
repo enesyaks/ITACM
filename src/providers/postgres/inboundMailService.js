@@ -8,7 +8,7 @@
  * encrypted and never returned to the client. Off unless `enabled` + host are set.
  */
 const crypto = require('crypto');
-const { query } = require('./pool');
+const { pool, query } = require('./pool');
 const { encryptSecret, decryptSecret } = require('../../utils/secretCrypto');
 const { HttpError } = require('../../utils/httpError');
 const { resolveAndAssertPublicHost, smtpAllowsPrivate } = require('../../utils/safeOutbound');
@@ -16,9 +16,32 @@ const { parseBlocklist, isBlockedSender, bulkReason, isAutomatic } = require('..
 const { stripQuotedReply } = require('../../utils/mailQuote');
 const { htmlToText, MAIL_PARSE_OPTIONS, TRUNCATED_NOTE } = require('../../utils/htmlToText');
 const { sniffType, safeFilename, MAX_BYTES } = require('../../utils/uploadGuard');
+const { storedAllowPlain, requestedAllowPlain, canReuseSecret } = require('../../utils/mailTls');
 
 const REF_RE = /\[((?:REQ|INC)-\d+)\]/i;
 const SKIP_LOG_MAX = 25;
+
+/** Parse a raw message, without the NUL characters PostgreSQL refuses to store. */
+async function readMail(source) {
+  const { simpleParser } = require('mailparser');
+  // These options leave HTML-only mail without parsed.text; createFromEmail
+  // reads its HTML with htmlToText(), whose time does not depend on the markup.
+  const parsed = await simpleParser(source, MAIL_PARSE_OPTIONS);
+  const clean = (v) => (typeof v === 'string' ? v.replaceAll('\0', '') : v);
+  for (const key of ['messageId', 'subject', 'text', 'html']) parsed[key] = clean(parsed[key]);
+  if (parsed.from) {
+    parsed.from.text = clean(parsed.from.text);
+    for (const a of parsed.from.value || []) { a.name = clean(a.name); a.address = clean(a.address); }
+  }
+  return parsed;
+}
+
+/** The From address, or '' when there is none a mailbox could have. */
+function senderAddress(parsed) {
+  const from = (parsed && parsed.from) || {};
+  const addr = String((from.value && from.value[0] && from.value[0].address) || from.address || from.text || '').trim();
+  return addr.length > 320 ? '' : addr;
+}
 
 /**
  * A stable identity for a message, so it is turned into a ticket at most once
@@ -50,25 +73,48 @@ function clipBody(text, max = MAX_BODY) {
   return `${kept.slice(0, max - TRUNCATED_NOTE.length - 2).trimEnd()}\n\n${TRUNCATED_NOTE}`;
 }
 
+// How long to wait after each failed attempt, in minutes. Together about 16 hours:
+// enough to sit out a database restart or a bad night, and then it is left to a person.
+const RETRY_MINUTES = [0, 2, 5, 15, 30, 60, 120, 240, 480];
+const MAX_ATTEMPTS = RETRY_MINUTES.length + 1;
+const MAX_RETRIES_PER_POLL = 10;
+
+// Rows the poller owes another try: a failure whose time has come, or a message
+// that was being worked on when the process stopped.
+const DUE = `(status = 'failed' AND retry_at <= now())
+  OR (status = 'processing' AND processed_at < now() - interval '5 minutes')`;
+
 /**
- * Claim a message before processing it. The INSERT ... ON CONFLICT DO NOTHING is
- * atomic, so if two poll ticks ever race the same message only one gets the row
- * back and only that one opens a ticket. A returned row means "you are the first
- * to handle this"; no row means it was already handled and must be left alone.
+ * Claim a new message before processing it. The INSERT ... ON CONFLICT DO NOTHING
+ * is atomic, so if two poll ticks ever race the same message only one gets the row
+ * back and only that one opens a ticket. No row means it is already on record.
+ * @returns {Promise<{workId:string, attempts:number}|null>}
  */
 async function claimMail(key, uid, fromAddr, subject) {
   const { rows } = await query(
-    `INSERT INTO inbound_mail_log (message_id, imap_uid, from_addr, subject, status)
-     VALUES ($1, $2, $3, $4, 'processing')
+    `INSERT INTO inbound_mail_log (message_id, imap_uid, from_addr, subject, status, work_id, attempts)
+     VALUES ($1, $2, $3, $4, 'processing', gen_random_uuid(), 1)
      ON CONFLICT (message_id) DO NOTHING
-     RETURNING message_id`,
+     RETURNING work_id AS "workId", attempts`,
     [key, Number.isFinite(uid) ? uid : null, String(fromAddr || '').slice(0, 320), String(subject || '').slice(0, 500)]
   );
-  return rows.length > 0;
+  return rows[0] || null;
+}
+
+/** Take over a message already on record, if it is still in one of these states. */
+async function reclaimMail(key, condition) {
+  const { rows } = await query(
+    `UPDATE inbound_mail_log
+        SET status = 'processing', processed_at = now(), attempts = attempts + 1,
+            work_id = COALESCE(work_id, gen_random_uuid())
+      WHERE message_id = $1 AND (${condition})
+      RETURNING work_id AS "workId", attempts`, [key]
+  );
+  return rows[0] || null;
 }
 
 /**
- * Record how a claimed message turned out (created / appended / skipped / failed).
+ * Record how a claimed message turned out (created / appended / skipped).
  * @returns {Promise<boolean>} whether a row was actually written — the caller
  *   uses that to decide if the message may be marked \Seen.
  */
@@ -76,12 +122,53 @@ async function finalizeMail(key, result) {
   const status = (result && result.action) || 'failed';
   const res = await query(
     `UPDATE inbound_mail_log
-        SET status = $2, reason = $3, ticket_id = $4, ticket_number = $5, processed_at = now()
+        SET status = $2, reason = $3, ticket_id = $4, ticket_number = $5, processed_at = now(), retry_at = NULL
       WHERE message_id = $1`,
     [key, status, (result && (result.reason || result.detail)) || null,
       (result && result.ticketId) || null, (result && result.number) || null]
   );
   return res.rowCount > 0;
+}
+
+/**
+ * Record a failure; `attempts` (when given) decides if and when it is tried again.
+ * A message already on record as handled stays that way.
+ */
+async function failMail(key, err, attempts = null) {
+  const reason = ('failed: ' + ((err && err.message) || 'parse or create failed')).slice(0, 500);
+  // Class 22 is the database refusing the content itself: it will refuse it again.
+  const wait = attempts && !/^22/.test(String(err && err.code)) ? RETRY_MINUTES[attempts - 1] : null;
+  const res = await query(
+    `UPDATE inbound_mail_log
+        SET status = 'failed', reason = $2, processed_at = now(), retry_at = now() + make_interval(mins => $3::int)
+      WHERE message_id = $1 AND status IN ('processing', 'failed')`, [key, reason, wait ?? null]
+  );
+  return res.rowCount > 0;
+}
+
+/**
+ * Run `fn` as the only one working on the mailbox, in any process. The lock lives
+ * on a database connection, so a process that dies gives it up at once.
+ * @returns {Promise<*|null>} null when somebody else kept the lock
+ */
+async function withMailboxLock(fn, { waitMs = 0 } = {}) {
+  const LOCK = 135012;
+  const conn = await pool.connect();
+  const onError = () => {}; // a dropped connection must not crash the process
+  conn.on('error', onError);
+  let broken;
+  try {
+    const until = Date.now() + waitMs;
+    while (!(await conn.query('SELECT pg_try_advisory_lock($1) AS ok', [LOCK])).rows[0].ok) {
+      if (Date.now() >= until) return null;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    try { return await fn(); }
+    finally { await conn.query('SELECT pg_advisory_unlock($1)', [LOCK]).catch((err) => { broken = err; }); }
+  } finally {
+    conn.off('error', onError);
+    conn.release(broken); // with an error the connection is closed, and the lock with it
+  }
 }
 
 /**
@@ -120,20 +207,26 @@ async function saveWatch(folder, uidValidity, uid) {
   );
 }
 
-/** Most recent refusals, newest first — for the operator to see why mail was skipped. */
+/**
+ * Mail that opened no ticket, newest first, so the operator can see why and act.
+ * Failures have their own quota: a day of newsletters must not push them out.
+ */
 async function recentSkips() {
-  const { rows } = await query(
-    `SELECT message_id, imap_uid, from_addr, subject, reason, processed_at
+  const pick = (status) => query(
+    `SELECT message_id, imap_uid, from_addr, subject, reason, processed_at, status, attempts, retry_at
        FROM inbound_mail_log
-      WHERE status = 'skipped'
+      WHERE status = $1
       ORDER BY processed_at DESC
-      LIMIT $1`,
-    [SKIP_LOG_MAX]
-  );
+      LIMIT $2`,
+    [status, SKIP_LOG_MAX]
+  ).then((r) => r.rows);
+  const rows = (await Promise.all([pick('failed'), pick('skipped')])).flat()
+    .sort((a, b) => b.processed_at - a.processed_at);
   return rows.map((r) => ({
     messageId: r.message_id, uid: r.imap_uid == null ? null : Number(r.imap_uid),
     from: r.from_addr || '', subject: r.subject || '', reason: r.reason || 'skipped',
-    at: r.processed_at instanceof Date ? r.processed_at.toISOString() : r.processed_at,
+    at: r.processed_at.toISOString(),
+    status: r.status, attempts: r.attempts, retryAt: r.retry_at ? r.retry_at.toISOString() : null,
   }));
 }
 
@@ -159,6 +252,9 @@ async function getConfigRaw() {
     host: j.host || '',
     port: clampPort(j.port),
     secure: j.secure != null ? !!j.secure : true,
+    // May run without encryption. Set by hand, or carried over from a connection
+    // saved without TLS before this was a choice; the screen warns about both.
+    allowPlain: storedAllowPlain(j, { secure: j.secure !== false, legacy: true }),
     user: j.user || '',
     pass,
     // How the mailbox authenticates:
@@ -223,6 +319,14 @@ async function saveConfig(input = {}) {
     throw HttpError.badRequest('IMAP host is required', { code: 'server_required' });
   }
   if (host) await assertImapHostSafe(host);
+  const next = {
+    host, port: clampPort(input.port), secure: input.secure != null ? !!input.secure : true,
+    user: String(input.user || '').trim().slice(0, 200),
+  };
+  next.allowPlain = requestedAllowPlain(input, next, cur);
+  if (authMethod === 'password' && cur.pass && isBlankOrMasked(input.pass) && host && !canReuseSecret(next, cur)) {
+    throw HttpError.badRequest('Re-enter the IMAP password when changing the server or account, or when allowing an unencrypted connection', { code: 'secret_again' });
+  }
   // Keep the existing secrets when their field is left blank/masked.
   const nextPass = isBlankOrMasked(input.pass) ? (cur.pass || '') : String(input.pass);
   const nextOauthSecret = isBlankOrMasked(input.oauthClientSecret)
@@ -236,10 +340,7 @@ async function saveConfig(input = {}) {
   }
   const stored = {
     enabled: !!input.enabled,
-    host,
-    port: clampPort(input.port),
-    secure: input.secure != null ? !!input.secure : true,
-    user: String(input.user || '').trim().slice(0, 200),
+    ...next,
     authMethod,
     oauthTenant: String(input.oauthTenant || '').trim().slice(0, 200),
     oauthClientId: String(input.oauthClientId || '').trim().slice(0, 200),
@@ -293,6 +394,9 @@ async function buildImapClient(cfg) {
     // A short timeout so a bad host fails fast instead of hanging the scheduler.
     socketTimeout: 20000, greetingTimeout: 12000, connectionTimeout: 12000,
   };
+  // Without implicit TLS the connection has to be upgraded before anything secret
+  // is sent, unless plain was explicitly chosen.
+  const starttls = !cfg.secure && !cfg.allowPlain ? { doSTARTTLS: true } : {};
   if (cfg.authMethod === 'oauth2_delegated') {
     // The "Connect mailbox" flow — token, host and address come from the shared
     // mail-OAuth connection, not from this config.
@@ -309,7 +413,7 @@ async function buildImapClient(cfg) {
       clientId: cfg.oauthClientId, clientSecret: cfg.oauthClientSecret,
     });
     return new ImapFlow({
-      ...base,
+      ...base, ...starttls,
       host: cfg.host || PROVIDERS.microsoft.imapHost,
       port: cfg.port || PROVIDERS.microsoft.imapPort,
       secure: cfg.secure != null ? cfg.secure : true,
@@ -317,7 +421,7 @@ async function buildImapClient(cfg) {
     });
   }
   return new ImapFlow({
-    ...base,
+    ...base, ...starttls,
     host: cfg.host, port: cfg.port, secure: cfg.secure,
     auth: { user: cfg.user, pass: cfg.pass },
   });
@@ -360,6 +464,7 @@ async function resolveProbeConfig(overrides = {}) {
       oauthClientId: stored.oauthClientId,
       oauthClientSecret: stored.oauthClientSecret,
     };
+    cfg.allowPlain = requestedAllowPlain(o, cfg, stored);
     if (cfg.host) await assertImapHostSafe(cfg.host);
     if (!cfg.oauthTenant || !cfg.oauthClientId || !cfg.oauthClientSecret) {
       throw HttpError.badRequest('Save the Microsoft OAuth2 tenant, client ID and secret before testing', { code: 'oauth_fields' });
@@ -368,23 +473,25 @@ async function resolveProbeConfig(overrides = {}) {
     const host = o.host != null ? String(o.host).trim() : stored.host;
     if (!host) throw HttpError.badRequest('Enter IMAP host first', { code: 'server_required' });
     await assertImapHostSafe(host);
-    // The stored (decrypted) password is reused ONLY when the destination is
-    // unchanged. Point the test at a different host or account and you must supply
-    // the password in plaintext — otherwise the secret can't be exfiltrated to a
-    // server the caller chose.
-    const sameTarget = host === stored.host && user === stored.user;
-    let pass;
-    if (!isBlankOrMasked(o.pass)) pass = String(o.pass);
-    else if (sameTarget) pass = stored.pass;
-    else throw HttpError.badRequest('Enter the IMAP password to test a different host or account', { code: 'secret_again' });
     cfg = {
-      authMethod, host, user, folder, pass,
+      authMethod, host, user, folder,
       port: clampPort(o.port != null ? o.port : stored.port),
       secure: o.secure != null ? !!o.secure : stored.secure,
     };
+    cfg.allowPlain = requestedAllowPlain(o, cfg, stored);
+    // The stored (decrypted) password is reused ONLY when the destination is
+    // unchanged and no less protected. Point the test at a different host or
+    // account, or allow it to run unencrypted, and you must supply the password
+    // in plaintext — otherwise the secret can't be exfiltrated.
+    if (!isBlankOrMasked(o.pass)) cfg.pass = String(o.pass);
+    else if (canReuseSecret(cfg, stored)) cfg.pass = stored.pass;
+    else throw HttpError.badRequest('Enter the IMAP password to test a different host or account, or an unencrypted connection', { code: 'secret_again' });
   }
   return cfg;
 }
+
+const NO_TLS = 'The IMAP server does not offer an encrypted connection (STARTTLS) on this port. '
+  + 'Use TLS on port 993, or explicitly allow an unencrypted connection.';
 
 /** One line describing what a failed probe was aimed at — never any secret. */
 function probeTarget(cfg) {
@@ -429,6 +536,7 @@ async function listFolders(overrides = {}) {
       console.warn('[inbound-mail] folder list failed:', err.message, '|', probeTarget(cfg),
         err.responseText ? `| server said: ${err.responseText}` : '');
     }
+    if (err && err.tlsFailed) throw HttpError.badRequest(NO_TLS);
     throw HttpError.badRequest('Could not read the mailbox folder list', { code: 'imap_failed' });
   }
 }
@@ -460,6 +568,7 @@ async function testConnection(overrides = {}) {
       console.warn('[inbound-mail] test failed:', err.message, '|', probeTarget(cfg),
         err.responseText ? `| server said: ${err.responseText}` : '');
     }
+    if (err && err.tlsFailed) throw HttpError.badRequest(NO_TLS);
     throw HttpError.badRequest('IMAP connection failed', { code: 'imap_failed' });
   }
 }
@@ -518,10 +627,56 @@ function senderIsAuthenticated(parsed, cfg) {
   // Bind the verdict to the visible From: the AR header.from must equal the From
   // domain exactly (never endsWith — victim.com.attacker.ru must not match).
   const hf = joined.match(/header\.from\s*=\s*"?([^\s;"]+)/);
-  const fromAddr = parsed && parsed.from && ((parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || parsed.from.address || '');
-  const fromDomain = domainOf(fromAddr);
+  const fromDomain = domainOf(senderAddress(parsed));
   if (!hf || !fromDomain) return false;
   return hf[1].replace(/[>\s]+$/, '') === fromDomain;
+}
+
+/** A second id that always comes out the same for the same piece of work. */
+function derivedId(workId, label) {
+  const h = crypto.createHash('sha256').update(`${workId}:${label}`).digest('hex');
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-');
+}
+
+/** Write a comment under a fixed id; false when an earlier attempt already did. */
+async function writeComment(id, ticketId, author, body, { staffOnly = false } = {}) {
+  const res = await query(
+    `INSERT INTO ticket_comments (id, ticket_id, author_user_id, author_name, body, internal, staff_only)
+     VALUES ($1, $2, NULL, $3, $4, $5, $5) ON CONFLICT (id) DO NOTHING`,
+    [id, ticketId, author, body, staffOnly]
+  );
+  return res.rowCount > 0;
+}
+
+/**
+ * May this sender add to that ticket by email?
+ *
+ * Knowing its number is not enough: numbers are sequential, and a passing DMARC
+ * check only proves the sender is who they say, not that the ticket is theirs.
+ * Allowed are the person who raised it (also unverified, which the reply then
+ * says), and with a verified address whoever the ticket is waiting on for
+ * approval and staff who can open it. Being its assignee is not enough by itself.
+ */
+async function mayReply(ticketId, fromAddr, authenticated) {
+  if (!fromAddr) return false;
+  const { rows: [who] } = await query(
+    `SELECT EXISTS (SELECT 1 FROM employees e WHERE e.id = t.requester_employee_id AND lower(e.email) = lower($2))
+              OR lower(t.requester_email) = lower($2) AS requester,
+            EXISTS (SELECT 1 FROM approval_requests ar JOIN employees e ON lower(e.email) = lower($2)
+                     WHERE ar.id = t.approval_request_id AND (ar.approver_employee_id = e.id
+                       OR ar.step_state @> jsonb_build_array(jsonb_build_object('employeeId', e.id)))) AS approver
+       FROM tickets t WHERE t.id = $1`,
+    [ticketId, fromAddr]
+  );
+  if (!who) return false;
+  if (who.requester) return true;
+  if (!authenticated) return false;
+  if (who.approver) return true;
+  const { rows: [user] } = await query(
+    `SELECT id AS uid, email, role, permission_group_id AS "permissionGroupId"
+       FROM users WHERE lower(email) = lower($1) AND status = 'Active'`, [fromAddr]
+  );
+  return !!user && require('./permissionService').checkPermission(user, 'ticket', 'read');
 }
 
 /**
@@ -530,25 +685,26 @@ function senderIsAuthenticated(parsed, cfg) {
  *
  * `opts.force` skips the blocklist and bulk filters — used by release(), where an
  * operator has decided a refused message should become a ticket after all.
+ * `opts.workId` is the id the ticket or reply is written under. Called again with
+ * the same one, it completes what is there instead of writing a second.
  */
 async function createFromEmail(parsed, cfg, opts = {}) {
   const ticketService = require('./ticketService');
   const conf = cfg || (await getConfigRaw());
-  const fromAddr = (parsed && parsed.from && ((parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || parsed.from.address || parsed.from.text)) || '';
+  const workId = opts.workId || crypto.randomUUID();
+  const fromAddr = senderAddress(parsed);
   const fromName = (parsed && parsed.from && ((parsed.from.value && parsed.from.value[0] && parsed.from.value[0].name) || '')) || fromAddr || 'E-posta';
   const subjectRaw = String((parsed && parsed.subject) || '').trim();
-  const subject = subjectRaw.replace(/^\s*(re|fwd?|aw|ynt|iletme?):\s*/gi, '').trim() || '(konusuz)';
-  // Every client answers by quoting what it answers, so an untrimmed reply
-  // pastes the whole thread — our own footer included — back into the ticket on
-  // every round. Keep the original when trimming would leave nothing: a reply
-  // that is only a quote is still evidence, and a person can read it.
+  const subject = cleanSubject(subjectRaw);
   // Prefer the real text/plain part. For HTML-only mail, derive readable text
   // with our bounded, linear-time extractor (see utils/htmlToText).
   const rawBody = String(
     (parsed && parsed.text) || (parsed && parsed.html ? htmlToText(parsed.html) : ''),
   ).trim();
-  const bodyText = clipBody(stripQuotedReply(rawBody) || rawBody)
-    || (parsed && parsed.html ? '(HTML e-posta)' : '');
+  const orPlaceholder = (text) => text || (parsed && parsed.html ? '(HTML e-posta)' : '');
+
+  const earlier = await writtenEarlier(workId);
+  if (earlier) return complete(earlier, parsed, { workId, fromName, fromAddr });
 
   // Filtering, before anything is written. The explicit list wins first — it is
   // a person's stated intent — and the bulk test only runs when switched on.
@@ -582,31 +738,23 @@ async function createFromEmail(parsed, cfg, opts = {}) {
   const sysUser = { uid: sys.id, username: 'E-posta', email: sys.email };
 
   // A referenced ticket in the subject ([REQ-1234]/[INC-1234]) — a reply to an
-  // existing ticket. Looked up regardless of authentication so we can check who
-  // sent it; what we DO with it depends on that check.
+  // existing ticket. From someone with no business on it, it is a new request:
+  // nothing about the other ticket, not even that it exists, is said on theirs.
   const m = subjectRaw.match(REF_RE);
-  let related = null;
-  if (m) {
-    const number = m[1].toUpperCase();
-    related = (await query(
-      `SELECT t.id, t.number, e.email AS requester_email, t.assignee_user_id AS assignee_user_id
-         FROM tickets t LEFT JOIN employees e ON e.id = t.requester_employee_id
-        WHERE upper(t.number) = $1 LIMIT 1`,
-      [number]
-    )).rows[0] || null;
-  }
-
-  // If the message replies to a ticket, append it there instead of opening a new
-  // one — but only when the sender can be trusted to be that ticket's requester:
-  // the message is DMARC-authenticated, or its From matches the requester's own
-  // address. Without that gate anyone could post into any ticket by guessing its
-  // number, so an unmatched sender falls through to a new ticket below.
-  if (related) {
-    const senderIsRequester = !!fromAddr && !!related.requester_email
-      && fromAddr.toLowerCase() === String(related.requester_email).toLowerCase();
-    if (authenticated || senderIsRequester) {
-      return appendEmailReply(related, parsed, { fromName, fromAddr, bodyText, authenticated });
-    }
+  const related = m ? (await query(
+    'SELECT id, number FROM tickets WHERE upper(number) = $1 LIMIT 1', [m[1].toUpperCase()]
+  )).rows[0] || null : null;
+  if (related && await mayReply(related.id, fromAddr, authenticated)) {
+    // Every client answers by quoting what it answers, so an untrimmed reply
+    // pastes the whole thread — our own footer included — back into the ticket on
+    // every round. Keep the original when trimming would leave nothing: a reply
+    // that is only a quote is still evidence, and a person can read it.
+    const text = orPlaceholder(clipBody(stripQuotedReply(rawBody) || rawBody));
+    const note = authenticated ? '' : `\n\n— ⚠ Gönderen doğrulanmadı (${fromAddr}).`;
+    const body = `${text}${note}`.trim() || '(boş yanıt)';
+    await writeComment(workId, related.id, String(fromName).slice(0, 200), body);
+    return complete({ action: 'appended', ticketId: related.id, number: related.number, body }, parsed,
+      { workId, fromName, fromAddr });
   }
 
   // Match the sender to a real employee by From: address so ticket notifications
@@ -619,81 +767,211 @@ async function createFromEmail(parsed, cfg, opts = {}) {
   // only routes notifications; it grants no trust.
   const asEmployee = await employeeByEmail(fromAddr);
   const unverifiedNote = authenticated ? '' : `\n\n— ⚠ Gönderen kimliği doğrulanamadı (${fromAddr}); talep eden e-posta adresiyle eşlendi, doğrulanmadı.`;
-  // The notes come last and createTicket() cuts at MAX_BODY, so the body makes room
-  // for them: a long mail must not push the unverified-sender warning out.
-  const notes = `${related ? `\n\n— İlgili ticket: ${related.number}` : ''}${unverifiedNote}`;
-  const description = `${clipBody(bodyText, MAX_BODY - notes.length)}${notes}`.trim();
+  // The warning comes last and createTicket() cuts at MAX_BODY, so the body makes
+  // room for it: a long mail must not push it out. The body is kept whole, quotes
+  // included: in a forwarded mail the quote is the request.
+  const description = `${clipBody(orPlaceholder(rawBody), MAX_BODY - unverifiedNote.length)}${unverifiedNote}`.trim();
   const created = await ticketService.createTicket(
     { type: conf.defaultType, subject, description, category: conf.defaultCategory || undefined },
     sysUser,
-    { asEmployee, source: 'email', senderEmail: fromAddr, junk }
+    { asEmployee, source: 'email', senderEmail: fromAddr, junk, operationId: workId, acknowledge: !isAutomatic(parsed) }
   );
-  // Cross-link the referenced ticket only for an authenticated sender: this writes
-  // a staff-only note into an enumerable ticket number, so an unauthenticated
-  // sender must not be able to drive it.
-  if (related && authenticated && !junk) {
-    await query(
-      'INSERT INTO ticket_comments (ticket_id, author_user_id, author_name, body, internal, staff_only) VALUES ($1, NULL, $2, $3, true, true)',
-      [related.id, 'E-posta girişi', `${fromName} tarafından ilgili yeni ticket açıldı: ${created.number}`]
-    );
-    await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [related.id]);
+  if (related && !junk) {
+    await writeComment(derivedId(workId, 'related'), created.id, 'E-posta girişi',
+      `Gönderen konuda ${related.number} numarasını yazdı ama o talebe yazma hakkı yok; bu yüzden yeni talep açıldı.`, { staffOnly: true });
+    // Written on the other ticket only for an authenticated sender: its number can
+    // be guessed, so an unauthenticated one must not be able to drive it.
+    if (authenticated) {
+      await writeComment(derivedId(workId, 'mention'), related.id, 'E-posta girişi',
+        `${fromName} tarafından ilgili yeni ticket açıldı: ${created.number}`, { staffOnly: true });
+      await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [related.id]);
+    }
   }
-  return { action: 'created', ticketId: created.id, number: created.number, junk: !!junk,
-    reason: junk ? 'bulk' : undefined, detail: junk ? junk.reason : undefined,
+  const result = await complete({ action: 'created', ticketId: created.id, number: created.number, junk: !!junk },
+    parsed, { workId, fromName, fromAddr });
+  return { ...result, reason: junk ? 'bulk' : undefined, detail: junk ? junk.reason : undefined,
     senderAuthenticated: authenticated, requesterMatched: !!asEmployee, relatedTo: related ? related.number : null };
 }
 
-/**
- * Append an inbound email as a public reply on an existing ticket, carrying any
- * attachments across. The comment is attributed to the sender (no app user), and
- * only the file types the app accepts anywhere else (PDF/PNG/JPEG/WebP, ≤8MB,
- * verified by magic bytes) are attached — anything else is dropped, never stored.
- */
-async function appendEmailReply(ticket, parsed, { fromName, fromAddr, bodyText, authenticated }) {
-  const documentService = require('./documentService');
-  const note = authenticated ? '' : `\n\n— ⚠ Gönderen doğrulanmadı (${fromAddr}).`;
-  const body = `${String(bodyText || '').trim()}${note}`.trim() || '(boş yanıt)';
-  const ins = await query(
-    'INSERT INTO ticket_comments (ticket_id, author_user_id, author_name, body, internal, staff_only) VALUES ($1, NULL, $2, $3, false, false) RETURNING id',
-    [ticket.id, String(fromName || fromAddr || 'E-posta').slice(0, 200), body]
-  );
-  const commentId = ins.rows[0].id;
+function cleanSubject(raw) {
+  return String(raw || '').replace(/^\s*(re|fwd?|aw|ynt|iletme?):\s*/gi, '').trim() || '(konusuz)';
+}
 
+/** What an earlier attempt under this id already wrote, if anything. */
+async function writtenEarlier(workId) {
+  const { rows: [ticket] } = await query('SELECT id, number, resolution_code FROM tickets WHERE id = $1', [workId]);
+  if (ticket) return { action: 'created', ticketId: ticket.id, number: ticket.number, junk: ticket.resolution_code === 'spam' };
+  const { rows: [reply] } = await query(
+    'SELECT t.id, t.number, c.body FROM ticket_comments c JOIN tickets t ON t.id = c.ticket_id WHERE c.id = $1', [workId]
+  );
+  return reply ? { action: 'appended', ticketId: reply.id, number: reply.number, body: reply.body } : null;
+}
+
+/**
+ * Everything that follows the ticket or reply itself: its files, and telling the
+ * desk about a reply. Safe to run again after an attempt that stopped halfway.
+ */
+async function complete({ body, ...result }, parsed, { workId, fromName, fromAddr }) {
+  const { ticketId } = result;
+  const reply = result.action === 'appended';
+  const author = String(fromName || fromAddr || 'E-posta').slice(0, 200);
+  const { attached, dropped } = await saveAttachments(parsed, { ticketId, commentId: reply ? workId : null, author });
+  if (dropped.length) {
+    // On the ticket and not in a log: only the sender can send the file again, and
+    // only the desk can ask for it.
+    const shown = dropped.slice(0, 30).map((d) => `• ${d.name} — ${d.reason}`);
+    if (dropped.length > shown.length) shown.push(`• ve ${dropped.length - shown.length} ek daha`);
+    await writeComment(derivedId(workId, 'files'), ticketId, 'E-posta girişi',
+      `⚠ E-postadaki şu ekler kaydedilemedi:\n${shown.join('\n')}`);
+  }
+  if (reply) {
+    // A requester reply does not satisfy the response SLA, so first_response_at is
+    // deliberately left alone — only the ticket's activity time moves.
+    await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [ticketId]);
+    // An out-of-office answer is on the ticket, but it is not the requester answering.
+    if (!isAutomatic(parsed)) {
+      await require('./ticketService').continueAfterReply(ticketId, { username: fromName || fromAddr, email: fromAddr });
+    }
+    // Use the same assignment lookup, self-notification rules and record links
+    // as the employee portal. Never send an acknowledgement for a reply.
+    require('./ticketService').notifyInboundReply({ id: ticketId, actorName: fromName || fromAddr, actorEmail: fromAddr, body });
+  }
+  return { ...result, attached, dropped: dropped.length };
+}
+
+/** Part of the message itself (a logo in the text, a digital signature), not a file somebody attached. */
+function isEmbedded(a, html) {
+  if (a.related || /^application\/(x-)?(pkcs7|pgp)-signature$/i.test(a.contentType || '')) return true;
+  return a.contentDisposition === 'inline' && !!a.cid && String(html || '').includes(`cid:${a.cid}`);
+}
+
+/**
+ * Keep the files a mail carried, under the rules of every other upload: PDF, PNG,
+ * JPEG or WebP by content, at most 8 MB, scanned. Files saved by an earlier
+ * attempt are recognised and not saved twice.
+ * @returns {Promise<{attached:number, dropped:Array<{name:string, reason:string}>}>}
+ */
+async function saveAttachments(parsed, { ticketId, commentId, author }) {
+  const files = (Array.isArray(parsed && parsed.attachments) ? parsed.attachments : [])
+    .filter((a) => a && !isEmbedded(a, parsed.html));
+  const dropped = [];
   let attached = 0;
-  const atts = Array.isArray(parsed && parsed.attachments) ? parsed.attachments : [];
-  for (const a of atts) {
+  if (!files.length) return { attached, dropped };
+  const saved = (await query(
+    `SELECT filename || ':' || byte_size AS key FROM ticket_documents
+      WHERE ticket_id = $1 AND comment_id IS NOT DISTINCT FROM $2::uuid AND uploaded_by IS NULL AND storage_path IS NOT NULL`,
+    [ticketId, commentId]
+  )).rows.map((r) => r.key);
+  let scannerDown = false;
+  for (const a of files) {
+    const buf = a.content;
+    const drop = (reason) => dropped.push({
+      name: String(a.filename || '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 120) || '(adsız dosya)', reason,
+    });
+    if (!Buffer.isBuffer(buf) || !buf.length) { drop('dosya boş'); continue; }
+    if (buf.length > MAX_BYTES) { drop('8 MB sınırından büyük'); continue; }
+    const mime = sniffType(buf);
+    if (!mime) { drop('dosya türü kabul edilmiyor (yalnız PDF, PNG, JPEG, WebP)'); continue; }
+    const filename = safeFilename(a.filename, /\.jpg$/i.test(a.filename || '') ? 'jpg' : mime.split('/')[1]);
+    const before = saved.indexOf(`${filename}:${buf.length}`);
+    if (before !== -1) { saved.splice(before, 1); attached++; continue; }
     try {
-      // Skip inline/related parts — these are signature logos and embedded
-      // images, not files the sender meant to attach.
-      if (a && (a.related || a.contentDisposition === 'inline')) continue;
-      const buf = a && a.content;
-      if (!Buffer.isBuffer(buf) || !buf.length || buf.length > MAX_BYTES) continue;
-      const mime = sniffType(buf);
-      if (!mime) continue; // not an allowed type — drop it, keep the reply
+      if (scannerDown) { drop('virüs taraması yapılamadı'); continue; }
       await require('../../utils/uploadScanner').scanBuffer(buf);
-      await documentService.saveTicketDoc({
-        ticketId: ticket.id, filename: safeFilename(a.filename, mime.split('/')[1] || 'bin'),
-        mime, buffer: buf, uploadedByName: String(fromName || fromAddr || 'E-posta').slice(0, 200),
-        internal: false, staffOnly: false, commentId,
+      await require('./documentService').saveTicketDoc({
+        ticketId, filename, mime, buffer: buf, uploadedByName: author, internal: false, staffOnly: false, commentId,
       });
       attached++;
-    } catch { console.warn('Inbound attachment skipped during validation or storage'); }
+    } catch (err) {
+      const code = err && err.details && err.details.code;
+      // Each attempt can take 15 seconds; with many files that would hold up all mail.
+      if (code === 'scan_unavailable') scannerDown = true;
+      if (!code) console.warn('[inbound-mail] attachment not stored:', err && err.message);
+      drop(code === 'upload_blocked' ? 'virüs taramasında engellendi'
+        : code === 'scan_unavailable' ? 'virüs taraması yapılamadı' : 'depolama hatası');
+    }
   }
+  return { attached, dropped };
+}
 
-  // A requester reply does not satisfy the response SLA, so first_response_at is
-  // deliberately left alone — only the ticket's activity time moves.
-  await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [ticket.id]);
-  // An out-of-office answer is on the ticket, but it is not the requester answering.
-  if (!isAutomatic(parsed)) {
-    await require('./ticketService').continueAfterReply(ticket.id, { username: fromName || fromAddr, email: fromAddr });
+/**
+ * Did the version before migration 135 finish this message without recording it?
+ * It wrote tickets under ids nobody kept, so look for what it would have written:
+ * same sender and subject (or same reply), at that time, on no other mail's record.
+ */
+async function writtenBeforeUpgrade(row, parsed) {
+  const around = "BETWEEN $1::timestamptz - interval '10 minutes' AND $1::timestamptz + interval '10 minutes'";
+  const { rows: [ticket] } = await query(
+    `SELECT t.id, t.number FROM tickets t
+      WHERE t.created_at ${around} AND lower(t.requester_email) = lower($2) AND t.subject = $3
+        AND NOT EXISTS (SELECT 1 FROM inbound_mail_log l WHERE l.ticket_id = t.id)
+      ORDER BY t.created_at LIMIT 1`,
+    [row.processed_at, senderAddress(parsed), cleanSubject(String(parsed.subject || '').trim()).slice(0, 300)]
+  );
+  if (ticket) return { action: 'created', ticketId: ticket.id, number: ticket.number };
+  const ref = String(parsed.subject || '').match(REF_RE);
+  if (!ref) return null;
+  const raw = String(parsed.text || htmlToText(parsed.html)).trim();
+  const start = (stripQuotedReply(raw) || raw).slice(0, 100);
+  const { rows: [reply] } = start ? await query(
+    `SELECT t.id, t.number FROM ticket_comments c JOIN tickets t ON t.id = c.ticket_id
+      WHERE upper(t.number) = $2 AND c.author_user_id IS NULL AND NOT c.internal
+        AND c.created_at ${around} AND left(c.body, length($3)) = $3 LIMIT 1`,
+    [row.processed_at, ref[1].toUpperCase(), start]
+  ) : { rows: [] };
+  return reply ? { action: 'appended', ticketId: reply.id, number: reply.number } : null;
+}
+
+/** Is what the mailbox returned for this uid still the message on record? */
+function isSameMail(row, parsed, uid, folder) {
+  const id = row.message_id;
+  if (id === `uid:${folder}:${uid}` || mailKey(parsed, uid) === id) return true;
+  // Without a Message-ID the key covers the text, whose extraction may have changed.
+  return id.startsWith('sha256:') && id.endsWith(`:${uid}`)
+    && senderAddress(parsed) === row.from_addr && String(parsed.subject || '').slice(0, 500) === row.subject;
+}
+
+/**
+ * Try again what failed or was interrupted. Works from the log, not from the
+ * high-water mark, so a message that keeps failing holds up no other mail.
+ */
+async function retryDue(client, cfg, folder, tally) {
+  const { rows } = await query(
+    `SELECT message_id, imap_uid, from_addr, subject, attempts, work_id, processed_at
+       FROM inbound_mail_log WHERE ${DUE} ORDER BY processed_at LIMIT ${MAX_RETRIES_PER_POLL}`
+  );
+  for (const row of rows) {
+    const key = row.message_id;
+    const giveUp = async (why) => { tally.failed++; await failMail(key, new Error(why)); };
+    if (row.imap_uid == null) { await giveUp('no mailbox id on record'); continue; }
+    // Only reachable for a message that stops the process every time it is read.
+    if (row.attempts >= MAX_ATTEMPTS) { await giveUp('interrupted on every attempt'); continue; }
+    const uid = Number(row.imap_uid);
+    const msg = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+    const parsed = msg && msg.source ? await readMail(msg.source).catch(() => null) : null;
+    if (!parsed || !isSameMail(row, parsed, uid, folder)) {
+      await giveUp('the message is no longer in the mailbox folder');
+      continue;
+    }
+    let claim = null;
+    try {
+      const before = row.work_id ? null : await writtenBeforeUpgrade(row, parsed);
+      claim = await reclaimMail(key, DUE);
+      if (!claim) continue;
+      await recordResult(key, before || await createFromEmail(parsed, cfg, { workId: claim.workId }), tally);
+    } catch (err) {
+      tally.failed++;
+      console.error('[inbound-mail] retry failed:', `uid=${uid}`, err.message);
+      if (claim) await failMail(key, err, claim.attempts); // otherwise it is simply still due
+    }
   }
+}
 
-  // Use the same assignment lookup, self-notification rules and record links
-  // as the employee portal. Never send an acknowledgement for a reply.
-  require('./ticketService').notifyInboundReply({
-    id: ticket.id, actorName: fromName || fromAddr, actorEmail: fromAddr, body,
-  });
-  return { action: 'appended', ticketId: ticket.id, number: ticket.number, attached };
+async function recordResult(key, r, tally) {
+  await finalizeMail(key, r);
+  if (r.action === 'created') { if (r.junk) tally.filtered++; else tally.created++; }
+  else if (r.action === 'appended') tally.appended++;
+  else if (r.action === 'skipped' && (r.reason === 'blocked' || r.reason === 'bulk')) tally.filtered++;
 }
 
 /**
@@ -702,6 +980,12 @@ async function appendEmailReply(ticket, parsed, { fromName, fromAddr, bodyText, 
  * picked up by the next one. Returns a summary.
  */
 async function poll() {
+  const result = await withMailboxLock(pollMailbox);
+  // Another poll is reading the mailbox right now; it does this one's work.
+  return result || { created: 0, appended: 0, failed: 0, filtered: 0, duplicate: 0, capped: false, busy: true };
+}
+
+async function pollMailbox() {
   const cfg = await getConfigRaw();
   // Delegated auth carries host + account in the shared connection, not here.
   // App-only defaults its host to the provider's. Only password auth needs both
@@ -711,12 +995,11 @@ async function poll() {
   if (cfg.authMethod === 'oauth2_ms' && !cfg.user) return { skipped: true, reason: 'disabled' };
   try { await assertImapHostSafe(cfg.host); }
   catch (err) { return { skipped: true, reason: 'unsafe host: ' + (err.message || 'blocked') }; }
-  const { simpleParser } = require('mailparser');
   const client = await buildImapClient(cfg);
   client.on('error', () => {}); // never let an async 'error' event crash the scheduler tick
   const folder = cfg.folder || 'INBOX';
-  let created = 0; let appended = 0; let failed = 0; let filtered = 0; let duplicate = 0;
-  let handled = 0; let highest = 0; let capped = false;
+  const tally = { created: 0, appended: 0, failed: 0, filtered: 0, duplicate: 0 };
+  let highest = 0; let capped = false;
   try {
     await client.connect();
     const lock = await client.getMailboxLock(folder);
@@ -734,6 +1017,7 @@ async function poll() {
           `${box.exists || 0} existing message(s) left alone. New mail from now on becomes a ticket.`);
         return { created: 0, appended: 0, failed: 0, filtered: 0, duplicate: 0, adopted: { folder, fromUid: from, existing: box.exists || 0 } };
       }
+      await retryDue(client, cfg, folder, tally);
       // Ask which messages are new, then fetch them ONE AT A TIME.
       //
       // Not a `for await (... client.fetch(...))` loop: imapflow streams a fetch
@@ -757,8 +1041,8 @@ async function poll() {
       for (const uid of fresh.slice(0, MAX_PER_POLL)) {
         const msg = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
         if (!msg || !msg.source) continue; // deleted between the search and now
-        handled += 1;
         let key = null;
+        let claim = null;
         // Nothing is consumed until it is recorded. Both the \Seen flag and the
         // high-water mark move only for a message that left a row in
         // inbound_mail_log saying what happened to it — a parse that throws
@@ -766,38 +1050,27 @@ async function poll() {
         // it is for the next tick rather than stepping over it silently.
         let recorded = false;
         try {
-          // These options leave HTML-only mail without parsed.text; createFromEmail
-          // reads its HTML with htmlToText(), whose time does not depend on the markup.
-          const parsed = await simpleParser(msg.source, MAIL_PARSE_OPTIONS);
-          const fromAddr = (parsed.from && parsed.from.value && parsed.from.value[0] && parsed.from.value[0].address) || (parsed.from && parsed.from.text) || '';
+          const parsed = await readMail(msg.source);
           key = mailKey(parsed, uid);
           // Durable de-dup: claim the message first. If we do not win the claim it
-          // was already handled on an earlier tick — the \Seen flag failing to
-          // stick can no longer make it re-open the same ticket.
-          const first = await claimMail(key, uid, fromAddr, parsed.subject || '');
-          if (!first) {
-            duplicate++;
-            recorded = true;
-          } else {
-            const r = await createFromEmail(parsed, cfg);
-            await finalizeMail(key, r);
-            recorded = true;
-            if (r.action === 'created') { if (r.junk) filtered++; else created++; }
-            else if (r.action === 'appended') appended++;
-            else if (r.action === 'skipped' && (r.reason === 'blocked' || r.reason === 'bulk')) filtered++;
-          }
+          // is already on record — handled, or waiting for retryDue() — so the \Seen
+          // flag failing to stick can no longer make it re-open the same ticket.
+          claim = await claimMail(key, uid, senderAddress(parsed), parsed.subject || '');
+          if (!claim) tally.duplicate++;
+          else await recordResult(key, await createFromEmail(parsed, cfg, { workId: claim.workId }), tally);
+          recorded = true;
         } catch (err) {
-          failed++;
-          const reason = ('failed: ' + (err && err.message ? err.message : 'parse or create failed')).slice(0, 500);
-          console.error('[inbound-mail] message failed:', `uid=${uid}`, reason);
+          tally.failed++;
+          console.error('[inbound-mail] message failed:', `uid=${uid}`, err && err.message);
           try {
             // A parse can die before the message is able to identify itself, and
             // the claim itself can fail. Either way fall back to the mailbox's own
             // identifier, so the operator still gets a row to point at — a message
             // that disappears without a trace is the one nobody can debug.
             const logKey = key || `uid:${folder}:${uid}`;
-            await claimMail(logKey, uid, '', ''); // no-op when already claimed
-            recorded = await finalizeMail(logKey, { action: 'failed', reason });
+            if (!claim) await claimMail(logKey, uid, '', '');
+            // Unreadable stays unreadable; anything after that may be temporary.
+            recorded = await failMail(logKey, err, key ? (claim ? claim.attempts : 1) : null);
           } catch { /* leave it unread so the next tick retries it */ }
         }
         if (recorded) {
@@ -812,6 +1085,9 @@ async function poll() {
             await saveWatch(folder, uidValidity, highest);
           }
           try { await client.messageFlagsAdd(String(uid), ['\\Seen'], { uid: true }); } catch { /* best-effort */ }
+        } else {
+          // The mark is one number: going on would carry it past this message.
+          break;
         }
       }
     } finally { lock.release(); }
@@ -830,6 +1106,7 @@ async function poll() {
   // time it is seen, so "nothing happened" can mean no new mail arrived, it was
   // filtered, or it was handled on an earlier tick. The counters distinguish
   // those and were previously visible nowhere.
+  const { created, appended, failed, filtered, duplicate } = tally;
   const scanned = created + appended + failed + filtered + duplicate;
   console.log('[inbound-mail] poll:', `scanned=${scanned}`, `created=${created}`,
     `appended=${appended}`, `filtered=${filtered}`, `duplicate=${duplicate}`, `failed=${failed}`,
@@ -838,20 +1115,26 @@ async function poll() {
 }
 
 /**
- * Turn a previously-skipped message into a ticket after all. Re-fetches it from
- * the mailbox by the UID recorded when it was skipped, then processes it with the
+ * Turn a message a filter skipped, or one that failed, into a ticket after all.
+ * Re-fetches it from the mailbox by the UID on record, then processes it with the
  * filters bypassed. Fails cleanly if the message is gone (UID reused after a
  * UIDVALIDITY change, or the mail deleted) rather than opening a wrong ticket.
  */
 async function release(messageId) {
   const id = String(messageId || '').trim();
   if (!id) throw HttpError.badRequest('messageId is required');
+  const result = await withMailboxLock(() => releaseMail(id), { waitMs: 15000 });
+  if (!result) throw HttpError.conflict('The mailbox is being read right now. Try again in a moment');
+  return result;
+}
+
+async function releaseMail(id) {
   const { rows } = await query(
-    "SELECT imap_uid, status FROM inbound_mail_log WHERE message_id = $1", [id]
+    'SELECT message_id, imap_uid, from_addr, subject, status, work_id, processed_at FROM inbound_mail_log WHERE message_id = $1', [id]
   );
   const row = rows[0];
   if (!row) throw HttpError.notFound('No such message');
-  if (row.status !== 'skipped') throw HttpError.badRequest('This message was not skipped, so there is nothing to release');
+  if (!['skipped', 'failed'].includes(row.status)) throw HttpError.badRequest('This message was not skipped and did not fail, so there is nothing to release');
   if (row.imap_uid == null) throw HttpError.badRequest('This message has no stored mailbox id and cannot be re-fetched');
 
   const cfg = await getConfigRaw();
@@ -862,29 +1145,41 @@ async function release(messageId) {
   );
   if (!configured) throw HttpError.badRequest('Email-to-ticket is not configured', { code: 'server_required' });
   await assertImapHostSafe(cfg.host);
-  const { simpleParser } = require('mailparser');
   const client = await buildImapClient(cfg);
   client.on('error', () => {});
-  let parsed = null;
+  const folder = cfg.folder || 'INBOX';
+  const uid = Number(row.imap_uid);
+  let source = null;
   try {
     await client.connect();
-    const lock = await client.getMailboxLock(cfg.folder || 'INBOX');
+    const lock = await client.getMailboxLock(folder);
     try {
       // fetchOne, not a fetch iterator: one message, and the command is finished
       // before anything else touches the connection.
-      const msg = await client.fetchOne(String(row.imap_uid), { uid: true, source: true }, { uid: true });
-      if (msg && msg.source) parsed = await simpleParser(msg.source, MAIL_PARSE_OPTIONS);
+      const msg = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+      source = msg && msg.source;
     } finally { lock.release(); }
     await client.logout();
   } catch (err) {
     try { await client.close(); } catch { /* ignore */ }
     throw HttpError.badGateway('Could not reach the mailbox: ' + (err.message || 'error'));
   }
-  if (!parsed) throw HttpError.notFound('The message is no longer in the mailbox');
+  let parsed = null;
+  try { parsed = source && await readMail(source); }
+  catch (err) { throw HttpError.badRequest('The message cannot be read: ' + err.message); }
+  if (!parsed || !isSameMail(row, parsed, uid, folder)) throw HttpError.notFound('The message is no longer in the mailbox');
 
-  const r = await createFromEmail(parsed, cfg, { force: true });
-  await finalizeMail(id, r);
-  return r;
+  const before = row.status === 'failed' && !row.work_id ? await writtenBeforeUpgrade(row, parsed) : null;
+  const claim = await reclaimMail(id, "status IN ('skipped', 'failed')");
+  if (!claim) throw HttpError.conflict('This message is already being processed');
+  try {
+    const r = before || await createFromEmail(parsed, cfg, { force: true, workId: claim.workId });
+    await finalizeMail(id, r);
+    return r;
+  } catch (err) {
+    await failMail(id, err).catch(() => {}); // a person is on it: no automatic retry
+    throw err;
+  }
 }
 
 module.exports = {

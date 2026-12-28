@@ -35,6 +35,7 @@ function publicMailConfig(cfg) {
       user: s.user || '',
       from: s.from || '',
       secure: !!s.secure,
+      allowPlain: !!s.allowPlain, // the connection may run unencrypted
       pass: (s.passConfigured || s.pass) ? '••••••••' : '',
       passConfigured: !!(s.passConfigured || s.pass),
       passCorrupt: !!s.passCorrupt,

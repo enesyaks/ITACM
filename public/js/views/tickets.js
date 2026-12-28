@@ -2273,7 +2273,13 @@ Views.tickets = async function (el, params = {}) {
         <div>${esc(c.body).replace(/\n/g, '<br>')}</div>
         ${commentDocs(c.documents)}
       </div>`).join('') || `<p class="cell-sub">${esc(t('tk.noComments'))}</p>`;
-    const activity = (tk.activity || []).map((a) => `<li><span class="cell-sub">${esc(deskTime(a.createdAt))}</span> · ${esc(a.actorName || '')} — ${esc(tkActivityText(a))}</li>`).join('');
+    const activity = (tk.activity || []).map((a) => {
+      const mail = mailActivity(a.action, a.detail);
+      const what = mail
+        ? `<span class="ms ms-sm" aria-hidden="true" style="vertical-align:-3px">${mail.icon}</span> ${esc(mail.title)}${mail.text ? ' (' + esc(mail.text) + ')' : ''}`
+        : esc(tkActivityText(a));
+      return `<li><span class="cell-sub">${esc(deskTime(a.createdAt))}</span> · ${esc(a.actorName || '')} — ${what}</li>`;
+    }).join('');
 
     // Duplicates. The same problem arrives twice all the time — someone writes
     // in again after hearing nothing, four people report one dead printer — so

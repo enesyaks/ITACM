@@ -120,3 +120,23 @@ test('the shape production actually produced, end to end', () => {
   ].join('\n');
   assert.equal(stripQuotedReply(body), 'test');
 });
+
+test('time grows with the length of the text, whatever it is made of', () => {
+  const shapes = ['\n', ' \n', '\n ', ' ', '-', '_', '> \n', '1111 tarihinde yazdı ', 'a écrit ', 'on wrote ', 'am schrieb:', 'le a  '];
+  for (const shape of shapes) {
+    const body = `bas${shape.repeat(Math.ceil(400000 / shape.length))}son`;
+    const start = performance.now();
+    stripQuotedReply(body);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 1500, `${JSON.stringify(shape)} took ${elapsed.toFixed(0)} ms`);
+  }
+});
+
+test('every attribution this file lists is recognised', () => {
+  for (const line of [
+    'a@b.com adresine sahip kullanıcı 10 Eyl 2026, 10:11 tarihinde şunu yazdı:', 'Am 10.09.2026 um 10:11 schrieb Support:',
+    'Le 10 sept. 2026 à 10:11, Support a écrit :', 'El 10 sept 2026, Support escribió:', 'Il giorno 10 set 2026 Support ha scritto:',
+    'Em 10 de set. de 2026, Support escreveu:', 'Op 10 sep 2026 schreef Support:', '10 wrz 2026 Support napisał(a):',
+    '10 сент. 2026 Support написал(а):', '--- İletilen ileti ---', '---------- Forwarded message ----------', '__________',
+  ]) assert.equal(stripQuotedReply(`Tamam.\n\n${line}\neski metin`), 'Tamam.', line);
+});

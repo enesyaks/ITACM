@@ -6,6 +6,8 @@ const dashboardService = require('./dashboardService');
 const { renderEmail } = require('../../utils/emailLayout');
 const { encryptSecret, decryptSecret } = require('../../utils/secretCrypto');
 const { resolveAndAssertPublicHost, smtpAllowsPrivate } = require('../../utils/safeOutbound');
+const { Readable } = require('node:stream');
+const { describe: describeMailFailure } = require('../../utils/mailFailure');
 const {
   TEMPLATE_KEYS,
   PLACEHOLDERS,
@@ -15,6 +17,7 @@ const {
   DEFAULT_ACCESS,
 } = require('../../utils/emailTemplates');
 const { shouldRunDigest, ymd } = require('../../utils/digestSchedule');
+const { storedAllowPlain, requestedAllowPlain, canReuseSecret } = require('../../utils/mailTls');
 
 /**
  * Where links in templated mail point. Prefers the admin-set public URL
@@ -170,8 +173,11 @@ function materializeSmtp(smtp) {
   const rawOauth = smtp.oauthClientSecret || '';
   let oauthClientSecret = '';
   try { oauthClientSecret = rawOauth ? decryptSecret(rawOauth) : ''; } catch { oauthClientSecret = ''; }
+  const { host, port, secure } = normalizeSmtpTransport(smtp);
   return {
     ...smtp,
+    // Port 587 has always required STARTTLS; any other port could run in the clear.
+    allowPlain: storedAllowPlain(smtp, { secure, legacy: !!host && port !== 587 }),
     pass,
     passCorrupt,
     passConfigured,
@@ -303,9 +309,9 @@ async function prepareSmtp(smtp) {
     user: String(smtp.user || '').slice(0, 200),
     from: String(smtp.from || '').slice(0, 200),
   });
-  if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) &&
-      (normalized.host !== cur.smtp.host || normalized.user !== cur.smtp.user)) {
-    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account', { code: 'secret_again' });
+  normalized.allowPlain = requestedAllowPlain(smtp, normalized, cur.smtp || {});
+  if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) && !canReuseSecret(normalized, cur.smtp)) {
+    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account, or when allowing an unencrypted connection', { code: 'secret_again' });
   }
   if (normalized.host) await assertSmtpHostSafe(normalized.host);
   // Keep the stored client secret when the field is blank/masked.
@@ -327,6 +333,7 @@ async function prepareSmtp(smtp) {
     host: normalized.host,
     port: normalized.port,
     secure: normalized.secure,
+    allowPlain: normalized.allowPlain,
     user: normalized.user,
     pass: encryptSecret(nextPassPlain),
     from: normalized.from,
@@ -431,8 +438,8 @@ function buildTransport(smtp, accessToken) {
     host: n.host,
     port,
     secure,
-    // STARTTLS on 587 when not using implicit TLS
-    requireTLS: !secure && port === 587,
+    // Without implicit TLS, STARTTLS is required unless plain was chosen.
+    requireTLS: !secure && !smtp.allowPlain,
     auth,
     // Kept short so an unreachable/misconfigured server fails fast on the
     // interactive paths (grant portal access, test email) instead of leaving
@@ -450,6 +457,12 @@ function mapSmtpError(err, smtp = {}) {
   const code = err?.code || err?.responseCode;
   const response = String(err?.response || '');
   const port = Number(smtp.port) || 0;
+  if (code === 'ETLS') {
+    return HttpError.badRequest(
+      'The SMTP server did not start an encrypted connection (STARTTLS), so nothing was sent. '
+      + 'Use a port that offers TLS, or explicitly allow an unencrypted connection.'
+    );
+  }
   if (/Invalid login|authentication failed|535/i.test(msg + response)
     || code === 535) {
     return HttpError.badRequest(
@@ -479,34 +492,76 @@ function hasMailTransport(smtp) {
 }
 
 async function sendMail(message,config=null){
-  return require('./mailHistory').track(message,()=>transmit(message,config));
+  return require('./mailHistory').track(message,(current,meta)=>transmit(current,{...meta,config}));
 }
 async function retryMail(id,topic,uid,recipient){
   return require('./mailHistory').retry(id,topic,uid,transmit,recipient);
 }
-async function transmit({ to, subject, text, html, attachments, replyTo, blindCopy = false }, config = null) {
+/** Scheduler entry: deliver queued mail that is due. */
+async function drainMail(){
+  return require('./mailHistory').drain(transmit);
+}
+
+/**
+ * Follow the body on its way out. `onBody` runs when the server has agreed to
+ * take the message and before its first byte leaves; `sent` turns true once
+ * nothing is left to hand over, which is when a lost connection stops being a
+ * proof that the message was not delivered.
+ */
+function watchBody(transport, onBody) {
+  const state = { sent: false, error: null };
+  transport.use?.('stream', (mail, done) => {
+    mail.message.processFunc((input) => Readable.from((async function* relay() {
+      try { if (onBody) await onBody(); } catch (err) { state.error = err; throw err; }
+      for await (const chunk of input) yield chunk;
+      state.sent = true;
+    })(), { objectMode: false }));
+    done();
+  });
+  return state;
+}
+
+/** Attach what the failure means; the text shown to people stays as it was. */
+function withFailure(shown, cause, bodySent) {
+  shown.failure = describeMailFailure(cause, bodySent);
+  return shown;
+}
+
+/** Name lookup and token steps fail with a plain message; a passing fault is marked. */
+async function beforeConnect(step) {
+  try { return await step(); } catch (err) {
+    const msg = String(err?.message || '');
+    if (/^Could not resolve/.test(msg)) err.failure = { code: 'EDNS', temporary: true, network: true };
+    else if (/^OAuth2 token endpoint unreachable|^OAuth2 token refused: HTTP (429|5\d\d)/.test(msg)) {
+      err.failure = { code: 'EOAUTH', temporary: true, network: true };
+    } else if (/^OAuth2/.test(msg)) err.failure = { code: 'EOAUTH', temporary: false };
+    throw err;
+  }
+}
+
+async function transmit({ topic, to, subject, text, html, attachments, replyTo, blindCopy = false }, { config = null, id = null, onBody = null } = {}) {
   const { smtp, companyName } = config || await getMailConfig();
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
   if (!oauth && !delegated && !smtp.host) throw HttpError.badRequest('SMTP host is required — save SMTP settings first', { code: 'server_required' });
-  if (smtp.host) await assertSmtpHostSafe(smtp.host);
+  if (smtp.host) await beforeConnect(() => assertSmtpHostSafe(smtp.host));
   let accessToken;
   let txSmtp = smtp;
   if (delegated) {
     // The "Connect mailbox" flow — token, host and address come from the shared
     // mail-OAuth connection.
-    const tok = await require('./mailOAuthService').getDelegatedToken();
+    const tok = await beforeConnect(() => require('./mailOAuthService').getDelegatedToken());
     accessToken = tok.accessToken;
-    txSmtp = { ...smtp, authMethod: 'oauth2_delegated', host: tok.smtpHost, port: tok.smtpPort, secure: false, user: tok.user };
+    txSmtp = { ...smtp, allowPlain: false, authMethod: 'oauth2_delegated', host: tok.smtpHost, port: tok.smtpPort, secure: false, user: tok.user };
   } else if (oauth) {
     if (!smtp.oauthTenant || !smtp.oauthClientId || !smtp.oauthClientSecret) {
       throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret — set them in Integrations → Email and Save', { code: 'oauth_fields' });
     }
     const { getMailToken } = require('../../utils/mailOAuth');
-    accessToken = await getMailToken({
+    accessToken = await beforeConnect(() => getMailToken({
       provider: 'microsoft', tenant: smtp.oauthTenant,
       clientId: smtp.oauthClientId, clientSecret: smtp.oauthClientSecret,
-    });
+    }));
   } else {
     if (smtp.passCorrupt) {
       throw HttpError.badRequest(
@@ -520,20 +575,36 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
   const transport = buildTransport(txSmtp, accessToken);
   const from = txSmtp.from || txSmtp.user || `noreply@${companyName.replace(/\s+/g, '').toLowerCase()}.local`;
   const recipients = Array.isArray(to) ? to : [to];
+  const body = watchBody(transport, onBody);
+  const files = (Array.isArray(attachments) ? attachments : []).map(({ docId: _docId, ...a }) => a);
+  let info;
   try {
-    await transport.sendMail({
+    info = await transport.sendMail({
       from,
+      // The same on every attempt, so a mailbox can recognise a repeat.
+      ...(id ? { messageId: `<${id}@${/@([a-z0-9.-]+)/i.exec(from)?.[1] || 'itacm.local'}>` } : {}),
       ...(replyTo && replyTo !== from ? { replyTo } : {}),
       ...(blindCopy ? { bcc: recipients } : { to: recipients.join(', ') }),
+      // Says a machine wrote this, so other machines do not answer it. A reply on a
+      // ticket is written by a person.
+      headers: topic === 'reply' ? undefined
+        : { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'OOF, AutoReply' },
       subject: String(subject || '').slice(0, 200),
       text: text || '',
       html: html || undefined,
-      attachments: (Array.isArray(attachments) && attachments.length) ? attachments : undefined,
+      attachments: files.length ? files : undefined,
     });
   } catch (err) {
-    throw mapSmtpError(err, smtp);
+    if (body.error) throw body.error;
+    throw withFailure(mapSmtpError(err, smtp), err, body.sent);
   }
-  return { sent: true, to: recipients };
+  const refused = info?.rejectedErrors || [];
+  const deferred = refused.filter((e) => e.responseCode >= 400 && e.responseCode < 500 && e.recipient).map((e) => e.recipient);
+  return {
+    sent: true, to: recipients,
+    ...(deferred.length ? { deferred } : {}),
+    ...(refused.length > deferred.length ? { refused: refused.length - deferred.length } : {}),
+  };
 }
 
 async function sendTestEmail(to, draft) {
@@ -634,12 +705,14 @@ async function runAlertDigest() {
     appUrl: appBaseUrl(notify),
   });
 
-  await sendMail({
+  const result = await sendMail({
+    topic: 'digest',
     to: notify.to,
     subject: rendered.subject,
     text: rendered.bodyText,
     html: wrapHtmlBody(rendered.bodyHtml),
   });
+  if (result?.queued) return { ...result, alertItems: count, recipients: notify.to };
   return { sent: true, alertItems: count, recipients: notify.to };
 }
 
@@ -682,6 +755,7 @@ async function notifyHandoverCompleted(receipt) {
       appUrl: appBaseUrl(notify),
     });
     await sendMail({
+      topic: 'handover',
       to: notify.to,
       subject: rendered.subject,
       text: rendered.bodyText,
@@ -874,7 +948,7 @@ function templateHtml(bodyHtml, opts = {}) {
  * from "someone replied". Returns the same {skipped, reason} shape as the other
  * senders so the caller can record WHY nothing went out.
  */
-async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, slaType, dueAt, overdueBy, priority, assigneeName }) {
+async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, slaType, dueAt, overdueBy, priority, assigneeName, audience }) {
   try {
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
@@ -889,7 +963,7 @@ async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, 
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({topic:'sla', to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'sla', audience, to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -906,7 +980,7 @@ async function sendSlaBreachNotification({ to, ticketId, ticketNumber, subject, 
  * The rating links carry a per-ticket bearer token, so somebody with no account
  * can answer — which is the difference between a CSAT figure and an empty column.
  */
-async function sendTicketResolved({ to, ticketId, ticketNumber, subject, resolutionNote, requesterName, actorName, csatToken }) {
+async function sendTicketResolved({ to, ticketId, ticketNumber, subject, resolutionNote, requesterName, actorName, csatToken, audience, authorId }) {
   try {
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
@@ -922,15 +996,15 @@ async function sendTicketResolved({ to, ticketId, ticketNumber, subject, resolut
       csatUrl: csatUrl(base, csatToken), ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({topic:'resolution', to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'resolution', audience, authorId, to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
-    return { skipped: true, reason: err.message };
+    return { skipped: true, failed: true, reason: err.message };
   }
 }
 
-async function sendTicketNotification({ to, ticketId, ticketNumber, subject, event, actorName, snippet }) {
+async function sendTicketNotification({ to, ticketId, ticketNumber, subject, event, actorName, snippet, audience }) {
   try {
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
@@ -944,7 +1018,7 @@ async function sendTicketNotification({ to, ticketId, ticketNumber, subject, eve
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({topic:'ticket', to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'ticket', audience, to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -963,7 +1037,7 @@ async function sendTicketNotification({ to, ticketId, ticketNumber, subject, eve
  * matches nobody in the system is only written back to when the desk has opted
  * into that.
  */
-async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterName, priority }) {
+async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterName, priority, audience }) {
   try {
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
@@ -978,7 +1052,7 @@ async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterNam
       ticketUrl: ticketUrl(base, ticketId), appUrl: base,
     });
     const logo = logoAttachment(companyLogo);
-    return await sendMail({topic:'ticket', to, subject: rendered.subject, text: rendered.bodyText,
+    return await sendMail({topic:'ticket', audience, to, subject: rendered.subject, text: rendered.bodyText,
       html: templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: logo ? [logo] : undefined, replyTo: await intakeAddress() });
   } catch (err) {
@@ -991,7 +1065,7 @@ async function sendTicketAck({ to, ticketId, ticketNumber, subject, requesterNam
  * template. The subject carries [{{ticketNumber}}] so the requester's reply threads
  * straight back onto the ticket (the inbound poller reads that reference).
  */
-async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText, actorName, files = [] }) {
+async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText, actorName, files = [], audience, authorId }) {
   try {
     if (!to) return { skipped: true, reason: 'no recipient' };
     const { notify, smtp, companyName, companyLogo, companyAddress } = await getMailConfig();
@@ -1013,7 +1087,7 @@ async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText,
         const doc = await require('./documentService').getTicketDoc(f.id);
         if (!doc || !doc.buffer) continue;
         budget -= doc.buffer.length;
-        carried.push({ filename: f.filename, content: doc.buffer, contentType: f.mime || 'application/octet-stream' });
+        carried.push({ filename: f.filename, content: doc.buffer, docId: f.id, contentType: f.mime || 'application/octet-stream' });
       } catch { /* a file that will not load must not lose the reply */ }
     }
     const rendered = renderTemplate(templates.ticket_reply, {
@@ -1031,11 +1105,11 @@ async function sendTicketReply({ to, ticketId, ticketNumber, subject, replyText,
     // stranded blank line; neither should reach the reader.
     const bodyHtml = rendered.bodyHtml.replace(/<p[^>]*>\s*<\/p>/g, '');
     const bodyText = rendered.bodyText.replace(/\n{3,}/g, '\n\n');
-    return await sendMail({topic:'reply', to, subject: rendered.subject, text: bodyText,
+    return await sendMail({topic:'reply', audience, authorId, to, subject: rendered.subject, text: bodyText,
       html: templateHtml(bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress }),
       attachments: [...(logo ? [logo] : []), ...carried], replyTo: await intakeAddress() });
   } catch (err) {
-    return { skipped: true, reason: err.message };
+    return { skipped: true, failed: true, reason: err.message };
   }
 }
 
@@ -1073,7 +1147,8 @@ async function sendApprovalNotice(request, { reminder = false } = {}) {
     const html = templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress });
     const results = [];
     for (const r of recipients) {
-      results.push(await sendMail({ to: r.email, subject, text: rendered.bodyText, html, attachments: logo ? [logo] : undefined }));
+      results.push(await sendMail({ topic: 'approval', audience: request.id ? { kind: 'approver', approvalId: request.id } : undefined,
+        to: r.email, subject, text: rendered.bodyText, html, attachments: logo ? [logo] : undefined }));
     }
     return { sent: results.length };
   } catch (err) {
@@ -1183,13 +1258,17 @@ async function sendHrRequestNotice(request, team = []) {
     const html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
       + '<body style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#1a1a1a;max-width:640px;margin:0 auto;padding:24px">'
       + `${rendered.bodyHtml}</body></html>`;
-    await sendMail({topic:'hr',
+    const result = await sendMail({topic:'hr',
+      requestId: request.id,
+      // A list the Owner typed is theirs to decide; a list drawn from roles is not.
+      audience: configured.length ? undefined : { kind: 'readers', resource: 'hr_request' },
       to: recipients,
       blindCopy: recipients.length > 1,
       subject: rendered.subject,
       text: rendered.bodyText,
       html,
     });
+    if (result?.queued || result?.skipped) return { ...result, recipients };
     return { sent: true, recipients };
   } catch (err) {
     console.warn('[notify] HR request email failed:', err.message);
@@ -1197,7 +1276,23 @@ async function sendHrRequestNotice(request, team = []) {
   }
 }
 
-module.exports = { retryMail,
+/** Called once a mail the queue was holding has been delivered or given up on. */
+async function mailSettled(message, ok, code) {
+  if (message.topic === 'hr' && message.requestId) {
+    await query(ok
+      ? 'UPDATE hr_requests SET notified_at = now(), notify_error = NULL WHERE id = $1'
+      : 'UPDATE hr_requests SET notify_error = $2 WHERE id = $1',
+    ok ? [message.requestId] : [message.requestId, `Not delivered (${code})`]);
+  }
+  if (message.audience?.kind === 'requester') {
+    await require('./ticketService').mailOutcome({
+      ticketId: message.audience.ticketId, to: message.to, authorId: message.authorId, topic: message.topic,
+      state: ok ? 'delivered' : 'failed', reason: code,
+    });
+  }
+}
+
+module.exports = { retryMail, drainMail, mailSettled,
   hrRecipients, onboardingRecipients, appBaseUrl, hasMailTransport,
   getMailConfig, saveMailConfig, clearMailConfig, sendTestEmail, runAlertDigest, runScheduledDigest, notifyHandoverCompleted, sendMail,
   getEmailTemplates, saveEmailTemplates, sendOnboardingWelcomeEmail, sendPortalAccessEmail, sendHrRequestNotice,
