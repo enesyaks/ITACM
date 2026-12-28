@@ -8,7 +8,7 @@ const REPAIRABLE = new Set(['In Stock', 'Assigned']);
 function repairCost(value) {
   const cost = typeof value === 'string' && value.trim() ? Number(value) : value;
   if (!Number.isFinite(cost) || cost < 0 || cost > 9999999999.99) {
-    throw HttpError.badRequest('Repair cost must be a non-negative amount');
+    throw HttpError.badRequest('Repair cost must be a non-negative amount', { code: 'not_negative', field: 'cost' });
   }
   return cost;
 }

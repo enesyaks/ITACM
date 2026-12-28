@@ -31,7 +31,7 @@ async function upsertDef(body) {
   assertEntity(body.entity);
   const fieldKey = sanitizeKey(body.fieldKey || body.field_key);
   const label = String(body.label || '').trim().slice(0, 80);
-  if (!label) throw HttpError.badRequest('label is required');
+  if (!label) throw HttpError.badRequest('label is required', { code: 'name_required', max: 80 });
   const fieldType = TYPES.includes(body.fieldType || body.field_type)
     ? (body.fieldType || body.field_type) : 'text';
   const options = Array.isArray(body.options) ? body.options.map(String).slice(0, 50) : [];
@@ -84,12 +84,12 @@ async function setValues(entity, entityId, values) {
     const def = byKey[key];
     if (!def) continue;
     let val = raw == null ? '' : String(raw).trim();
-    if (def.required && !val) throw HttpError.badRequest(`${def.label} is required`);
+    if (def.required && !val) throw HttpError.badRequest(`${def.label} is required`, { code: 'field_required', value: def.label });
     if (def.fieldType === 'number' && val && Number.isNaN(Number(val))) {
-      throw HttpError.badRequest(`${def.label} must be a number`);
+      throw HttpError.badRequest(`${def.label} must be a number`, { code: 'field_number', value: def.label });
     }
     if (def.fieldType === 'select' && val && def.options.length && !def.options.includes(val)) {
-      throw HttpError.badRequest(`${def.label} must be one of the allowed options`);
+      throw HttpError.badRequest(`${def.label} must be one of the allowed options`, { code: 'field_option', value: def.label });
     }
     if (!val) {
       await query(

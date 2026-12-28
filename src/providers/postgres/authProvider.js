@@ -26,7 +26,7 @@ function assertValidRole(role) {
 
 function assertPasswordPolicy(password) {
   if (!password || password.length < 8) {
-    throw HttpError.badRequest('Password must be at least 8 characters');
+    throw HttpError.badRequest('Password must be at least 8 characters', { code: 'password_short', min: 8 });
   }
 }
 
@@ -143,15 +143,15 @@ async function verifyMfaChallengeToken(mfaToken) {
   try {
     payload = jwt.verify(mfaToken, config.jwtSecret, { issuer: 'itacm', algorithms: ['HS256'] });
   } catch {
-    throw HttpError.unauthorized('MFA challenge expired — sign in again');
+    throw HttpError.unauthorized('MFA challenge expired — sign in again', { code: 'mfa_expired' });
   }
   if (payload.purpose !== 'mfa' || !payload.sub) {
-    throw HttpError.unauthorized('Invalid MFA challenge');
+    throw HttpError.unauthorized('Invalid MFA challenge', { code: 'mfa_expired' });
   }
   await assertJtiNotDenied(payload.jti);
   const { rows } = await query('SELECT * FROM users WHERE id = $1', [payload.sub]);
   if (!rows[0]) throw HttpError.unauthorized('Account no longer exists');
-  if (rows[0].status === 'Disabled') throw HttpError.forbidden('This account has been disabled');
+  if (rows[0].status === 'Disabled') throw HttpError.forbidden('This account has been disabled', { code: 'account_disabled' });
   await assertPortalEmployeeActive(rows[0]);
   return {
     user: rows[0],
@@ -369,9 +369,9 @@ async function login({ email, password, rememberMe }, meta = {}) {
       email, reason: user ? 'bad_password' : 'unknown_email',
       method: 'password', ip: meta.ip, userAgent: meta.userAgent,
     });
-    throw HttpError.unauthorized('Invalid email or password');
+    throw HttpError.unauthorized('Invalid email or password', { code: 'login_invalid' });
   }
-  if (user.status === 'Disabled') throw HttpError.forbidden('This account has been disabled — contact your Owner');
+  if (user.status === 'Disabled') throw HttpError.forbidden('This account has been disabled — contact your Owner', { code: 'account_disabled' });
   await assertPortalEmployeeActive(user);
   await clearLoginFailure(user.id);
 
@@ -480,7 +480,7 @@ async function loginWithOidc(claims, cfg = {}, meta = {}) {
     await query('UPDATE users SET oidc_iss = $2, oidc_sub = $3 WHERE id = $1', [user.id, iss, sub]);
   }
 
-  if (user.status === 'Disabled') throw HttpError.forbidden('This account has been disabled — contact your Owner');
+  if (user.status === 'Disabled') throw HttpError.forbidden('This account has been disabled — contact your Owner', { code: 'account_disabled' });
   await assertPortalEmployeeActive(user);
   await clearLoginFailure(user.id);
   auditSsoLogin(user, iss, meta);
@@ -539,7 +539,7 @@ async function verifyMfaLogin({ mfaToken, code, backupCode, rememberMe }, meta =
   }
 
   await logLoginFailure({ email:user.email, reason:'bad_mfa', method:'mfa', ip:meta.ip, userAgent:meta.userAgent });
-  throw HttpError.unauthorized('Invalid authentication code');
+  throw HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' });
 }
 
 async function verifyToken(token) {
@@ -573,7 +573,7 @@ async function verifyToken(token) {
   if (rows[0]?.denied) throw HttpError.unauthorized('Session revoked — sign in again');
   if (!rows[0]) throw HttpError.unauthorized('Account no longer exists');
   if(rows[0].suspended)throw HttpError.unauthorized('Account temporarily locked');
-  if (rows[0].status === 'Disabled') throw HttpError.unauthorized('This account has been disabled');
+  if (rows[0].status === 'Disabled') throw HttpError.unauthorized('This account has been disabled', { code: 'account_disabled' });
   if (rows[0].role === 'Portal' && (!rows[0].email?.trim() || !rows[0].portal_active)) {
     throw HttpError.forbidden('Portal access is no longer available — contact IT');
   }
@@ -652,10 +652,10 @@ async function changePassword(user, { currentPassword, newPassword }, meta = {})
   if (!rows[0]) throw HttpError.unauthorized();
   await assertPasswordIsOurs(rows[0]);
   const ok = await bcrypt.compare(currentPassword, rows[0].password_hash);
-  if (!ok) throw HttpError.unauthorized('Current password is incorrect');
+  if (!ok) throw HttpError.unauthorized('Current password is incorrect', { code: 'password_wrong' });
   // Temp/one-time passwords must be replaced with a different value.
   if (await bcrypt.compare(newPassword, rows[0].password_hash)) {
-    throw HttpError.badRequest('New password must be different from the current password');
+    throw HttpError.badRequest('New password must be different from the current password', { code: 'password_same' });
   }
   const hash = await bcrypt.hash(newPassword, 12);
   // Revoke every existing session (iat ≤ sessions_revoked_at). Subtract 1s so the
@@ -699,10 +699,10 @@ async function mfaSetupConfirm(user, { code }) {
     [user.uid]
   );
   const pending = rows[0]?.mfa_pending_secret;
-  if (!pending) throw HttpError.badRequest('No MFA setup in progress — start setup again');
+  if (!pending) throw HttpError.badRequest('No MFA setup in progress — start setup again', { code: 'mfa_expired' });
   const clean = String(code || '').replace(/\s/g, '');
   if (!authenticator.verify({ token: clean, secret: pending })) {
-    throw HttpError.badRequest('Invalid code — check your authenticator app');
+    throw HttpError.badRequest('Invalid code — check your authenticator app', { code: 'mfa_code_invalid' });
   }
   const backups = generateBackupCodes();
   const hashes = await Promise.all(backups.map((c) => bcrypt.hash(c, 10)));
@@ -717,7 +717,7 @@ async function mfaSetupConfirm(user, { code }) {
 
 async function mfaDisable(user, { password, code }) {
   if (user.groupMfa||roleRequiresMfa(user.role)) {
-    throw HttpError.forbidden('MFA is mandatory for this account and cannot be disabled');
+    throw HttpError.forbidden('MFA is mandatory for this account and cannot be disabled', { code: 'mfa_mandatory' });
   }
   const { rows } = await query(
     'SELECT password_hash, mfa_secret, mfa_enabled FROM users WHERE id = $1',
@@ -727,12 +727,12 @@ async function mfaDisable(user, { password, code }) {
   if (!row) throw HttpError.unauthorized();
   if (!row.mfa_enabled) return { enabled: false };
   const pwdOk = await bcrypt.compare(password || '', row.password_hash);
-  if (!pwdOk) throw HttpError.unauthorized('Password is incorrect');
+  if (!pwdOk) throw HttpError.unauthorized('Password is incorrect', { code: 'password_wrong' });
   const totpOk = code && authenticator.verify({
     token: String(code).replace(/\s/g, ''),
     secret: row.mfa_secret,
   });
-  if (!totpOk) throw HttpError.unauthorized('Invalid authentication code');
+  if (!totpOk) throw HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' });
   await query(
     `UPDATE users
      SET mfa_enabled = false, mfa_secret = NULL, mfa_pending_secret = NULL, mfa_backup_hashes = '{}'
@@ -815,7 +815,7 @@ async function createItUser({ username, email, password, role, employeeId }, act
     throw HttpError.badRequest('createItUser cannot create Portal accounts');
   }
   if ((role === 'Owner' || role === 'Admin') && actor && actor.role !== 'Owner') {
-    throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role');
+    throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role', { code: 'owner_only' });
   }
 
   let name = String(username || '').trim();
@@ -831,10 +831,10 @@ async function createItUser({ username, email, password, role, employeeId }, act
     const emp = rows[0];
     if (!emp) throw HttpError.notFound('Employee not found');
     if (emp.status !== 'Active') {
-      throw HttpError.conflict(`${emp.full_name} is inactive — reactivate the employee first`);
+      throw HttpError.conflict(`${emp.full_name} is inactive — reactivate the employee first`, { code: 'employee_inactive' });
     }
     if (!emp.email) {
-      throw HttpError.badRequest(`${emp.full_name} has no email — add one before granting a login`);
+      throw HttpError.badRequest(`${emp.full_name} has no email — add one before granting a login`, { code: 'employee_no_email' });
     }
     name = emp.full_name;
     mail = String(emp.email).trim().toLowerCase();
@@ -850,7 +850,7 @@ async function createItUser({ username, email, password, role, employeeId }, act
   const { rows: clash } = await query('SELECT id, role FROM users WHERE lower(email) = $1', [mail]);
   if (clash[0]) {
     throw HttpError.conflict(
-      `${mail} already has a ${clash[0].role} account. Change its role from the user list instead.`
+      `${mail} already has a ${clash[0].role} account. Change its role from the user list instead.`, { code: 'email_has_account', value: mail }
     );
   }
 
@@ -888,7 +888,7 @@ async function createItUser({ username, email, password, role, employeeId }, act
       fromEmployeeId: twinEmployee ? twinEmployee.id : null,
     };
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`A user with email ${mail} already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`A user with email ${mail} already exists`, { code: 'user_exists', value: mail });
     throw err;
   }
 }
@@ -962,15 +962,15 @@ async function setUserRole(uid, role, actor) {
     );
     if (!existing[0]) throw HttpError.notFound(`No user with id ${uid}`);
     if (existing[0].role === 'Owner' && (!actor || actor.role !== 'Owner')) {
-      throw HttpError.forbidden('Only an Owner can change another Owner\'s role');
+      throw HttpError.forbidden('Only an Owner can change another Owner\'s role', { code: 'owner_only' });
     }
     if ((role === 'Owner' || role === 'Admin') && (!actor || actor.role !== 'Owner')) {
-      throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role');
+      throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role', { code: 'owner_only' });
     }
     // Without this, demoting a peer first would get around the rule on disabling.
     assertOutranks(actor, existing[0], 'change the role of');
     if (role === 'Owner' && !existing[0].mfa_enabled) {
-      throw HttpError.badRequest('Enable MFA on this account before assigning the Owner role');
+      throw HttpError.badRequest('Enable MFA on this account before assigning the Owner role', { code: 'owner_needs_mfa' });
     }
     if (existing[0].role === 'Owner' && role !== 'Owner') await assertAnotherOwner(t, uid);
     const { rows } = await t.query(
@@ -1131,7 +1131,7 @@ const logAdminAction = (target, action, byName, detail = null) => query(
 async function getTargetUser(t, uid, actor) {
   const { rows } = await t.query('SELECT id, email, username, role, status FROM users WHERE id = $1', [uid]);
   if (!rows[0]) throw HttpError.notFound(`No user with id ${uid}`);
-  if (rows[0].id === actor.uid) throw HttpError.badRequest('You cannot disable or delete your own account');
+  if (rows[0].id === actor.uid) throw HttpError.badRequest('You cannot disable or delete your own account', { code: 'own_account' });
   return rows[0];
 }
 
@@ -1185,7 +1185,7 @@ async function assertOwnerTransferActor(actor, code) {
     throw HttpError.badRequest('Enable MFA on your account before transferring ownership');
   }
   const codeOk = code && authenticator.verify({ token: String(code).replace(/\s/g, ''), secret: me.mfa_secret });
-  if (!codeOk) throw HttpError.unauthorized('Invalid MFA code');
+  if (!codeOk) throw HttpError.unauthorized('Invalid MFA code', { code: 'mfa_code_invalid' });
   return me;
 }
 
@@ -1223,7 +1223,7 @@ async function transferOwnership({ targetUserId, email, username, password, code
       if (target.role === 'Owner') throw HttpError.badRequest('That user is already an Owner');
       if (target.status !== 'Active') throw HttpError.badRequest('The new owner must be an Active user');
       if (!target.mfa_enabled) {
-        throw HttpError.badRequest('The selected user must have MFA enabled before becoming Owner');
+        throw HttpError.badRequest('The selected user must have MFA enabled before becoming Owner', { code: 'owner_needs_mfa' });
       }
       await t.query(`UPDATE users SET role = 'Owner' WHERE id = $1`, [target.id]);
       const promoted = { uid: target.id, username: target.username, email: target.email, role: 'Owner' };
@@ -1254,7 +1254,7 @@ async function transferOwnership({ targetUserId, email, username, password, code
       );
       created = rows[0];
     } catch (err) {
-      if (err.code === '23505') throw HttpError.conflict(`A user with email ${normEmail} already exists`);
+      if (err.code === '23505') throw HttpError.conflict(`A user with email ${normEmail} already exists`, { code: 'user_exists', value: normEmail });
       throw err;
     }
     const createdOwner = { uid: created.id, username: created.username, email: created.email, role: created.role };
@@ -1324,10 +1324,10 @@ async function grantPortalAccess({ employee }, actor) {
   const name = (employee && (employee.fullName || employee.full_name)) || email;
   const status = (employee && employee.status) || '';
   if (!email) {
-    throw HttpError.badRequest('This employee has no email — add one before granting web access');
+    throw HttpError.badRequest('This employee has no email — add one before granting web access', { code: 'employee_no_email' });
   }
   if (status !== 'Active') {
-    throw HttpError.badRequest('Cannot grant web access to an inactive (offboarded) employee');
+    throw HttpError.badRequest('Cannot grant web access to an inactive (offboarded) employee', { code: 'employee_inactive' });
   }
   const directory = await directoryIdentityFor(email);
   // A directory account never learns this value: it is random, never shown and
@@ -1352,7 +1352,7 @@ async function grantPortalAccess({ employee }, actor) {
       throw HttpError.conflict(
         `${name} already signs in as a ${existing[0].role} account, so a portal login `
         + 'cannot be created for this email. Staff accounts already see their own zimmet '
-        + 'under "Zimmetlerim". To reset this password, use IT Users instead.'
+        + 'under "Zimmetlerim". To reset this password, use IT Users instead.', { code: 'email_has_account', value: email }
       );
     }
     // Re-provision. For a local account that means a new temp password and a

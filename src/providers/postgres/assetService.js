@@ -336,7 +336,7 @@ function sanitize(body, { partial = false } = {}) {
       data.cost = 0;
     } else {
       const c = Number(body.cost);
-      if (!Number.isFinite(c) || c < 0) throw HttpError.badRequest('cost must be a non-negative number');
+      if (!Number.isFinite(c) || c < 0) throw HttpError.badRequest('cost must be a non-negative number', { code: 'not_negative', field: 'cost' });
       data.cost = Math.round(c * 100) / 100;
     }
   }
@@ -345,7 +345,7 @@ function sanitize(body, { partial = false } = {}) {
       data.salvage_value = null;
     } else {
       const s = Number(body.salvageValue);
-      if (!Number.isFinite(s) || s < 0) throw HttpError.badRequest('salvageValue must be a non-negative number');
+      if (!Number.isFinite(s) || s < 0) throw HttpError.badRequest('salvageValue must be a non-negative number', { code: 'not_negative', field: 'salvageValue' });
       data.salvage_value = Math.round(s * 100) / 100;
     }
   }

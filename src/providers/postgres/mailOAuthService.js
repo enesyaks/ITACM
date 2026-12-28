@@ -76,7 +76,7 @@ async function startConnect(provider) {
   const apps = await getAppsRaw();
   const app = apps[provider];
   if (!app.clientId || !app.clientSecret) {
-    throw HttpError.badRequest(`Set the ${provider} client ID and secret first (Integrations → Mail OAuth apps)`);
+    throw HttpError.badRequest(`Set the ${provider} client ID and secret first (Integrations → Mail OAuth apps)`, { code: 'mail_app_missing' });
   }
   // Signed, short-lived state carries the provider and a nonce — no server-side
   // session needed and it cannot be forged (CSRF protection on the callback).
@@ -104,23 +104,23 @@ async function startConnect(provider) {
 
 /** Finish the connect flow: verify state, exchange the code, store the connection. */
 async function handleCallback({ code, state, cookieState }) {
-  if (!code || !state) throw HttpError.badRequest('Missing code or state');
+  if (!code || !state) throw HttpError.badRequest('Missing code or state', { code: 'mailbox_retry' });
   // The state must match the one stashed in this browser's cookie at /start — a
   // callback that did not originate here is refused (CSRF).
   if (!cookieState || cookieState !== state) {
-    throw HttpError.badRequest('This sign-in did not start here — open Connect mailbox again from ITACM');
+    throw HttpError.badRequest('This sign-in did not start here — open Connect mailbox again from ITACM', { code: 'mailbox_retry' });
   }
   let claims;
   // Pin the algorithm, like every other verify in the codebase.
   try { claims = jwt.verify(state, config.jwtSecret, { issuer: 'itacm', algorithms: ['HS256'] }); }
-  catch { throw HttpError.badRequest('The sign-in link expired or was tampered with — try connecting again'); }
+  catch { throw HttpError.badRequest('The sign-in link expired or was tampered with — try connecting again', { code: 'mailbox_retry' }); }
   if (!claims || claims.purpose !== 'mail-oauth' || !SUPPORTED.includes(claims.p)) {
-    throw HttpError.badRequest('Invalid sign-in state');
+    throw HttpError.badRequest('Invalid sign-in state', { code: 'mailbox_retry' });
   }
   const provider = claims.p;
   const apps = await getAppsRaw();
   const app = apps[provider];
-  if (!app.clientId || !app.clientSecret) throw HttpError.badRequest('OAuth app is no longer configured');
+  if (!app.clientId || !app.clientSecret) throw HttpError.badRequest('OAuth app is no longer configured', { code: 'mail_app_missing' });
 
   const tokens = await exchangeCode({
     provider, tenant: app.tenant, clientId: app.clientId, clientSecret: app.clientSecret,
@@ -167,10 +167,10 @@ async function disconnect() {
  */
 async function getDelegatedToken() {
   const conn = await getConnRaw();
-  if (!conn || !conn.refreshToken) throw HttpError.badRequest('No mailbox is connected — use Connect mailbox in Integrations');
+  if (!conn || !conn.refreshToken) throw HttpError.badRequest('No mailbox is connected — use Connect mailbox in Integrations', { code: 'mailbox_not_connected' });
   const apps = await getAppsRaw();
   const app = apps[conn.provider];
-  if (!app || !app.clientId || !app.clientSecret) throw HttpError.badRequest('The OAuth app for this connection is not configured');
+  if (!app || !app.clientId || !app.clientSecret) throw HttpError.badRequest('The OAuth app for this connection is not configured', { code: 'mail_app_missing' });
   const { accessToken, refreshToken } = await getAccessTokenFromRefresh({
     provider: conn.provider, tenant: app.tenant,
     clientId: app.clientId, clientSecret: app.clientSecret, refreshToken: conn.refreshToken,

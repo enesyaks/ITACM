@@ -197,28 +197,28 @@ async function prepareConfig(input, user) {
   const bindDn = String(input.bindDn || '').trim().slice(0, 400);
   const baseDn = String(input.baseDn || '').trim().slice(0, 400);
   if (curPassword && isBlankOrMasked(input.bindPassword) && (url !== cur.url || bindDn !== cur.bindDn || (cur.tlsRejectUnauthorized !== false && input.tlsRejectUnauthorized === false))) {
-    throw HttpError.badRequest('Re-enter the bind password when changing the server, bind DN or lowering TLS verification');
+    throw HttpError.badRequest('Re-enter the bind password when changing the server, bind DN or lowering TLS verification', { code: 'secret_again' });
   }
   const enabled = !!input.enabled;
   const schedule = SCHEDULES.includes(input.syncSchedule) ? input.syncSchedule : 'off';
 
   if (enabled) {
     ldap.assertUrl(url);
-    if (!bindDn) throw HttpError.badRequest('A bind DN (service account) is required');
-    if (!baseDn) throw HttpError.badRequest('A search base DN is required');
-    if (!nextPassword) throw HttpError.badRequest('A bind password is required');
+    if (!bindDn) throw HttpError.badRequest('A bind DN (service account) is required', { code: 'ldap_fields' });
+    if (!baseDn) throw HttpError.badRequest('A search base DN is required', { code: 'ldap_fields' });
+    if (!nextPassword) throw HttpError.badRequest('A bind password is required', { code: 'ldap_fields' });
   }
   for (const key of ['userFilter', 'loginFilter']) {
     const f = String(input[key] || '').trim();
     // A filter must be parenthesised; an unbalanced one fails at the server with
     // an opaque error, so catch the obvious case while the admin is still here.
     if (f && !(f.startsWith('(') && f.endsWith(')'))) {
-      throw HttpError.badRequest(`${key} must be a parenthesised LDAP filter, e.g. (sAMAccountName={{username}})`);
+      throw HttpError.badRequest(`${key} must be a parenthesised LDAP filter, e.g. (sAMAccountName={{username}})`, { code: 'ldap_filter' });
     }
   }
   const loginFilter = String(input.loginFilter || DEFAULTS.loginFilter).trim();
   if (input.loginEnabled && !/\{\{\s*username\s*\}\}/.test(loginFilter)) {
-    throw HttpError.badRequest('The sign-in filter must contain the {{username}} placeholder');
+    throw HttpError.badRequest('The sign-in filter must contain the {{username}} placeholder', { code: 'ldap_filter_username' });
   }
 
   const payload = {
@@ -246,6 +246,8 @@ async function prepareConfig(input, user) {
 
 async function saveConfig(input, user = null) {
   const payload = await prepareConfig(input, user);
+  // An empty form with nothing stored is a mistake; emptying a stored one turns it off.
+  if (!payload.url && !(await readRaw()).url) ldap.assertUrl('');
   await query('UPDATE app_settings SET ldap_json = $1::jsonb WHERE id = 1', [JSON.stringify(payload)]);
   return getForUi();
 }
@@ -277,7 +279,7 @@ async function testConnection(input, user) {
   const cfg = await getConfig(input && Object.keys(input).length ? await prepareConfig(input, user) : null);
   ldap.assertUrl(cfg.url);
   if (!cfg.url || !cfg.bindDn || !cfg.bindPassword || !cfg.baseDn) {
-    throw HttpError.badRequest('Fill in the URL, bind DN, password and search base first');
+    throw HttpError.badRequest('Fill in the URL, bind DN, password and search base first', { code: 'ldap_fields' });
   }
   let client = null;
   try {
@@ -308,7 +310,7 @@ async function testConnection(input, user) {
       ],
     };
   } catch (err) {
-    throw HttpError.badRequest(ldap.describeError(err));
+    throw ldap.refusal(err);
   } finally {
     await ldap.close(client);
   }
@@ -454,12 +456,12 @@ const DEACTIVATE_SAFETY_RATIO = 0.3;
 
 async function runSync({ dryRun = false, trigger = 'manual', actorName = null, user = null, draft } = {}) {
   const cfg = await getConfig(dryRun && draft && Object.keys(draft).length ? await prepareConfig(draft, user) : null);
-  if (!cfg.ready) throw HttpError.badRequest('The directory integration is not configured or not enabled');
+  if (!cfg.ready) throw HttpError.badRequest('The directory integration is not configured or not enabled', { code: 'directory_off' });
   // Triggering a run performs the same writes as saving the switches, so the
   // person pressing the button is held to the same rights.
   await assertSyncWriteRights(cfg, user);
   if (!cfg.syncEmployees && !cfg.createUsers && !cfg.createPortalUsers) {
-    throw HttpError.badRequest('Nothing to sync — enable employee sync or account provisioning');
+    throw HttpError.badRequest('Nothing to sync — enable employee sync or account provisioning', { code: 'directory_nothing' });
   }
 
   const started = new Date();
@@ -484,7 +486,7 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
     people = entries.map((e) => personFrom(e, cfg));
   } catch (err) {
     await recordRun(started, { ...result, error: ldap.describeError(err) }, actorName);
-    throw HttpError.badRequest(ldap.describeError(err));
+    throw ldap.refusal(err);
   } finally {
     await ldap.close(client);
   }
@@ -493,7 +495,7 @@ async function runSync({ dryRun = false, trigger = 'manual', actorName = null, u
   if (!people.length) {
     const msg = 'The directory returned no people — check the search base and the sync filter';
     await recordRun(started, { ...result, error: msg }, actorName);
-    throw HttpError.badRequest(msg);
+    throw HttpError.badRequest(msg, { code: 'directory_empty' });
   }
 
   // Never adopt a cloud-managed identity implicitly on a reverse sync.

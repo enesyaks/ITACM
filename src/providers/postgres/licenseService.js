@@ -463,7 +463,7 @@ async function assertCanLinkAsset(client, licenseId, { excludeAssetId = null } =
   const used = lic.used_seats + assetCount;
   if (used >= lic.total_seats) {
     throw HttpError.conflict(
-      `${lic.software_name}: no seats left (${used}/${lic.total_seats} used — including linked devices)`
+      `${lic.software_name}: no seats left (${used}/${lic.total_seats} used — including linked devices)`, { code: 'seats_full', value: lic.software_name, used, total: lic.total_seats }
     );
   }
   return lic;
@@ -490,7 +490,7 @@ async function adjustSeats(licenseId, delta) {
     }
     const devices = await linkedDeviceCount(t.query.bind(t), licenseId);
     if (change > 0 && next + devices > lic.total_seats) {
-      throw HttpError.conflict(`${lic.software_name}: no seats left (${lic.used_seats + devices}/${lic.total_seats} used)`);
+      throw HttpError.conflict(`${lic.software_name}: no seats left (${lic.used_seats + devices}/${lic.total_seats} used)`, { code: 'seats_full', value: lic.software_name, used: lic.used_seats + devices, total: lic.total_seats });
     }
 
     await t.query('UPDATE licenses SET used_seats = $2 WHERE id = $1', [licenseId, next]);
@@ -535,7 +535,7 @@ async function assignLicense(licenseId, employeeId, itUser) {
     const consumed = lic.used_seats + assetCnt.rows[0].c;
     if (consumed >= lic.total_seats) {
       throw HttpError.conflict(
-        `${lic.software_name}: no seats left (${consumed}/${lic.total_seats} used — including linked devices)`
+        `${lic.software_name}: no seats left (${consumed}/${lic.total_seats} used — including linked devices)`, { code: 'seats_full', value: lic.software_name, used: consumed, total: lic.total_seats }
       );
     }
 

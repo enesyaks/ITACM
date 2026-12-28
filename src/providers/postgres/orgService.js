@@ -30,7 +30,7 @@ async function requireActiveEmployee(id, run = query) {
 
 async function addDepartment(name, managerEmployeeId = null) {
   const clean = String(name || '').trim().replace(/\s+/g, ' ');
-  if (!clean || clean.length > 60) throw HttpError.badRequest('Department name is required (max 60 chars)');
+  if (!clean || clean.length > 60) throw HttpError.badRequest('Department name is required (max 60 chars)', { code: 'name_required', max: 60 });
   await withTransaction(async (client) => {
     // Serialize name checks, including names that differ only in case.
     await client.query('LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE');
@@ -39,7 +39,7 @@ async function addDepartment(name, managerEmployeeId = null) {
     const { rows } = await run('SELECT name FROM departments');
     const key = (value) => value.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFD').replace(/\u0307/g, '');
     if (rows.some((row) => key(row.name) === key(clean))) {
-      throw HttpError.badRequest(`Department "${clean}" already exists`);
+      throw HttpError.badRequest(`Department "${clean}" already exists`, { code: 'name_exists', value: clean });
     }
     await run('INSERT INTO departments (name, manager_employee_id) VALUES ($1,$2)', [clean, managerEmployeeId || null]);
   });
@@ -55,16 +55,16 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
   const clean = String(name || '').trim();
   await run('LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE');
   const { rows } = await run('SELECT id FROM departments WHERE name = $1 FOR UPDATE', [clean]);
-  if (!rows[0]) throw HttpError.notFound(`Department "${clean}" not found`);
+  if (!rows[0]) throw HttpError.notFound(`Department "${clean}" not found`, { code: 'name_missing', value: clean });
   const deptId = rows[0].id;
 
   // Resolve the reassignment target once — both teams and employees move here.
   const target = String(reassignTo || '').trim();
   let destId = null;
   if (target) {
-    if (target === clean) throw HttpError.badRequest('Pick a different department to move employees to');
+    if (target === clean) throw HttpError.badRequest('Pick a different department to move employees to', { code: 'department_same' });
     const dest = await run('SELECT id FROM departments WHERE name = $1', [target]);
-    if (!dest.rows[0]) throw HttpError.badRequest(`Target department "${target}" not found`);
+    if (!dest.rows[0]) throw HttpError.badRequest(`Target department "${target}" not found`, { code: 'name_missing', value: target });
     destId = dest.rows[0].id;
   }
 
@@ -72,7 +72,7 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
   // move them across so team membership survives; otherwise keep the old guard.
   const teamCount = await run('SELECT COUNT(*)::int AS n FROM teams WHERE department_id = $1', [deptId]);
   if (teamCount.rows[0].n > 0) {
-    if (!destId) throw HttpError.badRequest('Remove or move the teams in this department first');
+    if (!destId) throw HttpError.badRequest('Remove or move the teams in this department first', { code: 'department_has_teams' });
     const teamRows = await run('SELECT id, name FROM teams WHERE department_id = $1', [deptId]);
     for (const tm of teamRows.rows) {
       // Rename any team that would clash with one already in the target
@@ -88,7 +88,7 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
   const empCount = await run('SELECT COUNT(*)::int AS n FROM employees WHERE department = $1', [clean]);
   if (empCount.rows[0].n > 0) {
     if (!destId) {
-      throw HttpError.badRequest(`${empCount.rows[0].n} employee(s) are still in "${clean}" — reassign them first`);
+      throw HttpError.badRequest(`${empCount.rows[0].n} employee(s) are still in "${clean}" — reassign them first`, { code: 'department_in_use', value: clean, count: empCount.rows[0].n });
     }
     await run('UPDATE employees SET department = $2 WHERE department = $1', [clean, target]);
   }
@@ -120,14 +120,14 @@ async function getDepartment(id) {
 
 async function createTeam({ name, departmentId }) {
   const clean = String(name || '').trim();
-  if (!clean || clean.length > 60) throw HttpError.badRequest('Team name is required (max 60 chars)');
+  if (!clean || clean.length > 60) throw HttpError.badRequest('Team name is required (max 60 chars)', { code: 'name_required', max: 60 });
   if (!isUuid(departmentId)) throw HttpError.badRequest('A valid department is required');
   const dept = await query('SELECT 1 FROM departments WHERE id = $1', [departmentId]);
   if (!dept.rows.length) throw HttpError.notFound('Department not found');
   const dup = await query(
     'SELECT 1 FROM teams WHERE department_id = $1 AND lower(name) = lower($2)', [departmentId, clean]
   );
-  if (dup.rows.length) throw HttpError.badRequest(`Team "${clean}" already exists in this department`);
+  if (dup.rows.length) throw HttpError.badRequest(`Team "${clean}" already exists in this department`, { code: 'name_exists', value: clean });
   const { rows } = await query(
     'INSERT INTO teams (name, department_id) VALUES ($1, $2) RETURNING *', [clean, departmentId]
   );
@@ -140,7 +140,7 @@ async function updateTeam(id, { name, leadEmployeeId }) {
   const params = [id];
   if (name !== undefined) {
     const clean = String(name || '').trim();
-    if (!clean || clean.length > 60) throw HttpError.badRequest('Team name is required (max 60 chars)');
+    if (!clean || clean.length > 60) throw HttpError.badRequest('Team name is required (max 60 chars)', { code: 'name_required', max: 60 });
     params.push(clean);
     sets.push(`name = $${params.length}`);
   }

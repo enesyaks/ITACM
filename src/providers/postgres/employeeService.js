@@ -167,7 +167,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
   if (!fullName || !email) throw HttpError.badRequest('fullName and email are required');
   if (!STATUSES.includes(status)) throw HttpError.badRequest('status must be Active or Inactive');
   const normEmail = String(email).trim().toLowerCase();
-  if (!EMAIL_RE.test(normEmail)) throw HttpError.badRequest(`Invalid email "${email}"`);
+  if (!EMAIL_RE.test(normEmail)) throw HttpError.badRequest(`Invalid email "${email}"`, { code: 'email_invalid', value: email });
   let start = null;
   if (startDate != null && startDate !== '') {
     start = String(startDate).slice(0, 10);
@@ -198,7 +198,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
     );
     return mapRow(rows[0]);
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`, { code: 'employee_exists', value: email });
     throw err;
   }
 }
@@ -298,7 +298,7 @@ async function updateEmployee(id, body) {
   if (data.email !== undefined) {
     data.email = String(data.email).trim().toLowerCase();
     if (!EMAIL_RE.test(data.email)) {
-      throw HttpError.badRequest(`Invalid email "${data.email}"`);
+      throw HttpError.badRequest(`Invalid email "${data.email}"`, { code: 'email_invalid', value: data.email });
     }
   }
   if (data.start_date !== undefined) {

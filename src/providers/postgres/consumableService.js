@@ -35,7 +35,7 @@ async function listConsumables({ companyId } = {}) {
 function stockQuantity(value, field) {
   const n = typeof value === 'string' && value.trim() ? Number(value) : value;
   if (!Number.isInteger(n) || n < 0 || n > 2147483647) {
-    throw HttpError.badRequest(field + ' must be a non-negative 32-bit integer');
+    throw HttpError.badRequest(field + ' must be a non-negative 32-bit integer', { code: 'not_negative', field });
   }
   return n;
 }

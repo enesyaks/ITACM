@@ -98,9 +98,9 @@ function approvalUrl(base, request) {
 function cleanAppUrl(raw) {
   const s = String(raw == null ? '' : raw).trim().slice(0, 200);
   if (!s) return '';
-  if (!/^https?:\/\//i.test(s)) throw HttpError.badRequest('App URL must start with http:// or https://');
+  if (!/^https?:\/\//i.test(s)) throw HttpError.badRequest('App URL must start with http:// or https://', { code: 'url_invalid' });
   let u;
-  try { u = new URL(s); } catch { throw HttpError.badRequest('App URL is not a valid URL'); }
+  try { u = new URL(s); } catch { throw HttpError.badRequest('App URL is not a valid URL', { code: 'url_invalid' }); }
   const path = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
   return u.origin + path;
 }
@@ -293,7 +293,7 @@ async function prepareSmtp(smtp) {
     host: smtp.host,
   })) {
     throw HttpError.badRequest(
-      'SMTP password is missing or could not be read — enter the mail password (app-specific for iCloud/Gmail) and Save'
+      'SMTP password is missing or could not be read — enter the mail password (app-specific for iCloud/Gmail) and Save', { code: 'mail_password_missing' }
     );
   }
   const normalized = normalizeSmtpTransport({
@@ -305,7 +305,7 @@ async function prepareSmtp(smtp) {
   });
   if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) &&
       (normalized.host !== cur.smtp.host || normalized.user !== cur.smtp.user)) {
-    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account');
+    throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account', { code: 'secret_again' });
   }
   if (normalized.host) await assertSmtpHostSafe(normalized.host);
   // Keep the stored client secret when the field is blank/masked.
@@ -317,10 +317,10 @@ async function prepareSmtp(smtp) {
     const clientId = String(smtp.oauthClientId || '').trim();
     if (nextOauthSecret && isBlankOrMaskedPass(smtp.oauthClientSecret) &&
         (normalized.host !== cur.smtp.host || tenant !== cur.smtp.oauthTenant || clientId !== cur.smtp.oauthClientId)) {
-      throw HttpError.badRequest('Re-enter the client secret when changing the server or OAuth application');
+      throw HttpError.badRequest('Re-enter the client secret when changing the server or OAuth application', { code: 'secret_again' });
     }
     if (!tenant || !clientId || !nextOauthSecret) {
-      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret');
+      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret', { code: 'oauth_fields' });
     }
   }
   return {
@@ -337,11 +337,29 @@ async function prepareSmtp(smtp) {
   };
 }
 
+/**
+ * An empty server with nothing stored is a mistake, not a setting. Emptying a
+ * stored one turns mail off, and the notification choices the form sends along
+ * can be saved without a server.
+ */
+async function requireMailServer(next, notify) {
+  if (next.host || next.authMethod !== 'password') return;
+  const cur = await getMailConfig();
+  if (cur.smtp.host || ['oauth2_ms', 'oauth2_delegated'].includes(cur.smtp.authMethod)) return;
+  const blank = (v) => !v || (Array.isArray(v) && !v.length);
+  const same = (a, b) => (blank(a) && blank(b)) || JSON.stringify(a) === JSON.stringify(b);
+  const changed = notify && typeof notify === 'object'
+    && Object.keys(notify).some((k) => k !== 'lastRunDate' && !same(notify[k], cur.notify[k]));
+  if (next.user || next.from || !changed) throw HttpError.badRequest('SMTP host is required', { code: 'server_required' });
+}
+
 async function saveMailConfig({ smtp, notify }) {
   const sets = [];
   const params = [];
   if (smtp !== undefined) {
-    params.push(JSON.stringify(await prepareSmtp(smtp)));
+    const next = await prepareSmtp(smtp);
+    await requireMailServer(next, notify);
+    params.push(JSON.stringify(next));
     sets.push(`smtp_json = $${params.length}::jsonb`);
   }
   if (notify !== undefined) {
@@ -356,7 +374,7 @@ async function saveMailConfig({ smtp, notify }) {
     const hrTo = notify.hrTo === undefined ? prevNotify.hrTo : notify.hrTo;
     if (hrTo !== undefined && (!Array.isArray(hrTo) || hrTo.length > 20 ||
         hrTo.some(x => typeof x !== 'string' || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(x.trim())))) {
-      throw HttpError.badRequest('Enter up to 20 valid HR recipient addresses');
+      throw HttpError.badRequest('Enter up to 20 valid HR recipient addresses', { code: 'recipients_invalid', max: 20 });
     }
     params.push(JSON.stringify({
       enabled: !!notify.enabled,
@@ -402,7 +420,7 @@ function buildTransport(smtp, accessToken) {
   const oauth = smtp.authMethod === 'oauth2_ms' || smtp.authMethod === 'oauth2_delegated';
   // OAuth2 defaults host/port to Microsoft's submission endpoint when unset.
   if (oauth && !n.host) { n.host = 'smtp.office365.com'; n.port = 587; n.secure = false; }
-  if (!n.host) throw HttpError.badRequest('SMTP host is required');
+  if (!n.host) throw HttpError.badRequest('SMTP host is required', { code: 'server_required' });
   const port = Number(n.port) || 587;
   const secure = n.secure != null ? !!n.secure : port === 465;
   // XOAUTH2 for Microsoft (basic auth is off there); otherwise user+password.
@@ -436,24 +454,24 @@ function mapSmtpError(err, smtp = {}) {
     || code === 535) {
     return HttpError.badRequest(
       'SMTP authentication failed. For iCloud/Gmail use an app-specific password '
-      + '(not your normal account password), then Save SMTP and try again.'
+      + '(not your normal account password), then Save SMTP and try again.', { code: 'mail_auth_failed' }
     );
   }
   if (/ECONNREFUSED|ETIMEDOUT|ESOCKET|ENOTFOUND|ECONNRESET|connection timed out|Connection timeout/i.test(msg)
     || code === 'ECONNECTION' || code === 'ETIMEDOUT' || code === 'EDNS') {
     if (port === 465 || smtp.secure) {
       return HttpError.badRequest(
-        'Cannot reach SMTP on port 465/TLS. For iCloud use host smtp.mail.me.com, port 587, and leave “TLS (port 465)” unchecked, then Save and retry.'
+        'Cannot reach SMTP on port 465/TLS. For iCloud use host smtp.mail.me.com, port 587, and leave “TLS (port 465)” unchecked, then Save and retry.', { code: 'server_unreachable' }
       );
     }
     return HttpError.badRequest(
-      `Cannot reach SMTP server (${msg.slice(0, 120)}). Check host, port, and TLS (465 = TLS on; iCloud prefers 587 without that checkbox).`
+      `Cannot reach SMTP server (${msg.slice(0, 120)}). Check host, port, and TLS (465 = TLS on; iCloud prefers 587 without that checkbox).`, { code: 'server_unreachable' }
     );
   }
   if (/self[- ]signed|certificate/i.test(msg)) {
-    return HttpError.badRequest('SMTP TLS certificate error — check host/port or use a trusted mail server.');
+    return HttpError.badRequest('SMTP TLS certificate error — check host/port or use a trusted mail server.', { code: 'tls_certificate' });
   }
-  return HttpError.badRequest(`SMTP error: ${msg.slice(0, 180)}`);
+  return HttpError.badRequest(`SMTP error: ${msg.slice(0, 180)}`, { code: 'mail_error', value: msg.slice(0, 180) });
 }
 
 function hasMailTransport(smtp) {
@@ -470,7 +488,7 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
   const { smtp, companyName } = config || await getMailConfig();
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
-  if (!oauth && !delegated && !smtp.host) throw HttpError.badRequest('SMTP host is required — save SMTP settings first');
+  if (!oauth && !delegated && !smtp.host) throw HttpError.badRequest('SMTP host is required — save SMTP settings first', { code: 'server_required' });
   if (smtp.host) await assertSmtpHostSafe(smtp.host);
   let accessToken;
   let txSmtp = smtp;
@@ -482,7 +500,7 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
     txSmtp = { ...smtp, authMethod: 'oauth2_delegated', host: tok.smtpHost, port: tok.smtpPort, secure: false, user: tok.user };
   } else if (oauth) {
     if (!smtp.oauthTenant || !smtp.oauthClientId || !smtp.oauthClientSecret) {
-      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret — set them in Integrations → Email and Save');
+      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret — set them in Integrations → Email and Save', { code: 'oauth_fields' });
     }
     const { getMailToken } = require('../../utils/mailOAuth');
     accessToken = await getMailToken({
@@ -492,11 +510,11 @@ async function transmit({ to, subject, text, html, attachments, replyTo, blindCo
   } else {
     if (smtp.passCorrupt) {
       throw HttpError.badRequest(
-        'SMTP password could not be decrypted (server secret may have changed) — re-enter the mail password in Integrations → Email and Save'
+        'SMTP password could not be decrypted (server secret may have changed) — re-enter the mail password in Integrations → Email and Save', { code: 'mail_password_missing' }
       );
     }
     if (smtp.user && !smtp.pass) {
-      throw HttpError.badRequest('SMTP password is empty — enter your mail password (app-specific for iCloud/Gmail) and Save');
+      throw HttpError.badRequest('SMTP password is empty — enter your mail password (app-specific for iCloud/Gmail) and Save', { code: 'mail_password_missing' });
     }
   }
   const transport = buildTransport(txSmtp, accessToken);
@@ -523,8 +541,8 @@ async function sendTestEmail(to, draft) {
   if (draft !== undefined) config.smtp = materializeSmtp(await prepareSmtp(draft));
   const { notify, smtp, companyName } = config;
   const dest = to || (notify.to && notify.to[0]);
-  if (!dest) throw HttpError.badRequest('Provide a recipient email in Recipients, then try again');
-  if (!hasMailTransport(smtp)) throw HttpError.badRequest('SMTP host is required');
+  if (!dest) throw HttpError.badRequest('Provide a recipient email in Recipients, then try again', { code: 'recipient_required' });
+  if (!hasMailTransport(smtp)) throw HttpError.badRequest('SMTP host is required', { code: 'server_required' });
   const mail = renderEmail({
     companyName,
     eyebrow: 'SMTP configuration',
@@ -752,7 +770,7 @@ async function onboardingRecipients(onboardingId) {
 async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) {
   const { smtp, notify } = await module.exports.getMailConfig();
   if (!hasMailTransport(smtp)) {
-    throw HttpError.badRequest('SMTP host is required — save SMTP settings first');
+    throw HttpError.badRequest('SMTP host is required — save SMTP settings first', { code: 'server_required' });
   }
 
   // Lazy require to avoid circular dependency with onboardingService / handover notify paths.
@@ -778,7 +796,7 @@ async function sendOnboardingWelcomeEmail({ onboardingId, to, extraNote } = {}) 
     throw HttpError.badRequest('Select a registered onboarding recipient');
   }
   const recipient = to.trim().toLowerCase();
-  if (!/^[^<>@,;:\s]+@[^<>@,;:\s]+\.[^<>@,;:\s]+$/.test(recipient)) throw HttpError.badRequest('Enter one recipient');
+  if (!/^[^<>@,;:\s]+@[^<>@,;:\s]+\.[^<>@,;:\s]+$/.test(recipient)) throw HttpError.badRequest('Enter one recipient', { code: 'recipient_required' });
   const appUrl = appBaseUrl(notify);
   const accessInstructions = String(extraNote || '').trim() || DEFAULT_ACCESS;
   const startDate = String(detail.startDate || '').slice(0, 10);

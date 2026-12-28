@@ -272,7 +272,7 @@ async function upsertEmployee(t, body) {
     );
     return rows[0];
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`, { code: 'employee_exists', value: email });
     if (err.code === '23503') throw HttpError.badRequest('The selected manager or company does not exist');
     throw err;
   }

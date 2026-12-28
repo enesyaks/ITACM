@@ -116,12 +116,12 @@ async function resolveValidatedAddrs(hostname, {
   if (!host) throw HttpError.badRequest(`${field} is required`);
   // Local AI (Ollama) may explicitly opt into localhost; other outbound stays blocked.
   if (hostLooksDangerous(host) && !(allowLocalhost && isLocalhostName(host))) {
-    throw HttpError.badRequest(`${field} must not target localhost or internal names`);
+    throw HttpError.badRequest(`${field} must not target localhost or internal names`, { code: 'server_internal', value: host });
   }
   const literal = net.isIP(host);
   if (literal) {
     if (!allowPrivate && isPrivateOrReservedIp(host)) {
-      throw HttpError.badRequest(`${field} must not be a private or reserved IP`);
+      throw HttpError.badRequest(`${field} must not be a private or reserved IP`, { code: 'server_internal', value: host });
     }
     return [{ address: host, family: literal }];
   }
@@ -129,13 +129,13 @@ async function resolveValidatedAddrs(hostname, {
   try {
     addrs = await dns.lookup(host, { all: true, verbatim: true });
   } catch {
-    throw HttpError.badRequest(`Could not resolve ${field} "${host}"`);
+    throw HttpError.badRequest(`Could not resolve ${field} "${host}"`, { code: 'server_unknown', value: host });
   }
-  if (!addrs.length) throw HttpError.badRequest(`Could not resolve ${field} "${host}"`);
+  if (!addrs.length) throw HttpError.badRequest(`Could not resolve ${field} "${host}"`, { code: 'server_unknown', value: host });
   if (!allowPrivate) {
     for (const a of addrs) {
       if (isPrivateOrReservedIp(a.address)) {
-        throw HttpError.badRequest(`${field} resolves to a private or reserved address`);
+        throw HttpError.badRequest(`${field} resolves to a private or reserved address`, { code: 'server_internal', value: host });
       }
     }
   }
