@@ -182,9 +182,11 @@ function createApp() {
 
   // Liveness + DB readiness. Returns 503 when the database can't answer so that
   // Docker/orchestrator healthchecks detect a degraded API (process up, DB down).
+  // Anybody can read this, so the folder and the reason stay in the log.
+  let dataDirProblem = null;
   app.get('/api/health', async (req, res) => {
     const connected = await require('./providers').ping();
-    let dataDir = { path: config.dataDir, writable: false };
+    const dataDir = { writable: false };
     try {
       const fs = require('fs');
       const probe = require('path').join(config.dataDir, '.itacm-health');
@@ -192,8 +194,11 @@ function createApp() {
       fs.writeFileSync(probe, 'ok');
       fs.unlinkSync(probe);
       dataDir.writable = true;
+      dataDirProblem = null;
     } catch (err) {
-      dataDir.error = err.message;
+      // Probed every half minute: log a problem when it appears or changes.
+      if (dataDirProblem !== err.message) console.error('[health] data folder is not writable:', err.message);
+      dataDirProblem = err.message;
     }
     res.status(connected ? 200 : 503).json({
       success: connected,
@@ -232,7 +237,9 @@ function createApp() {
       // Ensure a setup key exists (logged once) before UI loads — never return it here.
       if (!settings.onboarded) await settingsService.ensureSetupToken();
     } catch (err) {
-      configError = 'Database unavailable: ' + err.message;
+      // The message holds the database address, and this answer is public.
+      console.error('[config] settings could not be read:', err.message);
+      configError = 'The server cannot answer right now. Try again shortly.';
     }
     const onboardingVideoUrl = String(process.env.ONBOARDING_VIDEO_URL || '').trim() || null;
     const { roleRequiresMfa } = require('./utils/mfaPolicy');
