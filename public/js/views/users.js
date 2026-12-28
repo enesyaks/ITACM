@@ -1245,7 +1245,7 @@ Views.users = async function (el) {
     } catch (err) { toast(err.message, 'error'); }
   }));
   el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click', () => {
-    confirmModal(t('usr.deleteConfirm').replace('{name}', b.dataset.uname), async () => {
+    confirmModal(t('usr.deleteConfirm').replace('{name}', () => b.dataset.uname), async () => {
       try {
         await api(`/auth/users/${b.dataset.delUser}`, { method: 'DELETE' });
         toast(t('usr.deletedToast'), 'success');

@@ -973,7 +973,7 @@ async function showEmployeeDetail(emp, stacked = false) {
               body: { filename: file.name, mime: file.type || 'application/pdf', base64, employeeName: emp.fullName },
             });
             if(saved?.duplicate)toast(t('storage.duplicate'),'info');
-            else toast(t('doc.uploadedTo').replace('{file}', file.name).replace('{name}', emp.fullName), 'success');
+            else toast(t('doc.uploadedTo').replace('{file}', () => file.name).replace('{name}', () => emp.fullName), 'success');
             showEmployeeDetail(emp);
           } catch (err) { toast(err.message, 'error'); upBtn.disabled = false; }
         });
@@ -994,7 +994,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         const licenses = (await api('/licenses')).filter((l) =>
           l.lifecycle !== 'cancelled' && l.usedSeats < l.totalSeats);
         formModal({
-          title: t('emp.assignSwTitle').replace('{name}', emp.fullName),
+          title: t('emp.assignSwTitle').replace('{name}', () => emp.fullName),
           fields: [{
             name: 'licenseId', label: 'emp.swField', type: 'select', required: true,
             options: [{ value: '', label: t(licenses.length ? 'emp.pickSoftware' : 'emp.noFreeSeats') },
@@ -1008,7 +1008,7 @@ async function showEmployeeDetail(emp, stacked = false) {
             if (r && r.pendingApproval) {
               toast(t('emp.sentForApproval'), 'info');
             } else {
-              toast(t('lic.assignedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
+              toast(t('lic.assignedToast').replace('{name}', () => r.softwareName).replace('{emp}', () => r.employeeName), 'success');
             }
             showEmployeeDetail(emp);
           },
@@ -1019,7 +1019,7 @@ async function showEmployeeDetail(emp, stacked = false) {
       overlay.querySelectorAll('[data-revoke-sw]').forEach((rb) => rb.addEventListener('click', async () => {
         try {
           const r = await api(`/licenses/assignments/${rb.dataset.revokeSw}/revoke`, { method: 'POST' });
-          toast(t('lic.revokedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
+          toast(t('lic.revokedToast').replace('{name}', () => r.softwareName).replace('{emp}', () => r.employeeName), 'success');
           showEmployeeDetail(emp);
         } catch (err) { toast(err.message, 'error'); }
       }));
@@ -1031,7 +1031,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         if(!lines||!overlay.isConnected)return;
         const free = lines.filter(l=>!l.currentEmployeeId && (!l.reservedForEmployeeId || l.reservedForEmployeeId===emp.id));
         formModal({
-          title: t('emp.assignLineTitle').replace('{name}', emp.fullName),
+          title: t('emp.assignLineTitle').replace('{name}', () => emp.fullName),
           fields: [{
             name: 'lineId', label: 'emp.lineField', type: 'select', required: true, full: true,
             options: [{ value: '', label: t(free.length ? 'emp.pickLine' : 'emp.noFreeLines') },
@@ -1044,7 +1044,7 @@ async function showEmployeeDetail(emp, stacked = false) {
           async onSubmit(d) {
             if (!d.lineId) throw new Error(t('emp.errLine'));
             const r = await api(`/lines/${d.lineId}/assign`, { method: 'POST', body: { employeeId: emp.id } });
-            toast(t('lic.assignedToast').replace('{name}', r.phoneNumber).replace('{emp}', r.currentEmployeeName), 'success');
+            toast(t('lic.assignedToast').replace('{name}', () => r.phoneNumber).replace('{emp}', () => r.currentEmployeeName), 'success');
             showEmployeeDetail(emp);
           },
         });
@@ -1055,7 +1055,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         const lineBtn = e.target.closest('[data-return-line]');
         if (lineBtn) {
           const line = lines.find((x) => x.id === lineBtn.dataset.returnLine);
-          confirmModal(t('emp.unassignLineConfirm').replace('{line}', line?.phoneNumber || '').replace('{name}', emp.fullName), async () => {
+          confirmModal(t('emp.unassignLineConfirm').replace('{line}', () => line?.phoneNumber || '').replace('{name}', () => emp.fullName), async () => {
             await api(`/lines/${lineBtn.dataset.returnLine}/unassign`, { method: 'POST' });
             toast(t('emp.lineReturned'), 'success');
             showEmployeeDetail(emp);
@@ -1067,7 +1067,7 @@ async function showEmployeeDetail(emp, stacked = false) {
         const a = assets.find((x) => x.id === assetBtn.dataset.returnAsset);
         if (!a) return;
         formModal({
-          title: `${t('hw.d.returnTitle').replace('{tag}', a.assetTag)} — ${a.brand} ${a.model}`,
+          title: `${t('hw.d.returnTitle').replace('{tag}', () => a.assetTag)} — ${a.brand} ${a.model}`,
           fields: [{
             name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true,
             placeholder: t('emp.returnPh'),
@@ -1075,7 +1075,7 @@ async function showEmployeeDetail(emp, stacked = false) {
           submitLabel: 'hw.d.returnToStock',
           async onSubmit(d) {
             await api(`/assets/${a.id}/return`, { method: 'POST', body: d });
-            toast(t('hw.d.returnedToast').replace('{tag}', a.assetTag), 'success');
+            toast(t('hw.d.returnedToast').replace('{tag}', () => a.assetTag), 'success');
             if (location.hash === '#/employees') Views.employees($('#view'));
             const fresh = await api(`/employees/${emp.id}`).catch(() => emp);
             showEmployeeDetail(fresh);

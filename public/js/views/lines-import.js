@@ -422,7 +422,7 @@ Views.stockcount = async function (el, params = {}) {
       submitLabel: 'stock.startCount',
       async onSubmit(d) {
         const c = await api('/counts', { method: 'POST', body: { name: d.name, companyId:d.companyId||null, location: d.location || null } });
-        toast(t('stock.startedToast').replace('{name}', c.name), 'success');
+        toast(t('stock.startedToast').replace('{name}', () => c.name), 'success');
         Views.stockcount(el, { open: c.id });
       },
     }));

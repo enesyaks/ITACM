@@ -361,7 +361,7 @@ Views.licenses = async function (el,params={}) {
           overlay.querySelectorAll('[data-revoke-lic]').forEach((rb) => rb.addEventListener('click', async () => {
             try {
               const r = await api(`/licenses/assignments/${rb.dataset.revokeLic}/revoke`, { method: 'POST' });
-              toast(t('lic.revokedToast').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
+              toast(t('lic.revokedToast').replace('{name}', () => r.softwareName).replace('{emp}', () => r.employeeName), 'success');
               closeModal();
               Views.licenses(el);
             } catch (err) { toast(err.message, 'error'); }

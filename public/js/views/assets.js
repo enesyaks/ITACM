@@ -676,12 +676,12 @@ Views.assets = async function (el, params = {}) {
     if (b.dataset.return) {
       const x = byId(b.dataset.return);
       formModal({
-        title: t('hw.d.returnTitle').replace('{tag}', x.assetTag),
+        title: t('hw.d.returnTitle').replace('{tag}', () => x.assetTag),
         fields: [{ name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true }],
         submitLabel: 'hw.d.returnToStock',
         async onSubmit(d) {
           await api(`/assets/${x.id}/return`, { method: 'POST', body: d });
-          toast(t('hw.d.returnedToast').replace('{tag}', x.assetTag), 'success');
+          toast(t('hw.d.returnedToast').replace('{tag}', () => x.assetTag), 'success');
           rerender({});
         },
       });
@@ -689,7 +689,7 @@ Views.assets = async function (el, params = {}) {
     if (b.dataset.repair) {
       const x = byId(b.dataset.repair);
       formModal({
-        title: t('asset.repairTitle').replace('{tag}', x.assetTag),
+        title: t('asset.repairTitle').replace('{tag}', () => x.assetTag),
         // Cost is intentionally NOT collected here — the repair bill is only known
         // later. It is entered when the repair is closed (Maintenance → Close).
         fields: [
@@ -699,7 +699,7 @@ Views.assets = async function (el, params = {}) {
         submitLabel: 'network.bulkRepair',
         async onSubmit(d) {
           await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } });
-          toast(t('asset.sentToRepair').replace('{tag}', x.assetTag), 'success');
+          toast(t('asset.sentToRepair').replace('{tag}', () => x.assetTag), 'success');
           rerender({});
         },
       });
@@ -1249,7 +1249,7 @@ async function assetForm(asset, done) {
           <input id="af-rack-text" class="${cur && !inList ? '' : 'hidden'}" style="margin-top:6px"
             placeholder="${esc(t('asset.f.newCabinetPh'))}" value="${inList ? '' : esc(cur)}">
           ${known.length
-            ? `<div class="cell-sub" style="margin-top:6px">${esc(t('asset.cabinetCount').replace('{n}', known.length).replace('{loc}', loc))}</div>`
+            ? `<div class="cell-sub" style="margin-top:6px">${esc(t('asset.cabinetCount').replace('{n}', known.length).replace('{loc}', () => loc))}</div>`
             : `<div class="cell-sub" style="margin-top:6px">${esc(t('asset.noCabinetsYet'))}</div>`}`;
 
         const sel = $('#af-rack', overlay);
@@ -1523,7 +1523,7 @@ async function assetForm(asset, done) {
           return;
         }
         if (loc && !candidates.length) {
-          box.innerHTML = `<div class="af-parent-empty">${esc(t('asset.noInfraAt').replace('{loc}', loc))}</div>`;
+          box.innerHTML = `<div class="af-parent-empty">${esc(t('asset.noInfraAt').replace('{loc}', () => loc))}</div>`;
           return;
         }
         if (!candidates.length) {
@@ -1705,7 +1705,7 @@ async function assetForm(asset, done) {
           // (reports filter on these fields).
           for (const k of ['cpu', 'ram', 'storage']) {
             if (allowed.includes(k) && !body.specs[k]) {
-              throw new Error(t('asset.errSpec').replace('{spec}', k.toUpperCase()).replace('{category}', state.category));
+              throw new Error(t('asset.errSpec').replace('{spec}', k.toUpperCase()).replace('{category}', () => state.category));
             }
           }
           let created;
@@ -1732,8 +1732,8 @@ async function assetForm(asset, done) {
             isEdit
               ? t('asset.updated')
               : (infraMode
-                ? t('asset.deviceCreated').replace('{tag}', created.assetTag)
-                : t('asset.created').replace('{tag}', created.assetTag)),
+                ? t('asset.deviceCreated').replace('{tag}', () => created.assetTag)
+                : t('asset.created').replace('{tag}', () => created.assetTag)),
             'success'
           );
           closeModal();
@@ -2146,7 +2146,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
       }));
       const adRepair = $('#dv-repair', overlay);
       if (adRepair) adRepair.addEventListener('click', () => formModal({
-        title: t('asset.repairTitle').replace('{tag}', x.assetTag),
+        title: t('asset.repairTitle').replace('{tag}', () => x.assetTag),
         // Cost is entered later when the repair is closed (it isn't known yet).
         fields: [
           { name: 'serviceCompany', label: t('qs.serviceCompany') + ' *', required: true },
@@ -2155,7 +2155,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
         submitLabel: 'network.bulkRepair',
         async onSubmit(d) {
           await api('/maintenance', { method: 'POST', body: { ...d, assetId: x.id } });
-          toast(t('asset.sentToRepair').replace('{tag}', x.assetTag), 'success');
+          toast(t('asset.sentToRepair').replace('{tag}', () => x.assetTag), 'success');
           refresh();
           showAssetDetail(id, onChange);
         },

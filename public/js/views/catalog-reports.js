@@ -501,7 +501,7 @@ Views.catalog = async function (el) {
       async onSubmit(d2) {
         const r = await api('/catalog/departments', { method: 'POST', body: { name: d2.name } });
         AppConfig.departments = r;
-        toast(t('cat.itemAdded').replace('{name}', d2.name), 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -512,7 +512,7 @@ Views.catalog = async function (el) {
       async onSubmit(d2) {
         const r = await api('/catalog/provider-categories', { method: 'POST', body: { name: d2.name } });
         AppConfig.providerCategories = r;
-        toast(t('cat.itemAdded').replace('{name}', d2.name), 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -523,7 +523,7 @@ Views.catalog = async function (el) {
       async onSubmit(d2) {
         const r = await api('/catalog/contract-categories', { method: 'POST', body: { name: d2.name } });
         AppConfig.contractCategories = r;
-        toast(t('cat.itemAdded').replace('{name}', d2.name), 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -537,7 +537,7 @@ Views.catalog = async function (el) {
       async onSubmit(d2) {
         const r = await api('/catalog/locations', { method: 'POST', body: { name: d2.name } });
         AppConfig.locations = r.locations;
-        toast(t('cat.itemAdded').replace('{name}', d2.name), 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -632,7 +632,7 @@ Views.catalog = async function (el) {
       } else if (b.dataset.setdef) {
         const r = await api('/catalog/locations/default', { method: 'PUT', body: { name: b.dataset.setdef } });
         AppConfig.defaultLocation = r.defaultLocation;
-        toast(t('cat.defaultSet').replace('{name}', b.dataset.setdef), 'success');
+        toast(t('cat.defaultSet').replace('{name}', () => b.dataset.setdef), 'success');
         Views.catalog(el);
       } else if (b.dataset.cleardef) {
         const r = await api('/catalog/locations/default', { method: 'PUT', body: { name: null } });
@@ -673,12 +673,12 @@ Views.catalog = async function (el) {
       } else if (b.dataset.delpcat) {
         const r = await api('/catalog/provider-categories/' + encodeURIComponent(b.dataset.delpcat), { method: 'DELETE' });
         AppConfig.providerCategories = r;
-        toast(t('cat.itemRemoved').replace('{name}', b.dataset.delpcat), 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delpcat), 'success');
         Views.catalog(el);
       } else if (b.dataset.delccat) {
         const r = await api('/catalog/contract-categories/' + encodeURIComponent(b.dataset.delccat), { method: 'DELETE' });
         AppConfig.contractCategories = r;
-        toast(t('cat.itemRemoved').replace('{name}', b.dataset.delccat), 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delccat), 'success');
         Views.catalog(el);
       } else if (b.dataset.addspec) {
         const type = b.dataset.addspec;
@@ -690,21 +690,21 @@ Views.catalog = async function (el) {
           async onSubmit(d2) {
             const r = await api('/catalog/specs', { method: 'POST', body: { type, value: d2.value } });
             AppConfig.specOptions = r;
-            toast(t('cat.itemAdded').replace('{name}', d2.value), 'success');
+            toast(t('cat.itemAdded').replace('{name}', () => d2.value), 'success');
             Views.catalog(el);
           },
         });
       } else if (b.dataset.delspec) {
         const r = await api(`/catalog/specs/${b.dataset.delspec}/${encodeURIComponent(b.dataset.val)}`, { method: 'DELETE' });
         AppConfig.specOptions = r;
-        toast(t('cat.itemRemoved').replace('{name}', b.dataset.val), 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.val), 'success');
         Views.catalog(el);
       } else if (b.dataset.delloc) {
-        confirmModal(t('cat.locDeleteConfirm').replace('{name}', b.dataset.delloc), async () => {
+        confirmModal(t('cat.locDeleteConfirm').replace('{name}', () => b.dataset.delloc), async () => {
           const r = await api('/catalog/locations/' + encodeURIComponent(b.dataset.delloc), { method: 'DELETE' });
           AppConfig.locations = r.locations;
           AppConfig.defaultLocation = r.defaultLocation;
-          toast(t('cat.itemRemoved').replace('{name}', b.dataset.delloc), 'success');
+          toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delloc), 'success');
           Views.catalog(el);
         });
       }
@@ -779,7 +779,7 @@ async function showMaintNotes(log, onDone) {
         if (!note) return toast(t('mnt.noteFirst'), 'error');
         try {
           const r = await api(`/maintenance/${log.id}/note`, { method: 'POST', body: { note } });
-          toast(t('mnt.noteAdded').replace('{tag}', log.assetTag), 'success');
+          toast(t('mnt.noteAdded').replace('{tag}', () => log.assetTag), 'success');
           log.progressNotes = [...notes, r.entry];
           showMaintNotes(log, onDone); // reopen with the new note visible
           if (onDone) onDone();
@@ -802,7 +802,7 @@ async function showMaintNotes(log, onDone) {
           await api(`/maintenance/${log.id}/documents`, {
             method: 'POST', body: { filename: file.name, mime: file.type || 'application/pdf', base64 },
           });
-          toast(t('doc.uploadedTo').replace('{file}', file.name).replace('{name}', log.assetTag), 'success');
+          toast(t('doc.uploadedTo').replace('{file}', () => file.name).replace('{name}', () => log.assetTag), 'success');
           showMaintNotes(log, onDone); // reopen with the document listed
           if (onDone) onDone();
         } catch (err) { toast(err.message, 'error'); upBtn.disabled = false; }
