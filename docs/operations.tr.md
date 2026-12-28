@@ -73,7 +73,7 @@ npm run change-db-password
 # parolayı sıfırla (ilk girişte değiştirmeye zorlar, tüm oturumları iptal eder)
 docker compose exec api npm run reset-password -- owner@example.com
 
-# MFA'yı da temizle — authenticator'ını kaybeden Owner için (ilk girişte yeniden kaydeder)
+# iki adımlı doğrulamayı da temizle — uygulamasını kaybeden herkes için (Owner ilk girişte yeniden kurar)
 docker compose exec api npm run reset-password -- owner@example.com --clear-mfa
 
 # üretilen yerine belirli bir parola koy
@@ -81,7 +81,7 @@ docker compose exec api npm run reset-password -- owner@example.com --password '
 ```
 
 > [!IMPORTANT]
-> **Doğrulama anahtarları ve `JWT_SECRET`.** İki adımlı doğrulama anahtarları `JWT_SECRET` değerinden türetilen bir anahtarla şifrelenir. Bu değer değişir ya da kaybolursa uygulamadaki kodlar çalışmaz, giriş ekranı nedenini yazar. Parolalar etkilenmez. Yedek kodla girip iki adımlı doğrulamayı yeniden kurun; yedek kodu olmayan Owner için yukarıdaki `--clear-mfa` komutunu kullanın.
+> **Doğrulama anahtarları ve `JWT_SECRET`.** İki adımlı doğrulama anahtarları `JWT_SECRET` değerinden türetilen bir anahtarla şifrelenir. Bu değer değişir ya da kaybolursa uygulamadaki kodlar çalışmaz, giriş ekranı nedenini yazar. Parolalar etkilenmez. Bu, yalnız Owner'ı değil iki adımlı doğrulaması açık **herkesi** etkiler. Yedek kodla girip iki adımlı doğrulamayı yeniden kurun. Yedek kodu olmayan her hesap için yukarıdaki `--clear-mfa` komutunu o kişinin e-postasıyla çalıştırın. Komut parolayı da sıfırlar ve kapalı hesabı yeniden açar.
 >
 > **Bu sürümden önce alınan yedekler bu anahtarları hâlâ düz metin taşır.** Gerekmeyen eski yedekleri yerelde ve uzakta silin. Başkasının eline geçmiş olabilecek bir yedek varsa içindeki hesaplarda iki adımlı doğrulamayı yeniden kurun.
 

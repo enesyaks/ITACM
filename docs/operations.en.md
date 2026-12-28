@@ -171,7 +171,7 @@ There is **no network "forgot password" endpoint** — by design, so no one can 
 # reset the password (forces a change on next login, revokes all sessions)
 docker compose exec api npm run reset-password -- owner@example.com
 
-# also clear MFA — for an Owner who lost their authenticator (they re-enrol on next login)
+# also clear two-step verification — for anyone who lost their authenticator (an Owner sets it up again at next login)
 docker compose exec api npm run reset-password -- owner@example.com --clear-mfa
 
 # set a specific password instead of a generated one
@@ -179,7 +179,7 @@ docker compose exec api npm run reset-password -- owner@example.com --password '
 ```
 
 > [!IMPORTANT]
-> **Authenticator keys and `JWT_SECRET`.** Two-step verification keys are encrypted with a key derived from `JWT_SECRET`. If that value changes or is lost, codes from the app stop working and the sign-in screen says why. Passwords are not affected. Sign in with a backup code and set up two-step verification again; an Owner without a backup code uses the `--clear-mfa` command above.
+> **Authenticator keys and `JWT_SECRET`.** Two-step verification keys are encrypted with a key derived from `JWT_SECRET`. If that value changes or is lost, codes from the app stop working and the sign-in screen says why. Passwords are not affected. This affects **everyone** who uses two-step verification, not only Owners. Sign in with a backup code and set up two-step verification again. For any account without a backup code, run the `--clear-mfa` command above with that person's email. The command also resets the password and re-enables a disabled account.
 >
 > **Backups made before this version still hold these keys as plain text.** Delete old backups you no longer need, local and remote. If one may have been seen by others, set up two-step verification again for the accounts in it.
 
