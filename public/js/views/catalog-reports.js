@@ -649,26 +649,19 @@ Views.catalog = async function (el) {
         } catch { /* fall through — backend still guards */ }
         const others = departments.filter((d) => d !== name);
         if (empTotal && !others.length) return toast(t('dept.moveFirst'), 'error');
-        formModal({
-          title: 'catalog.delDeptTitle',
-          submitLabel: 'common.delete',
-          fields: [
-            { type: 'html', full: true, html: `<p class="cell-sub">${esc((t('catalog.delDeptConfirm') || 'Delete department “{name}”?').replace('{name}', name))}</p>` },
-            ...(empTotal > 0 ? [
-              { type: 'html', full: true, html: `<div class="notice notice-amber">${esc((t('catalog.delDeptEmp') || '{n} employee(s) are in this department — choose where to move them.').replace('{n}', empTotal))}</div>` },
-              { name: 'reassignTo', label: t('catalog.delDeptMoveTo'), type: 'select', required: true, options: others.map((d) => ({ value: d, label: d })) },
-            ] : []),
-          ],
-          async onSubmit(d) {
-            const r = await api('/catalog/departments/' + encodeURIComponent(name), {
-              method: 'DELETE',
-              body: empTotal > 0 ? { reassignTo: d.reassignTo } : undefined,
-            });
-            AppConfig.departments = r;
-            toast(t('cat.deptRemoved').replace('{name}', name), 'success');
-            Views.catalog(el);
-          },
+        const left = await confirmAction('dept', {
+          name, sub: empTotal ? t('cf.dept.s').replace('{n}', empTotal) : '',
+          ...(empTotal ? { select: { label: t('catalog.delDeptMoveTo'), options: others.map((d) => ({ value: d, label: d })) } }
+            : { show: [2], undo: 'cf.location.u' }),
+          refresh: () => Views.catalog(el),
+          run: (reassignTo) => api('/catalog/departments/' + encodeURIComponent(name), {
+            method: 'DELETE', body: empTotal ? { reassignTo } : undefined,
+          }),
         });
+        if (!left) return;
+        AppConfig.departments = left;
+        toast(t('cat.deptRemoved').replace('{name}', name), 'success');
+        Views.catalog(el);
         return;
       } else if (b.dataset.delpcat) {
         const r = await api('/catalog/provider-categories/' + encodeURIComponent(b.dataset.delpcat), { method: 'DELETE' });
@@ -700,13 +693,13 @@ Views.catalog = async function (el) {
         toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.val), 'success');
         Views.catalog(el);
       } else if (b.dataset.delloc) {
-        confirmModal(t('cat.locDeleteConfirm').replace('{name}', () => b.dataset.delloc), async () => {
-          const r = await api('/catalog/locations/' + encodeURIComponent(b.dataset.delloc), { method: 'DELETE' });
-          AppConfig.locations = r.locations;
-          AppConfig.defaultLocation = r.defaultLocation;
-          toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delloc), 'success');
-          Views.catalog(el);
-        });
+        const r = await confirmAction('location', { name: b.dataset.delloc, refresh: () => Views.catalog(el),
+          run: () => api('/catalog/locations/' + encodeURIComponent(b.dataset.delloc), { method: 'DELETE' }) });
+        if (!r) return;
+        AppConfig.locations = r.locations;
+        AppConfig.defaultLocation = r.defaultLocation;
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delloc), 'success');
+        Views.catalog(el);
       }
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -815,13 +808,14 @@ async function showMaintNotes(log, onDone) {
       }));
       overlay.querySelectorAll('[data-mdoc-dl]').forEach((b) =>
         b.addEventListener('click', () => downloadAuthed(`/api/maintenance/documents/${b.dataset.mdocDl}/download`)));
-      overlay.querySelectorAll('[data-mdoc-del]').forEach((b) => b.addEventListener('click', () => {
-        confirmModal(t('doc.deleteForever'), async () => {
-          await api('/maintenance/documents/' + b.dataset.mdocDel, { method: 'DELETE' });
+      overlay.querySelectorAll('[data-mdoc-del]').forEach((b) => b.addEventListener('click', async () => {
+        const d = docs.find((x) => x.id === b.dataset.mdocDel);
+        const reload = () => { showMaintNotes(log, onDone); if (onDone) onDone(); };
+        if (await confirmAction('doc', { name: d.filename, sub: [log.assetTag, fmtDate(d.createdAt)], refresh: reload,
+          run: () => api('/maintenance/documents/' + d.id, { method: 'DELETE' }) })) {
           toast(t('doc.deleted'), 'success');
-          showMaintNotes(log, onDone);
-          if (onDone) onDone();
-        });
+          reload();
+        }
       }));
     },
   });
@@ -969,22 +963,12 @@ function bindCompanyCard(el, companies) {
         Views.catalog(el);
       } else if (b.dataset.coDel) {
         const c = byId(b.dataset.coDel);
-        formModal({
-          title: 'co.delTitle',
-          submitLabel: 'common.delete',
-          fields: [{
-            type: 'html', full: true,
-            html: `<p class="cell-sub">${esc(t('co.delConfirm').replace('{name}', c?.name || ''))}</p>`,
-          }],
-          async onSubmit() {
-            // The server refuses while the company still owns anything — that
-            // message is the useful one, so let it through unchanged.
-            await api('/companies/' + encodeURIComponent(c.id), { method: 'DELETE' });
-            Companies.invalidate();
-            toast(t('co.deleted').replace('{name}', c.name), 'success');
-            Views.catalog(el);
-          },
-        });
+        // The server refuses while the company still owns anything; its reason is shown in the window.
+        if (!await confirmAction('company', { name: c.name, refresh: () => Views.catalog(el),
+          run: () => api('/companies/' + encodeURIComponent(c.id), { method: 'DELETE' }) })) return;
+        Companies.invalidate();
+        toast(t('co.deleted').replace('{name}', c.name), 'success');
+        Views.catalog(el);
       }
     } catch (err) { toast(err.message, 'error'); }
   });

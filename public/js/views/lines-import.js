@@ -256,15 +256,18 @@ Views.stockcount = async function (el, params = {}) {
         if (currentOpen === id) renderActive(id);
       });
     });
-    $('#sc-close', active).addEventListener('click', () => confirmModal(
-      t('stock.closeConfirm'),
-      async () => {
-        if(pending(id).length)return toast(t('v18.queued'),'error');
-        const closed = await api(`/counts/${id}/close`, { method: 'POST' });
-        toast(t('stock.countClosed'), 'success');
-        Views.stockcount(el, {});
-        showCountResult(closed);
-      }));
+    $('#sc-close', active).addEventListener('click', async () => {
+      const closed = await confirmAction('count', { name: c.name, sub: c.location || t('stock.allLocations'),
+        rows: [[t('stock.colScans'), String(c.scans.length)]], refresh: () => Views.stockcount(el, {}),
+        run: () => {
+          if(pending(id).length) throw Error(t('v18.queued'));
+          return api(`/counts/${id}/close`, { method: 'POST' });
+        } });
+      if (!closed) return;
+      toast(t('stock.countClosed'), 'success');
+      Views.stockcount(el, {});
+      showCountResult(closed);
+    });
   }
 
   function showCountResult(c) {
@@ -664,14 +667,15 @@ Views.lines = async function(el, params={}) {
     ],
     async onSubmit(d) {
       if(d.removePuk)d.puk=null;
-      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !await askConfirm(t('lines.cancelWarning'))) {
-        throw Error(t('common.cancel'));
-      }
       delete d.removePuk;
       if(line) for(const key of ['operator','plan','notes','commitmentEnd','simSerial','monthlyCost','companyId']){
         if(Object.hasOwn(d,key) && d[key]===undefined)d[key]=null;
       }
-      if (line) await api(`/lines/${line.id}`, { method: 'PUT', body: d });
+      const save = () => api(`/lines/${line.id}`, { method: 'PUT', body: d });
+      if (line && line.status!=='Cancelled' && d.status==='Cancelled') {
+        if (!await confirmAction('lineCancel', { name: fmtPhone(line.phoneNumber), sub: [line.operator, employee(line)],
+          show: employee(line) ? [1, 2] : [2], undo: employee(line) ? '' : 'cf.u.change', refresh, run: save })) return false;
+      } else if (line) await save();
       else await api('/lines', { method: 'POST', body: d });
       toast(line ? t('lines.updated') : t('lines.registered'), 'success');
       refresh();
@@ -679,11 +683,16 @@ Views.lines = async function(el, params={}) {
   });
 
   function change(l,action) {
-    const back=action==='unassign',move=action==='transfer';
-    const title=back?t('lines.takeBack'):move?t('emp.offboardTransfer'):t('lines.assignBtn');
+    const move=action==='transfer';
+    if(action==='unassign') return confirmAction('lineBack',{name:fmtPhone(l.phoneNumber),sub:[l.operator,employee(l)],refresh,
+      run:()=>api('/lines/'+l.id+'/unassign',{method:'POST',body:{fromEmployeeId:l.currentEmployeeId}})}).then(done=>{
+      if(!done)return;
+      closeModal(true);toast(t('lines.updated'),'success');refresh();
+    });
+    const title=move?t('emp.offboardTransfer'):t('lines.assignBtn');
     formModal({title: title+' · '+fmtPhone(l.phoneNumber),submitLabel:t('common.confirm'),
       fields:[...(employee(l)?[{type:'html',full:true,html:`<b>${esc(employee(l))}</b> · ${esc(l.department||'')}`}]:[]),
-        ...(!back?[{name:'employeeId',type:'employeeSearch',full:true,required:true,label:t('hr.employee'),excludeIds:[l.currentEmployeeId]}]:[])],
+        {name:'employeeId',type:'employeeSearch',full:true,required:true,label:t('hr.employee'),excludeIds:[l.currentEmployeeId]}],
       async onSubmit(d) {
         await api('/lines/'+l.id+'/'+action,{method:'POST',body:{employeeId:d.employeeId,fromEmployeeId:l.currentEmployeeId}});
         toast(t('lines.updated'),'success');refresh();

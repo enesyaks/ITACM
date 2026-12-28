@@ -56,6 +56,21 @@ function fmtMoney(amount, currency) {
   }
 }
 
+/**
+ * [label, amount] of an approval request, or null when it has none. A purchase
+ * keeps its currency with the chosen quote. Records from before the currency
+ * was stored show the bare number: guessing one could mislead the approver.
+ */
+function requestAmount(payload) {
+  const { amount, currency, snapshot } = payload || {};
+  if (amount == null || amount === '') return null;
+  const code = snapshot?.currency || currency;
+  const label = t('mtk.amount');
+  return code
+    ? [label.replace('₺', code), fmtMoney(amount, code)]
+    : [label.replace(/\s*\(₺\)/, ''), Number(amount).toLocaleString(moneyLocale(), { maximumFractionDigits: 2 })];
+}
+
 /** Short symbol/example for placeholders (e.g. sale price). */
 function moneyExample(sample = 1500) {
   return fmtMoney(sample, appCurrency());

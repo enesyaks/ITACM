@@ -13,7 +13,7 @@ Views.security=async function(el){
   };
   const date=v=>v?esc(fmtDateTime(v)):'—';
   const icon=k=>'<span class="ms" aria-hidden="true">'+k+'</span>';
-  let tab='sessions',page=1,seq=0,timer;
+  let tab='sessions',page=1,seq=0,timer,items=[];
   el.innerHTML=`<section class="sec19">
     <header><div>${icon('shield')}<div><h2>${esc(t('nav.security'))}</h2><small data-time></small></div></div>
       <button class="btn btn-outline" data-refresh>${icon('refresh')}${t('common.refresh')}</button></header>
@@ -32,10 +32,10 @@ Views.security=async function(el){
     const badge=(x,warn)=>`<span class="sec-tag ${warn?'warn':''}">${text(x)}</span>`;
     const identity=cell(text(r.username||r.email||r.ip),text(r.username?r.email:r.email?r.ip:'IP'));
     let content;
-    if(tab==='sessions')content=identity+cell(text(r.ip),text(r.role))+cell(date(r.at),t('lic.colExpires')+' · '+date(r.expires));
+    if(tab==='sessions')content=identity+cell(text(r.ip),text(roleLabel(r.role)))+cell(date(r.at),t('lic.colExpires')+' · '+date(r.expires));
     if(tab==='failures')content=identity+cell(text(reasons[r.reason]||r.reason),text(r.method))+cell(date(r.at),'');
     if(tab==='signals')content=identity+cell(text(reasons[r.kind]),date(r.at))+badge(r.hits+' '+(r.kind==='parallel'?'IP':r.kind==='spread'?t('v120.accounts'):t('live.attempts')),true);
-    if(tab==='mfa')content=identity+cell(text(r.role),text(r.locked?reasons.locked:r.status))+badge(r.enabled?t('v120.mfa.on'):t('v120.mfa.off'),!r.enabled);
+    if(tab==='mfa')content=identity+cell(text(roleLabel(r.role)),text(r.locked?reasons.locked:r.status))+badge(r.enabled?t('v120.mfa.on'):t('v120.mfa.off'),!r.enabled);
     return `<div class="sec-row">${content}${manage20(r,tab)}${r.agent?`<details><summary>${t('v120.browser.details')}</summary>${text(r.agent)}</details>`:''}</div>`;
   }
   async function load(){
@@ -64,6 +64,7 @@ Views.security=async function(el){
         btn.querySelector('strong').textContent=k==='mfa'?d.mfa+' / '+d.accounts:d[k];
         btn.querySelector('small').textContent=notes[k];
       }
+      items=d.items;
       list.innerHTML=d.items.map(row).join('')||`<p class="sec-empty">${icon('fact_check')}${t('ops.noMatch')}</p>`;
       get('footer').hidden=!d.total;
       get('footer small').textContent=((page-1)*25+1)+'–'+Math.min(page*25,d.total)+' / '+d.total;
@@ -78,10 +79,22 @@ Views.security=async function(el){
   get('[data-next]').onclick=()=>{page++;load();};
   list.onclick=async e=>{
     const b=e.target.closest('[data-command]');
-    if(!b||!await askConfirm(b.dataset.email,{title:b.textContent,okText:b.textContent,danger:b.dataset.command!=='unlock'}))return;
-    b.disabled=true;
-    if(await post20({action:b.dataset.command,id:b.dataset.id},'/dashboard/security'))await load();
-    b.disabled=false;
+    if(!b)return;
+    const {command,id}=b.dataset,body={action:command,id};
+    // Unlocking only gives access back, so it does not ask.
+    if(command==='unlock'){
+      b.disabled=true;
+      if(await post20(body,'/dashboard/security'))await load();
+      b.disabled=false;
+      return;
+    }
+    const r=items.find(x=>String(x.id)===id);
+    if(await confirmAction({end:'end',all:'endAll',lock:'lock'}[command],{name:r.username||r.email,
+      sub:[r.username&&r.email,...(command==='end'?[r.ip,r.at&&fmtDateTime(r.at)]:[])],refresh:load,
+      run:()=>api('/dashboard/security',{method:'POST',body})})){
+      toast(t('common.save')+' ✓','success');
+      await load();
+    }
   };
   get('[data-refresh]').onclick=load;
   await load();

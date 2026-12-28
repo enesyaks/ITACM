@@ -243,13 +243,20 @@ Views.hr = async function (el) {
         <button class="btn btn-primary btn-sm" data-review="approved" data-id="${esc(a.id)}">${esc(t('hr.approve'))}</button>
       </div>`).join('')}</section>`);
     el.querySelectorAll('[data-review]').forEach(btn => btn.onclick = async () => {
-      const note = btn.dataset.review === 'rejected' ? await askReason() : '';
-      if (note === null) return;
       const line = btn.closest('.hr-verdict');
+      const url = '/me/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide';
+      if (btn.dataset.review === 'rejected') {
+        const done = await confirmDecision(assigned.find(a => a.id === btn.dataset.id), 'rejected', {
+          refresh: () => Views.hr(el),
+          run: note => api(url, {method:'POST', body:{decision:'rejected',note}}),
+        });
+        if (done) line.textContent = t('ch.status.rejected');
+        return;
+      }
       line.querySelectorAll('button').forEach(b => b.disabled = true);
       try {
-        await api('/me/approvals/' + encodeURIComponent(btn.dataset.id) + '/decide', {method:'POST', body:{decision:btn.dataset.review,note}});
-        line.textContent = t('ch.status.' + btn.dataset.review);
+        await api(url, {method:'POST', body:{decision:'approved',note:''}});
+        line.textContent = t('ch.status.approved');
       } catch (err) {
         line.querySelectorAll('button').forEach(b => b.disabled = false);
         toast(approvalErrorText(err), 'error');
@@ -447,12 +454,11 @@ Views.hr = async function (el) {
         err.scrollIntoView({ block: 'nearest' });
         return;
       }
-      if (!await askPastStart(start.value)) return;
       onSubmit.disabled = true;
       const onLabel = onSubmit.innerHTML;
       onSubmit.innerHTML = '<span class="btn-spin"></span>' + esc(t('common.sending'));
       try {
-        await api('/hr/onboard-requests', {
+        const sent = await askPastStart(start.value, name.value.trim(), () => api('/hr/onboard-requests', {
           method: 'POST',
           body: {
             fullName: el.querySelector('#hr-on-name').value,
@@ -466,7 +472,12 @@ Views.hr = async function (el) {
             notes: el.querySelector('#hr-on-notes').value,
             items,
           },
-        });
+        }));
+        if (sent === false) {
+          onSubmit.disabled = false;
+          onSubmit.innerHTML = onLabel;
+          return;
+        }
         toast(t('hr.onboardOk'), 'success');
         if(generation===el.dataset.navGen) Views.hr(el).catch(err=>toast(err.message,'error'));
       } catch (e) {

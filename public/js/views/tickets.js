@@ -61,21 +61,26 @@ function ticketApprovalSummary(ticket) {
     </span></span>`;
 }
 
-/** What an approver is about to agree to; shared by the ticket detail and the portal. */
-function confirmApproval(a, onYes) {
-  const amount = a.payload && a.payload.amount;
+/** Approve or reject a request: what it is, and for a refusal why. Shared by every screen that decides. */
+function confirmDecision(a, decision, opts) {
+  const { due, requested } = a.payload || {};
   const steps = Array.isArray(a.levels) ? a.levels.length : 0;
+  const loan = a.type === 'loan_extension';
+  const rejected = decision === 'rejected';
+  const id = rejected ? (loan ? 'denyLoan' : 'reject')
+    : { purchase_request: 'purchase', asset_scrap: 'scrap', asset_sale: 'sale', loan_extension: 'loan' }[a.type] || 'request';
   const kind = { asset_scrap: 'lc.scrap', asset_sale: 'lc.sale', purchase_request: 'ws.purchase', loan_extension: 'lc.extension' }[a.type];
-  const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
-  confirmModal(t('mtk.apConfirm'), onYes, {
-    title: t('mtk.apGeneric'), okText: t('ch.approve'), danger: false, stack: true,
-    html: `<p style="margin:0 0 12px"><strong>${esc(a.summary || a.resourceRef || '')}</strong></p>
-      <div class="form-grid" style="margin-bottom:14px">
-        ${kind ? row(t('tk.type'), t(kind)) : ''}
-        ${row(t('tk.requester'), a.requesterName || '—')}
-        ${amount != null ? row(t('mtk.amount').replace('₺', a.payload.currency || 'TRY'), fmtMoney(amount, a.payload.currency || 'TRY')) : ''}
-        ${steps > 1 ? row(t('tk.approval'), `${(a.currentLevel || 0) + 1} / ${steps}`) : ''}
-      </div>`,
+  return confirmAction(id, {
+    name: a.summary || a.resourceRef || t('mtk.apGeneric'),
+    sub: [kind && t(kind), a.requesterName],
+    rows: [
+      requestAmount(a.payload) || [],
+      ...(loan ? [[t('lc.returnDue'), due && fmtDate(due)], [t('lc.newDate'), requested && fmtDate(requested)]] : []),
+      [t('tk.approval'), steps > 1 ? `${(a.currentLevel || 0) + 1} / ${steps}` : ''],
+    ],
+    // The server keeps 500 characters for an extension or an HR request, 1000 otherwise.
+    ...(rejected ? { reason: { max: loan || a.hrRequestId ? 500 : 1000 } } : {}),
+    ...opts,
   });
 }
 
@@ -2714,22 +2719,14 @@ Views.tickets = async function (el, params = {}) {
           });
         });
         const decideAppr = async (decision) => {
-          const note = decision === 'rejected' ? await askReason() : '';
-          if (note === null) return;
-          try {
-            await api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision,note } });
-            toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
-            if (typeof refreshNotifBadge === 'function') refreshNotifBadge();
-            closeModal(false, ov);
-            setTimeout(() => openTicket(id, opts), 0);
-          } catch (err) {
-            toast(approvalErrorText(err), 'error');
-            if (!approvalMoved(err)) return;
-            closeModal(false, ov);
-            setTimeout(() => openTicket(id, opts), 0);
-          }
+          const reopen = () => { if (ov.isConnected) { closeModal(false, ov); openTicket(id, opts); } };
+          if (!await confirmDecision(myAppr, decision, { refresh: reopen,
+            run: (note = '') => api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision, note } }) })) return;
+          toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
+          if (typeof refreshNotifBadge === 'function') refreshNotifBadge();
+          reopen();
         };
-        $('#tk-d-appr-approve', ov)?.addEventListener('click', () => confirmApproval(myAppr, () => decideAppr('approved')));
+        $('#tk-d-appr-approve', ov)?.addEventListener('click', () => decideAppr('approved'));
         $('#tk-d-appr-reject', ov)?.addEventListener('click', () => decideAppr('rejected'));
         $('#tk-d-impact', ov)?.addEventListener('change', (e) => patch({ impact: e.target.value || null }));
         $('#tk-d-urgency', ov)?.addEventListener('change', (e) => patch({ urgency: e.target.value || null }));
@@ -2825,8 +2822,9 @@ Views.tickets = async function (el, params = {}) {
               </div>`).join('') : `<p class="cell-sub">${esc(t('tk.noAttachments'))}</p>`;
             box.querySelectorAll('[data-dl]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); viewAuthed('/api/tickets/documents/' + a.dataset.dl + '/download?view=1'); }));
             box.querySelectorAll('.tk-doc-del').forEach((b) => b.addEventListener('click', async () => {
-              try { await api('/tickets/documents/' + b.dataset.id, { method: 'DELETE' }); loadDocs(); }
-              catch (err) { toast(err.message, 'error'); }
+              const d = docs.find((x) => x.id === b.dataset.id);
+              if (await confirmAction('doc', { name: d.filename, sub: [d.uploadedByName, d.createdAt && fmtDate(d.createdAt)], refresh: loadDocs,
+                run: () => api('/tickets/documents/' + d.id, { method: 'DELETE' }) })) loadDocs();
             }));
           };
           loadDocs();

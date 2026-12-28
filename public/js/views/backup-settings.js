@@ -96,12 +96,17 @@ async function mountBackupSettings(host){
     if(busy||cfg.running||!form.reportValidity())return;
     const body={provider:f.provider.value,enabled:f.enabled.checked,hour:Number(f.hour.value),keep:Number(f.keep.value),revision:cfg.revision};
     if(body.provider!=='local')for(const k of ['endpoint','region','bucket','prefix','accessKey','secretKey'])body[k]=f[k].value.trim();
-    if(kind==='save'&&((body.provider==='local'&&ownerTarget!=='local')||body.keep<cfg.keep||cfg.locked)&&!await askConfirm(label('confirm')))return;
-    if(kind==='run'&&!await askConfirm(ownerTarget.toUpperCase(),{title:label('run'),okText:label('run')}))return;
-    busy=true;paint();feedback(kind==='save'?t('storage.saving'):label('running'));
+    const send=()=>api('/storage/backup'+(kind==='save'?'':'/'+kind),{method:kind==='save'?'PUT':'POST',body:kind==='run'?{}:body});
+    const place=target=>({s3:'Amazon S3',minio:'MinIO'})[target]||t('cf.backup.here');
+    // What a save would cost: the remote copy, older local copies, or a target that can no longer be read.
+    const losses=kind!=='save'?[]:[body.provider==='local'&&ownerTarget!=='local'&&1,body.keep<cfg.keep&&2,cfg.locked&&3].filter(Boolean);
+    const ask=kind==='run'?['backup',{sub:t('cf.backup.s').replace('{place}',()=>place(ownerTarget)),vars:{n:cfg.keep}}]:
+      losses.length?['backupSave',{sub:t('cf.backup.s').replace('{place}',()=>place(body.provider)),show:losses,vars:{target:place(ownerTarget),from:cfg.keep,to:body.keep}}]:null;
+    busy=true;paint();
+    if(!ask)feedback(kind==='save'?t('storage.saving'):label('running'));
     try{
-      const path='/storage/backup'+(kind==='save'?'':'/'+kind);
-      await api(path,{method:kind==='save'?'PUT':'POST',body:kind==='run'?{}:body});
+      if(!ask)await send();
+      else if(!await confirmAction(ask[0],{name:t('cf.backup.n'),errorText:message,refresh:()=>Views.storage(document.querySelector('#view')),run:send,...ask[1]}))return;
       if(!host.isConnected)return;
       if(kind==='test')feedback(label('tested'));
       if(kind==='run'){cfg.running=true;feedback('');setTimeout(poll,2000);}
