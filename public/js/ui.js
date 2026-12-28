@@ -224,8 +224,11 @@ function toast(message, type = 'info') {
 /* ---- approval decisions ---- */
 /** Where approvals are switched on, named with the labels those screens carry. */
 function approvalsOffText() {
-  const path = ['nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals'].map((k) => t(k)).join(' › ');
-  return t('po.enable').replace('{path}', path);
+  const place = (...keys) => keys.map((k) => t(k)).join(' › ');
+  const path = place('nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals');
+  if (AppConfig.ticketingEnabled) return tx('po.enable', { path });
+  // The Service Desk menu is hidden while its module is off, so the module comes first.
+  return tx('po.enableModule', { module: place('nav.integrations', 'int.ticketing.title', 'int.ticketing.toggle'), path });
 }
 // Someone else decided, withdrew or moved the request on while it was on screen.
 const APPROVAL_MOVED = /^(This request has changed in the meantime|This request has already been decided|Already decided|Request closed|Only (a )?pending requests? can be )/;

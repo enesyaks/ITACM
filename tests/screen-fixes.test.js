@@ -210,11 +210,27 @@ test('G25: the approvals message names the real place in every language', () => 
   for (const lang of LANGS) {
     const { ctx, run } = page();
     ctx.t = (k) => text(k, lang);
+    ctx.AppConfig.ticketingEnabled = true;
     const message = run('approvalsOffText()');
     for (const key of ['nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals']) {
       assert.ok(message.includes(text(key, lang)), `${lang} ${key}`);
     }
     assert.ok(!message.includes('{path}'), lang);
+    assert.ok(!message.includes(text('int.ticketing.toggle', lang)), lang);
+  }
+});
+
+test('031 T1: with the Service Desk module off, the message first says where to turn it on', () => {
+  for (const lang of LANGS) {
+    const { ctx, run } = page();
+    ctx.t = (k) => text(k, lang);
+    ctx.AppConfig.ticketingEnabled = false;
+    const message = run('approvalsOffText()');
+    const place = (...keys) => message.indexOf(keys.map((k) => text(k, lang)).join(' › '));
+    const module = place('nav.integrations', 'int.ticketing.title', 'int.ticketing.toggle');
+    const approvals = place('nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals');
+    assert.ok(module > 0 && approvals > module, `${lang}: ${message}`);
+    assert.doesNotMatch(message, /\{\w+\}/, lang);
   }
 });
 
