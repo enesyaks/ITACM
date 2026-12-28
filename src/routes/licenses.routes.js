@@ -27,6 +27,9 @@ router.get('/verification/:id',readReview,asyncHandler(async(req,res)=>{
 router.post('/verification/preview',writeReview,asyncHandler(async(req,res)=>{
   res.json({success:true,data:await review.start(req.body,req.user,req.reviewScope,true,true)});
 }));
+router.post('/verification/review',writeReview,asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await review.closeReview(req.body?.ids,req.user,req.reviewScope,true)});
+}));
 router.post('/verification',writeReview,asyncHandler(async(req,res)=>{
   res.json({success:true,data:await review.start(req.body,req.user,req.reviewScope,true)});
 }));

@@ -77,7 +77,7 @@ Views.calendar=async function(el){
         const d=iso(plus(first,i)),items=rows.filter(e=>e.day===d);
         return `<button data-day="${d}" aria-label="${d} · ${items.length}" class="${d===today?'today':''}" style="${i?'':'grid-column-start:'+((first.getDay()+6)%7+1)}">${plus(first,i).getDate()}<div>${items.slice(0,2).map(e=>`<span class="event20 ${e.kind}">${esc(e.title)}</span>`).join('')}${items.length>2?'<small>+'+(items.length-2)+'</small>':''}</div></button>`;
       }).join('');
-    const url=e=>({warranty:'#/assets?search='+encodeURIComponent(e.ref),maintenance:'#/assets?search='+encodeURIComponent(e.ref),contract:'#/providers?tab=contracts&contractId='+e.id,license:'#/licenses?open='+e.id,delivery:'#/assets?purchases=1',campaign:'#/handover?verification=1',onboard:'#/dashboard?hrRequest='+e.id,offboard:'#/dashboard?hrRequest='+e.id})[e.kind];
+    const url=e=>({warranty:'#/assets?search='+encodeURIComponent(e.ref),maintenance:'#/assets?search='+encodeURIComponent(e.ref),contract:'#/providers?tab=contracts&contractId='+e.id,license:'#/licenses?open='+e.id,delivery:'#/purchases?open='+e.id,campaign:'#/handover?verification=1',onboard:'#/dashboard?hrRequest='+e.id,offboard:'#/dashboard?hrRequest='+e.id})[e.kind];
     agenda.innerHTML=`<h3>${t('v120.agenda')} · ${rows.length}</h3>`+rows.map(e=>`<a class="item20" href="${esc(url(e))}"><b>${date(e.day).toLocaleDateString(lang,{day:'numeric',month:'short'})}</b><span class="event20 ${e.kind}">${labels[e.kind]}</span><div><b>${esc(e.title)}</b><small>${esc([e.company,e.department].filter(Boolean).join(' · '))}</small></div>${icon20('arrow_outward')}</a>`).join('')+(rows.length?'':t('v120.no.events.in.this.range'));
   }
   async function load(){

@@ -16,6 +16,9 @@ Views.network = async function (el, params = {}) {
   if (isStaleView(el)) return;
   const canEdit = Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage');
   const canCreate = Auth.canIam('asset', 'create');
+  const canPurchase = Purchasing.buys();
+  const renewMonths = Renewal.months(params);
+  const renewDepartment = renewMonths ? params.department || '' : '';
   const INFRA = ['Network', 'Server'];
   const STATUSES = ['In Stock', 'Assigned', 'In Repair', 'Scrap'];
   const view = ['list', 'topo', 'racks'].includes(params.view) ? params.view : 'list';
@@ -43,8 +46,9 @@ Views.network = async function (el, params = {}) {
   // loaded (limit 2000), so client-side matching is complete.
   if (selectedRoles.length) q.set('infraRole', selectedRoles.join(','));
 
-  const [{ items: raw }, empsRes] = await Promise.all([
+  const [{ items: raw }, figures, empsRes] = await Promise.all([
     api('/assets?' + q.toString()),
+    renewMonths ? Renewal.figures() : null,
     api('/employees?status=Active&limit=500').catch(() => ({ items: [] })),
   ]);
   if (isStaleView(el)) return;
@@ -71,7 +75,8 @@ Views.network = async function (el, params = {}) {
   function computeItems() {
     let list = filterByLocation(assetItems, selectedLocs);
     list = filterByOwner(list, selectedOwners);
-    if (params.alert === 'eol') {
+    if (renewMonths) list = Renewal.pick(list, renewMonths, renewDepartment);
+    else if (params.alert === 'eol') {
       list = list.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap' && x.status !== 'Sold');
     } else if (params.alert === 'eolSoon') {
       list = list.filter((x) => {
@@ -127,10 +132,11 @@ Views.network = async function (el, params = {}) {
     selectedOwners.forEach((id) => {
       chips.push({ key: 'responsible', value: id, label: `${t('network.colOwner')}: ${ownerLabel(id, ownerOptions)}` });
     });
-    if (params.alert === 'eol') chips.push({ key: 'alert', label: t('network.pastEol') });
-    if (params.alert === 'eolSoon') chips.push({ key: 'alert', label: t('asset.eolSoon') });
-    if (params.alert === 'licSoon') chips.push({ key: 'alert', label: t('network.licExpiring') });
-    if (params.alert === 'warrantySoon') chips.push({ key: 'alert', label: t('network.warrantySoon') });
+    const alert = renewMonths ? '' : params.alert;
+    if (alert === 'eol') chips.push({ key: 'alert', label: t('network.pastEol') });
+    if (alert === 'eolSoon') chips.push({ key: 'alert', label: t('asset.eolSoon') });
+    if (alert === 'licSoon') chips.push({ key: 'alert', label: t('network.licExpiring') });
+    if (alert === 'warrantySoon') chips.push({ key: 'alert', label: t('network.warrantySoon') });
     if (params.search) chips.push({ key: 'search', label: `${t('common.search')}: ${params.search}` });
     return chips;
   }
@@ -149,7 +155,9 @@ Views.network = async function (el, params = {}) {
     role: selectedRoles.join(','),
     location: selectedLocs.join(','),
     responsible: selectedOwners.join(','),
-    alert: params.alert && params.alert !== 'unplaced' ? params.alert : '',
+    alert: !renewMonths && params.alert && params.alert !== 'unplaced' ? params.alert : '',
+    renew: renewMonths,
+    department: renewDepartment,
     view,
   });
 
@@ -167,6 +175,7 @@ Views.network = async function (el, params = {}) {
             eolBadgeHtml(lifecycleInfo(x)),
             warBadgeHtml(dateDaysInfo(x.warrantyEndDate)),
             licBadgeHtml(assetLicenses(x)),
+            renewalPill(x),
           ].filter(Boolean).join('');
           return `<div class="net-device"><span class="ms net-device-ico">${catIcon(x.category)}</span>`
             + `<div class="net-device-body"><div class="cell-title">${esc(x.brand)} ${esc(x.model)}</div>`
@@ -207,7 +216,7 @@ Views.network = async function (el, params = {}) {
         ? `<button class="btn btn-outline" id="net-export"><span class="ms">download</span> ${esc(t('common.export'))}</button>` : ''}
       ${canCreate ? `<button class="btn btn-primary" id="net-new"><span class="ms">add</span> ${esc(t('network.addDevice'))}</button>` : ''}`)}
 
-    <div class="grid grid-4" style="margin-bottom:20px">
+    ${renewMonths ? '<div id="renew-tiles"></div>' : `<div class="grid grid-4" style="margin-bottom:20px">
       <div class="card card-pad metric">
         <div class="metric-top"><h3 class="card-title">${esc(t('network.total'))}</h3>${iconChip('dns', 'indigo')}</div>
         <div class="metric-value">${assetItems.length.toLocaleString()}</div>
@@ -224,7 +233,7 @@ Views.network = async function (el, params = {}) {
         <div class="metric-top"><h3 class="card-title">${esc(t('network.warrantySoon'))}</h3>${iconChip('verified_user', warrantySoon ? 'amber' : 'emerald')}</div>
         <div class="metric-value">${warrantySoon.toLocaleString()}</div>
       </div>
-    </div>
+    </div>`}
 
     <p class="cell-sub" style="margin:-8px 0 16px">${esc(t('network.flowHint'))}
       <span class="ob-hint"> · ${esc(t('network.manualTag'))}</span></p>
@@ -241,6 +250,7 @@ Views.network = async function (el, params = {}) {
     <div class="toolbar" id="net-filters">
       <div class="search-box"><span class="ms">search</span>
         <input type="search" id="net-search" placeholder="${esc(t('network.searchPh'))}" value="${esc(params.search || '')}"></div>
+      ${Renewal.selects(assetItems, renewMonths, renewDepartment)}
       ${multiSelectHtml({
         id: 'status',
         allLabel: t('network.allStatuses'),
@@ -316,13 +326,14 @@ Views.network = async function (el, params = {}) {
   function repaintPanel() {
     // New result sets have no selection. Clear handlers bound to older rows.
     $('#bulk-bar-slot', el).replaceChildren();
+    if (renewMonths) $('#renew-tiles', el).innerHTML = Renewal.tiles(items, { months: renewMonths, department: renewDepartment, ...figures });
     if (view === 'topo') {
       NetViz.renderTopology(panel, items, { onSelect: openDevice });
     } else if (view === 'racks') {
       NetViz.renderRacks(panel, items, { onSelect: openDevice });
     } else {
-      panel.innerHTML = renderListTable(items, canEdit, netCols);
-      mountNetworkBulk(el, items, refresh, canEdit);
+      panel.innerHTML = renderListTable(items, canEdit || canPurchase, netCols);
+      mountNetworkBulk(el, items, refresh, canEdit || canPurchase, !!renewMonths && canPurchase);
     }
   }
 
@@ -349,6 +360,7 @@ Views.network = async function (el, params = {}) {
     },
   });
 
+  Renewal.bindSelects($('#net-filters', el), (next) => setHash({ ...cur(), ...next }));
   mountMultiSelects($('#net-filters', el), {
     status: (vals) => setHash({ ...cur(), status: vals.join(',') }),
     category: (vals) => setHash({ ...cur(), category: vals.join(',') }),
@@ -357,7 +369,7 @@ Views.network = async function (el, params = {}) {
     responsible: (vals) => setHash({ ...cur(), responsible: vals.join(',') }),
   });
 
-  $('#net-m-unplaced', el).addEventListener('click', () => {
+  $('#net-m-unplaced', el)?.addEventListener('click', () => {
     if (view === 'racks') {
       const target = el.querySelector('.net-unracked');
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -365,8 +377,8 @@ Views.network = async function (el, params = {}) {
     }
     setHash({ ...cur(), location: UNPLACED_LOC, alert: '', view: 'list' });
   });
-  $('#net-m-eol', el).addEventListener('click', () => setHash({ ...cur(), alert: 'eol', view: 'list' }));
-  $('#net-m-warranty', el).addEventListener('click', () => setHash({ ...cur(), alert: 'warrantySoon', view: 'list' }));
+  $('#net-m-eol', el)?.addEventListener('click', () => setHash({ ...cur(), alert: 'eol', view: 'list' }));
+  $('#net-m-warranty', el)?.addEventListener('click', () => setHash({ ...cur(), alert: 'warrantySoon', view: 'list' }));
 
   $('#net-export', el)?.addEventListener('click', () => {
     if (!Auth.canIam('asset', 'export')) {
@@ -523,22 +535,23 @@ function rackLabel(x) {
   return [x.rack, u].filter(Boolean).join(' · ');
 }
 
-function renderListTable(items, canEdit, cols) {
+function renderListTable(items, canSelect, cols) {
+  const canEdit = Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage');
   /* Dense list: warranty / EOL / license live on the detail page so STATUS +
      actions stay on-screen without horizontal scrolling. Visible columns are
      user-configurable via the gear (see columnPicker). */
   return `<div class="card"><div class="table-wrap"><table class="data net-list">
     <thead><tr>
-      <th class="net-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}></th>
+      <th class="net-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" style="width:15px;height:15px" ${canSelect ? '' : 'disabled'}></th>
       ${cols.headerCells({})}
       <th class="net-col-actions"></th>
     </tr></thead>
     <tbody>
       ${items.length === 0
-        ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t('network.empty'))}</td></tr>`
+        ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t(new URLSearchParams(location.hash.split('?')[1]).get('renew') ? 'common.noResults' : 'network.empty'))}</td></tr>`
         : items.map((x) => `<tr tabindex="0" data-enter-open class="net-row" data-open="${esc(x.id)}">
             <td class="net-col-check" data-row-stop>
-              <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}>
+              <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" style="width:15px;height:15px" ${canSelect ? '' : 'disabled'}>
             </td>
             ${cols.bodyCells(x)}
             <td class="actions net-col-actions" data-row-stop>
@@ -580,8 +593,8 @@ function licBadgeHtml(lics) {
 }
 
 /** Bulk select + actions for Network/Server list (no personal zimmet). */
-function mountNetworkBulk(el, items, refresh, canEdit) {
-  if (!canEdit) return;
+function mountNetworkBulk(el, items, refresh, canSelect, renewing) {
+  if (!canSelect) return;
   const selected = new Set();
 
   function renderBulkBar() {
@@ -589,20 +602,22 @@ function mountNetworkBulk(el, items, refresh, canEdit) {
     if (!slot) return;
     if (selected.size === 0) { slot.innerHTML = ''; return; }
     slot.innerHTML = `
-      <div class="bulk-bar">
+      <div class="bulk-bar${renewing ? ' bulk-renew' : ''}">
         <span class="ms" style="color:var(--indigo-700)">check_box</span>
         <strong>${selected.size} ${esc(t('network.bulkSelected') || 'selected')}</strong>
         <span class="spacer"></span>
+        ${renewing ? `<button class="btn btn-primary btn-sm" id="bulk-buy"><span class="ms">add_shopping_cart</span> ${esc(t('po.addTo'))}</button>` : ''}
         <button class="btn btn-outline btn-sm" id="bulk-labels"><span class="ms">barcode</span> ${esc(t('network.bulkLabels') || 'Print Labels')}</button>
-        <button class="btn btn-primary btn-sm" id="bulk-place"><span class="ms">location_on</span> ${esc(t('network.bulkPlace') || 'Set location & owner')}</button>
+        <button class="btn ${renewing ? 'btn-outline' : 'btn-primary'} btn-sm" id="bulk-place"><span class="ms">location_on</span> ${esc(t('network.bulkPlace') || 'Set location & owner')}</button>
         <button class="btn btn-outline btn-sm" id="bulk-repair"><span class="ms">build</span> ${esc(t('network.bulkRepair') || 'Send to Repair')}</button>
-        <button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span> ${esc(t('network.bulkScrap') || 'Scrap')}</button>
+        ${renewing ? '' : `<button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span> ${esc(t('network.bulkScrap') || 'Scrap')}</button>`}
         <button class="btn btn-outline btn-sm" id="bulk-clear">${esc(t('common.clear'))}</button>
       </div>`;
 
     const pick = () => items.filter((x) => selected.has(x.id));
 
     $('#bulk-labels', slot).addEventListener('click', () => printAssetLabels(pick()));
+    $('#bulk-buy', slot)?.addEventListener('click', () => addToPurchase(pick(), refresh));
 
     $('#bulk-clear', slot).addEventListener('click', () => {
       selected.clear();
@@ -615,7 +630,7 @@ function mountNetworkBulk(el, items, refresh, canEdit) {
     if (!Auth.canIam('maintenance','create')) $('#bulk-repair',slot).remove();
     if (!Auth.canIam('asset','update') && !Auth.canIam('asset','manage')) {
       $('#bulk-place',slot).remove();
-      $('#bulk-scrap',slot).remove();
+      $('#bulk-scrap',slot)?.remove();
     }
     bindAssetBatchActions(slot,pick,refresh);
   }

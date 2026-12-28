@@ -147,6 +147,7 @@ Views.myTickets = async function (el, params) {
           ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(deskTime(a.createdAt))}</span>`) : ''}
           ${a.approverName ? field(t('mtk.apWaiting'), esc(a.approverName)) : ''}
         </div>
+        ${purchaseBalance(a.balance)}
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(a.history) : ''}
         <div id="mtk-appr-context"></div>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>

@@ -112,11 +112,12 @@ async function list(user, budget = false) {
  CASE WHEN $1 THEN a.cost::float END cost,CASE WHEN $1 THEN p.price::float END price,
  CASE WHEN $1 THEN m.repairs END repairs,CASE WHEN $1 THEN m.expense END expense,
  floor((current_date-a.purchase_date::date)/30.4375)::int age,a.warranty_end_date::date<current_date expired,
- a.lifecycle_months "assetMonths",c.lifecycle_months "modelMonths",a.category
+ a.lifecycle_months "assetMonths",c.lifecycle_months "modelMonths",a.category,a.purchase_date,rn.renewal
   FROM assets a CROSS JOIN app_settings s LEFT JOIN employees e ON e.id=a.current_employee_id LEFT JOIN renewal_prices p ON p.asset_id=a.id
  LEFT JOIN LATERAL(SELECT count(*)::int repairs,coalesce(sum(cost),0)::float expense FROM maintenance_logs WHERE asset_id=a.id) m ON true
  LEFT JOIN LATERAL(SELECT lifecycle_months FROM catalog_models WHERE brand=a.brand AND model=a.model AND category=a.category LIMIT 1)c ON true
- WHERE s.id=1 AND a.status NOT IN ('Sold','Scrap') ORDER BY a.asset_tag`,
+ ${require('./purchaseRenewals').MARKER}
+ WHERE s.id=1 AND a.status NOT IN ('Sold','Scrap') AND rn.renewal->>'state' IS DISTINCT FROM 'replaced' ORDER BY a.asset_tag`,
           [budget],
         )
       ).rows;
@@ -125,7 +126,12 @@ async function list(user, budget = false) {
     (await query('SELECT lifecycles FROM app_settings WHERE id=1')).rows[0].lifecycles,
   );
 
-  if (budget) for (const a of assets) a.life = dep.resolveLifeMonths(a, lc);
+  if (budget) for (const a of assets) {
+    a.life = dep.resolveLifeMonths(a, lc);
+    const { due, monthsLeft, eol } = dep.lifecycleProgress(a.purchase_date, a.life);
+    Object.assign(a, { due, monthsLeft, eol });
+    delete a.purchase_date;
+  }
   const slots = budget
     ? []
     : (
@@ -367,10 +373,6 @@ async function change(b, u, portal = false) {
       return;
     }
     if (action === 'price') {
-      check(
-        (await db.query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled FOR SHARE')).rowCount,
-        'Module disabled',
-      );
       check(
         require('./renewalAccess').manages(u) &&
           Number.isFinite(b.price) &&

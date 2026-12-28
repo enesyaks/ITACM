@@ -21,7 +21,7 @@ ITACM is an open-source application for IT teams that runs on your own server. I
 
 | Area | Modules |
 | --- | --- |
-| **Assets** | [Inventory](#inventory) · [Purchasing and refresh budget](#purchasing-and-refresh-budget) · [Maintenance and data disposal](#maintenance-and-data-disposal) · [Suppliers and contracts](#suppliers-and-contracts) |
+| **Assets** | [Inventory](#inventory) · [Purchasing and budget](#purchasing-and-budget) · [Maintenance and data disposal](#maintenance-and-data-disposal) · [Suppliers and contracts](#suppliers-and-contracts) |
 | **People** | [Handovers and checks](#handovers-and-checks) · [Employee portal](#employee-portal) · [Companies and employees](#companies-and-employees) |
 | **Support** | [Service desk](#service-desk) |
 | **Administration** | [Reports and calendar](#reports-and-calendar) · [Automation and assistant](#automation-and-assistant) · [Permissions and system health](#permissions-and-system-health) |
@@ -76,16 +76,18 @@ Tickets come in from the portal or by email and can be linked to the affected de
 - **Follow-up:** Link duplicate tickets and collect ratings.
 - **Records:** Manage problems, changes and knowledge base articles.
 
-### Purchasing and refresh budget
+### Purchasing and budget
 
 Compare quotes, route approvals by department and amount, and record orders.
 
 <p align="center">
-  <a href="docs/screenshots/en/budget-summary.png"><img src="docs/screenshots/en/budget-summary.png" width="820" alt="Planned and delivered amounts by department"></a>
+  <a href="docs/screenshots/en/budget-summary.png"><img src="docs/screenshots/en/budget-summary.png" width="820" alt="Department budgets and what is left of them on the Purchasing page"></a>
 </p>
 
 - **Receiving:** Receive up to 100 devices at a time by serial number, including partial deliveries.
-- **Refresh budget (optional):** Compare planned and delivered spending by department. [See the refresh plan](docs/screenshots/en/renewal-plan.png).
+- **Budget:** Set a yearly budget per department. What is left appears on the quote, the approval and the order; going over it shows a warning and does not stop the order.
+- **Renewal:** Filter devices near the end of their life in Hardware or Network & Server, select them and add them to purchasing. [See devices due for renewal](docs/screenshots/en/renewal-plan.png).
+- **Old devices:** Once the new ones arrive, hand them over, take the old ones back, and wipe or sell them from the same order.
 
 ### Maintenance and data disposal
 

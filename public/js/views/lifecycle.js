@@ -39,91 +39,16 @@ function lifeButton() {
     ? `<button data-life-open class="btn btn-outline"><span class="ms">cycle</span>${t('lc.lifecycle')}</button>`
     : '';
 }
-async function setupPlan(host, year, reload) {
-  const path = '/assets/renewals/access';
-  try {
-    const { managers, departments, grants } = await api(path);
-    const dept = departments.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-    const picker = `<label>${t('hr.department')}<select class="input" required name="department"><option value="">—</option>${dept}</select></label>`;
-    host.innerHTML = `<details class="card card-pad"><summary><span class="ms">savings</span> ${t('po.budget')} · ${year}</summary>
-    <form data-plan>${picker}
-    <label>${t('po.currency')}<select class="input" name="currency">${Intl.supportedValuesOf('currency')
-      .map((c) => `<option ${c === appCurrency() ? 'selected' : ''}>${c}</option>`)
-      .join('')}</select></label>
-    <label>${t('po.limit')}<input class="input" name="amount" type="number" required min="0.01" step="0.01"></label>
-    <button class="btn btn-primary">${t('common.save')}</button></form></details>
-    <details class="card card-pad"><summary><span class="ms">group_add</span> ${t('lc.share')}</summary>
-    <p>${t('lc.scope')}</p>
-    <form data-share><label>${t('hr.manager')}<select required class="input" name="user"><option value="">—</option>
-    ${managers.map((m) => `<option value="${m.id}">${esc(m.full_name)} · ${esc(m.email)}</option>`).join('')}</select></label>
-    ${picker}<button class="btn btn-primary" ${managers.length ? '' : 'disabled'}>${t('lc.share')}</button></form>
-    ${!managers.length ? t('lc.empty') : ''}
-    ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>`;
-    const reread = async () => {
-      await setupPlan(host, year, reload);
-      host.querySelector('details:last-child').open = true;
-    };
-    async function save(button, body, plan = false) {
-      const who = plan ? null : body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove];
-      const about = plan
-        ? { name: body.department, sub: [year, fmtMoney(+body.amount, body.currency)] }
-        : { name: who?.full_name, sub: [who?.email, departments.find(x => x.id === body.department)?.name || who?.name] };
-      button.disabled = true;
-      try {
-        if (!await confirmAction(plan ? 'budget' : body.enabled ? 'shareOn' : 'shareOff', {
-          ...about, errorText: err => err.message === 'Invalid grant' ? t('lc.check') : err.message,
-          refresh: plan ? reload : reread,
-          run: () => api(plan ? '/assets/renewals/budget' : path, { method: 'POST', body }),
-        })) return;
-        toast(t('common.saved'), 'success');
-        if (plan) return reload();
-        await reread();
-      } catch (err) {
-        toast(err.message, 'error');
-      } finally {
-        button.disabled = false;
-      }
-    }
-    host.querySelector('[data-plan]').onsubmit = (e) => {
-      e.preventDefault();
-      const body = Object.fromEntries(new FormData(e.target));
-      body.department = departments.find((x) => x.id === body.department).name;
-      save(e.target.querySelector('button'), { ...body, year }, true);
-    };
-    host.querySelector('[data-share]').onsubmit = (e) => {
-      e.preventDefault();
-      save(e.target.querySelector('button'), {
-        ...Object.fromEntries(new FormData(e.target)),
-        enabled: true,
-      });
-    };
-    host.querySelectorAll('[data-remove]').forEach(
-      (button) =>
-        (button.onclick = () => {
-          const g = grants[button.dataset.remove];
-          save(button, { user: g.user_id, department: g.department_id, enabled: false });
-        }),
-    );
-  } catch (err) {
-    host.textContent = err.message;
-  }
-}
-Views.renewals = async (el) => openLife(() => {}, 'budget', '', el);
-async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe = null) {
-  const path = page ? '/assets/renewals' : '/assets/lifecycle',
+async function openLife(refresh, tab = 'loan', term = '', focusWipe = null) {
+  const path = '/assets/lifecycle',
     title = t('lc.device');
   let d,
-    dirty = false,
-    months = 12,
-    department = '',
-    weights = [25, 15, 25, 20, 15];
+    dirty = false;
   try {
-    d = page && !Auth.can('manageRenewals') ? null : await api(path);
+    d = await api(path);
   } catch (e) {
-    if (page) page.textContent = e.message;
     return toast(e.message, 'error');
   }
-  const canBuy = page && Auth.canIam('procurement', 'manage') && Auth.canIam('dashboard', 'read');
   const btn = (a, title, id = '', primary = false) =>
     `<button type="button" class="btn ${primary ? 'btn-primary' : 'btn-outline'}" data-act="${a}" data-id="${id}">${title}</button>`;
   const field = (name, label, type = 'text', extra = '') =>
@@ -132,7 +57,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
     book: t('lc.bookings'),
     loan: t('lc.loans'),
     wipe: t('lc.bulkWipe'),
-    budget: t('nav.renewals'),
   };
   const labels = {
     pending: t('ch.status.pending_approval'),
@@ -144,16 +68,9 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
     Sold: t('lc.sale'),
     Scrap: t('lc.scrap'),
   };
-  const money = (v) =>
-    new Intl.NumberFormat(i18nLang(), {
-      style: 'currency',
-      currency: d.currency,
-      maximumFractionDigits: 0,
-    }).format(v);
   const match = (...parts) => parts.join(' ').toLocaleLowerCase().includes(term.toLocaleLowerCase());
   const tabs = () =>
     Object.keys(names)
-      .filter((k) => k !== 'budget')
       .map((k) => btn(k, names[k], '', tab === k))
       .join('');
   const tag = (x, warn = false) =>
@@ -307,147 +224,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
         .join('')
     );
   }
-  function budget() {
-    const rows = d.assets.filter(
-      (a) =>
-        a.life > 0 &&
-        a.age != null &&
-        a.life - a.age <= months &&
-        (!department || a.department === department) &&
-        match(a.asset_tag, a.model, a.department),
-    );
-    for (const a of rows) {
-      const factors = [
-        Math.min(1, Math.max(0, a.age / 60)),
-        a.expired == null ? null : Number(a.expired),
-        a.cost ? Math.min(1, a.expense / a.cost) : null,
-        Math.min(1, a.repairs / 4),
-        Math.min(1, Math.max(0, a.age / a.life)),
-      ];
-      const total = factors.reduce((n, f, i) => n + (f == null ? 0 : weights[i]), 0);
-      a.score = total
-        ? Math.round(100 - (100 * factors.reduce((n, f, i) => n + (f || 0) * weights[i], 0)) / total)
-        : null;
-    }
-    const deps = [...new Set(d.assets.map((a) => a.department).filter(Boolean))].sort();
-    return (
-      `<article><div>${[12, 24, 36].map((n) => btn('range', n + ' ' + t('cat.mo'), n, months === n)).join('')}<select class="input" name="department"><option value="">${t('hr.department')} · ${t('stock.filterAll')}</option>${deps.map((v) => `<option ${v === department ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
- <h2>${money(rows.reduce((n, a) => n + (a.price || a.cost), 0))} · ${rows.length} ${t('ai.unitDevice')}</h2>
- <p>${t('lc.fallback')} · ${rows.filter((a) => !a.price && !a.cost).length}</p>
- <details><summary>${t('lc.weights')}</summary><div>${[t('lc.age'), t('myz.colWarranty'), t('hw.d.cost'), t('rep.kpiRepairs'), t('lc.life')].map((v, i) => field('weight', v, 'number', 'min="0" max="100" value="' + weights[i] + '"')).join('')}${btn('weights', t('common.save'))}</div></details></article>` +
-      rows
-        .sort((a, b) => a.score - b.score)
-        .map(
-          (
-            a,
-          ) => `<article><header><b>${esc(a.asset_tag + ' · ' + a.model)}</b>${tag((a.score ?? '—') + ' / 100', a.score < 50)}</header>
- <p>${esc(a.department || '—')} · ${a.age}/${a.life} ${t('cat.mo')} · ${t('ob.mock.repair')} ${money(a.expense)} · ${t('lic.colPurchase')} ${money(a.cost)} ${!a.cost || a.expired == null ? ' · ' + t('common.missing') : ''}</p>
- <div>${canBuy ? btn('purchase', t('lc.draft'), a.id) : ''}${field('price', t('lc.estimate'), 'number', 'min=".01" step=".01" value="' + (a.price || '') + '"')}${btn('price', t('common.save'), a.id)}</div></article>`,
-        )
-        .join('')
-    );
-  }
-  if (page) {
-    page.innerHTML = `<div class="renew-tabs"><button class="btn" aria-pressed="true">${t('lc.refresh')}</button><button class="btn" aria-pressed="false"><span class="ms">monitoring</span>${t('lc.balance')}</button></div>
-    <div class="lc123 lc-budget"></div><section class="renew-report" hidden></section>`;
-    const panel = page.querySelector('.renew-report'),
-      forecast = page.querySelector('.lc-budget');
-    let year = new Date().getFullYear();
-    const tabs = page.querySelectorAll('.renew-tabs button');
-    tabs.forEach(
-      (button, i) =>
-        (button.onclick = () => {
-          tabs.forEach((x) => x.setAttribute('aria-pressed', String(x === button)));
-          forecast.style.display = i ? 'none' : '';
-          panel.hidden = !i;
-          if (i) loadReport();
-        }),
-    );
-    if (!d) {
-      page.querySelector('.renew-tabs').remove();
-      forecast.remove();
-      panel.hidden = false;
-      return loadReport();
-    }
-    function reportPath() {
-      return (d ? path : '/me/renewals') + '/report?year=' + year;
-    }
-    async function loadReport() {
-      panel.innerHTML = `<header><h2>${t('lc.balance')}</h2>
-      <form><label>${t('po.year')} <input class="input" type="number" min="2000" max="2200" required value="${year}"></label>
-      <button class="btn btn-outline" aria-label="${esc(t('common.refresh'))}"><span class="ms">refresh</span></button></form>
-      <button class="btn btn-primary" data-xlsx disabled><span class="ms">download</span>Excel</button></header>
-      <div class="renew-tools"></div><p>${t('lc.basis')}</p><div class="renew-grid" aria-live="polite">…</div>`;
-      const grid = panel.querySelector('.renew-grid'),
-        form = panel.querySelector('form'),
-        download = panel.querySelector('[data-xlsx]');
-      if (!d) download.remove();
-      else setupPlan(panel.querySelector('.renew-tools'), year, loadReport);
-      form.onchange = () => {
-        if (form.checkValidity()) form.requestSubmit();
-      };
-      form.onsubmit = (e) => {
-        e.preventDefault();
-        year = form.querySelector('input').valueAsNumber;
-        loadReport();
-      };
-      download.onclick = async () => {
-        download.disabled = true;
-        const filename = 'ITACM-' + year + '.xlsx';
-        try {
-          const file = await api(reportPath() + '&xlsx=1&lang=' + encodeURIComponent(i18nLang()));
-          const a = document.createElement('a');
-          a.href =
-            'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + file.body;
-          a.download = filename;
-          a.click();
-        } catch (err) {
-          toast(err.message, 'error');
-        } finally {
-          download.disabled = false;
-        }
-      };
-      try {
-        const report = await api(reportPath());
-        const line = (p) =>
-          `<li><strong>${esc(p.po)} · ${esc(p.asset || p.item)}</strong><br>${esc(p.item)}${p.quantity ? `<br>${t('po.received')} ${p.received}/${p.quantity} · ${t('po.total')} ${p.total.toLocaleString()} · ${p.ordered ? esc(p.ordered.slice(0, 10)) : t('lc.approvedOpen')}` : ''}</li>`;
-        grid.innerHTML =
-          report.rows
-            .map((x) => {
-              const format = (n) =>
-                n == null
-                  ? '—'
-                  : n.toLocaleString(i18nLang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-              const ceiling = Math.max(x.planned, x.ordered + x.approved, 1);
-              return `<article class="card card-pad">
-          <header><strong>${esc(x.department)} · ${esc(x.currency)}</strong>
-          ${x.available < 0 || x.planned == null ? `<b class="loan-alert">${t(x.planned == null ? 'lc.unplanned' : 'lc.exceeded')}</b>` : ''}</header>
-          <small>${t('lc.available')}</small><h2>${format(x.available)}</h2>
-          ${[
-            ['po.limit', x.planned],
-            ['lc.approvedOpen', x.approved],
-            ['po.ordered', x.ordered],
-            ['lc.actual', x.actual],
-          ]
-            .map(
-              ([k, n], i) =>
-                `<label>${t(k)}<b>${format(n)}</b><progress class="renew-bar-${i}" value="${n || 0}" max="${ceiling}"></progress></label>`,
-            )
-            .join('')}
-          ${x.items.length ? `<details><summary>${t('po.title')} · ${x.items.length}</summary><ul>${x.items.map(line).join('')}</ul></details>` : ''}</article>`;
-            })
-            .join('') +
-            (report.drafts.length
-              ? `<article class="card card-pad"><strong>${t('lc.refresh')} · ${t('po.plain')}</strong><ul>${report.drafts.map(line).join('')}</ul></article>`
-              : '') || t('lc.empty');
-        download.disabled = false;
-      } catch (err) {
-        grid.textContent = err.message;
-      }
-    }
-    mount(page);
-    return;
-  }
   openModal({
     title,
     xwide: true,
@@ -464,8 +240,8 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
       const stats = tab === 'book' ? tag(d.slots.length + ' · ' + names.book)
         : tab === 'wipe' ? tag(d.wipes.filter(w=>w.state==='pending').length + ' · ' + labels.pending)
         : tag(d.loans.filter(x=>x.days<0).length + ' · ' + t('providers.overdue'), true);
-      root.innerHTML = `<header><div><small>${page ? 'ITACM' : title}</small><h2>${names[tab]}</h2></div><div>${page ? (canBuy ? btn('purchases', t('lc.orders')) : '') : stats}</div></header>
- ${page ? '' : '<nav>' + tabs() + '</nav>'}${tab === 'loan' ? btn('scan', t('qs.scanAsset')) : ''}<input type="search" class="input" placeholder="${esc(t('common.search'))}" value="${esc(term)}"><main></main>`;
+      root.innerHTML = `<header><div><small>${title}</small><h2>${names[tab]}</h2></div><div>${stats}</div></header>
+ <nav>${tabs()}</nav>${tab === 'loan' ? btn('scan', t('qs.scanAsset')) : ''}<input type="search" class="input" placeholder="${esc(t('common.search'))}" value="${esc(term)}"><main></main>`;
       root.querySelector('input').oninput = (e) => {
         term = e.target.value;
         if (tab === 'book') {
@@ -482,7 +258,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
     }
     function fill() {
       root.querySelector('main').innerHTML =
-        { book: bookings, loan: loans, wipe: wipes, budget }[tab]() ||
+        { book: bookings, loan: loans, wipe: wipes }[tab]() ||
         '<article>' + t('lc.empty') + '</article>';
       if (tab === 'book') picker = mountEmployeeSearchField(root.querySelector('[data-employee]'), {required:true});
       if (tab === 'wipe') syncSelection();
@@ -512,10 +288,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
         else selected.delete(e.target.value);
         syncSelection();
       }
-      if (e.target.name === 'department') {
-        department = e.target.value;
-        fill();
-      }
     };
     root.onclick = async (e) => {
       if (e.target.closest('[data-loan-review]')) {
@@ -531,7 +303,7 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
       const b = e.target.closest('[data-act]');
       if (!b) return;
       const { act: action, id } = b.dataset;
-      if (!page && action !== 'budget' && Object.hasOwn(names, action)) {
+      if (Object.hasOwn(names, action)) {
         term = '';
         tab = action;
         render();
@@ -583,22 +355,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
             ...(kind === 'employee' ? {employeeId:picker.getId()} : {purpose:get('purpose').value.trim()}),
           });
         }
-        if (action === 'purchases') { location.hash='#/assets?purchases=1'; return; }
-        if (action === 'purchase') {
-          const x = d.assets.find((a) => a.id === id);
-          b.disabled = true;
-          const draft = await api('/dashboard/purchases', {
-            method: 'POST',
-            body: {
-              action: 'create',
-              renewalAssetId: x.id,
-              quantity: 1,
-              item: (x.asset_tag + ' · ' + x.brand + ' ' + x.model + ' · ' + t('lc.refresh')).slice(0, 160),
-            },
-          });
-          location.hash='#/assets?purchases=1&open='+encodeURIComponent(draft.id);
-          return;
-        }
         if (action === 'certificate') {
           const r = await api(path + '/' + id + '/pdf');
           const a = document.createElement('a');
@@ -608,19 +364,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
           return;
         }
         if (action === 'device') return await showAssetDetail(id, refresh);
-        if (action === 'range') {
-          months = +id;
-          render();
-          return;
-        }
-        if (action === 'weights') {
-          const v = [...card.querySelectorAll('[name=weight]')].map((x) => x.valueAsNumber);
-          if (v.every((n) => n >= 0 && n <= 100) && v.some(Boolean)) {
-            weights = v;
-            render();
-          } else toast(t('common.error'), 'error');
-          return;
-        }
         if (action === 'print') return printHandover(await api('/handovers/' + id));
         if (action === 'download') {
           const f = await api(path + '/' + id);
@@ -631,7 +374,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
           return;
         }
         if (action === 'policy') body.enabled = !d.require_wipe;
-        if (action === 'price') body.price = get('price').valueAsNumber;
         if (['accept', 'deny'].includes(action))
           body.version = d.loans.find((x) => x.id === id).review_log.length;
         if (action === 'deny') {

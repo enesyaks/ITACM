@@ -93,7 +93,44 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
     await run('UPDATE employees SET department = $2 WHERE department = $1', [clean, target]);
   }
 
+  if (destId) await movePurchases(run, clean, target, deptId);
+  else if ((await run(`SELECT 1 FROM purchase_budgets WHERE department = $1 UNION ALL
+      SELECT 1 FROM purchase_drafts WHERE department = $1 AND received_at IS NULL AND cancelled_at IS NULL LIMIT 1`, [clean])).rowCount) {
+    throw HttpError.badRequest(`"${clean}" has a budget or an open purchase. Choose a department to move them to.`, { code: 'department_has_purchases', value: clean });
+  }
   await run('DELETE FROM departments WHERE id = $1', [deptId]);
+}
+
+/**
+ * Budgets and purchases keep the department as text, so they move by name. Two
+ * budgets for the same year and currency are added together, as their purchases
+ * are; the audit log keeps the amounts that were merged. Extra-approver rules move
+ * beside the ones already there, so an amount never needs fewer approvals than
+ * before. Budget sharing ends with the old department (FK cascade): carried over,
+ * it would open the whole merged budget. The log names who had it.
+ */
+async function movePurchases(run, from, to, fromId) {
+  const { rows: budgets } = await run(
+    'DELETE FROM purchase_budgets WHERE department = $1 RETURNING fiscal_year, currency, amount', [from]);
+  for (const b of budgets) {
+    await run(
+      `INSERT INTO purchase_budgets(department, fiscal_year, currency, amount) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (department, fiscal_year, currency) DO UPDATE SET amount = purchase_budgets.amount + EXCLUDED.amount`,
+      [to, b.fiscal_year, b.currency, b.amount]);
+  }
+  const { rowCount: purchases } = await run('UPDATE purchase_drafts SET department = $2 WHERE department = $1', [from, to]);
+  const { rows: [{ rules }] } = await run(
+    "SELECT count(*)::int AS rules FROM center_policy, jsonb_array_elements(rules) x WHERE id = 1 AND x->>'department' = $1", [from]);
+  if (rules) {
+    await run(`UPDATE center_policy SET rules = (SELECT jsonb_agg(CASE WHEN x->>'department' = $1
+        THEN x || jsonb_build_object('department', $2::text) ELSE x END ORDER BY n)
+      FROM jsonb_array_elements(rules) WITH ORDINALITY AS e(x, n)) WHERE id = 1`, [from, to]);
+  }
+  const shares = (await run('SELECT user_id FROM renewal_access WHERE department_id = $1', [fromId])).rows.map((r) => r.user_id);
+  if (budgets.length || purchases || rules || shares.length) {
+    await run("INSERT INTO system_audit_log(action, summary, meta) VALUES ('budget.merge', $1, $2)",
+      [`${from} → ${to}`, JSON.stringify({ from, to, budgets, purchases, rules, shares })]);
+  }
 }
 
 async function setDepartmentManager(departmentId, employeeId) {

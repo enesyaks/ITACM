@@ -63,8 +63,8 @@ test('managers verify the devices and lines of their team', db.skipReason ? { sk
 
     const { rows: [line] } = await query('SELECT current_employee_id FROM mobile_lines WHERE id = $1', [tm.line.id]);
     assert.equal(line.current_employee_id, tm.holder.emp.id, 'nothing is taken back by itself');
-    const listed = (await v.dashboard()).issues.filter((i) => i.name === tm.holder.name);
-    assert.deepEqual(listed.map((i) => [i.result, i.reviewer, i.review_ticket]), [['notMine', tm.boss.name, null]]);
+    const listed = (await v.dashboard()).review.items.filter((i) => i.name === tm.holder.name);
+    assert.deepEqual(listed.map((i) => [i.result, i.reviewer]), [['notMine', tm.boss.name]]);
     const round = await roundOf(tm);
     assert.deepEqual([round.audience_type, round.kinds, round.total, round.done, round.issues], ['equipment_manager', ['assets', 'mobile_lines'], 2, 2, 1]);
     const { history } = await v.mine(tm.boss.caller);
@@ -119,7 +119,7 @@ test('managers verify the devices and lines of their team', db.skipReason ? { sk
     await start(tm);
     const round = await roundOf(tm);
     assert.deepEqual([round.total, round.unrouted], [4, 2]);
-    assert.equal((await v.dashboard()).issues.filter((i) => i.result === 'unrouted' && i.name === lost.name).length, 2);
+    assert.equal((await v.dashboard()).review.items.filter((i) => i.result === 'unrouted' && i.name === lost.name).length, 2);
     const again = await v.start({ months: 0, departments: [tm.department], reviewBy: 'manager' }, admin.user, null, false, true);
     assert.equal(again.assigned, 0, 'open questions are not asked twice');
   });

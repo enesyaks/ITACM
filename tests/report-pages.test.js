@@ -97,6 +97,7 @@ for (const name of ['assets', 'licenses']) {
       Views: {}, URLSearchParams, csvList: () => [], isStaleView: () => false,
       Companies: { load: async () => {}, list: () => [] },
       Auth: { canIam: () => true, canIamOp: () => true }, t: key => key,
+      Purchasing: { buys: () => true }, Renewal: { months: () => '' },
       api: async path => {
         el.dataset.navGen = '2';
         return path.startsWith('/assets?') ? { items: [], total: 0 } : [];

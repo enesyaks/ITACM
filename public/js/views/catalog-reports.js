@@ -1,3 +1,30 @@
+/** Deletes a department; its people, budgets and open purchases move to one the user picks. */
+async function deleteDepartment(name, others, refresh) {
+  let people = 0;
+  try {
+    const res = await api('/employees?department=' + encodeURIComponent(name) + '&limit=1');
+    people = res.total ?? (res.items ? res.items.length : 0);
+  } catch { /* the server still refuses */ }
+  const ask = (move, sub) => confirmAction('dept', {
+    name, sub, refresh,
+    ...(move ? { select: { label: t('catalog.delDeptMoveTo'), options: others.map((d) => ({ value: d, label: d })) } }
+      : { show: [2], undo: 'cf.location.u' }),
+    run: async (reassignTo) => {
+      try {
+        return await api('/catalog/departments/' + encodeURIComponent(name), { method: 'DELETE', body: move ? { reassignTo } : undefined });
+      } catch (err) {
+        if (move || !['department_has_purchases', 'department_has_teams'].includes(err.details?.code)) throw err;
+        return { moveFirst: err.message, teams: err.details.code === 'department_has_teams' };
+      }
+    },
+  });
+  if (people && !others.length) { toast(t('dept.moveFirst'), 'error'); return false; }
+  const left = await ask(people > 0, people ? t('cf.dept.s').replace('{n}', people) : '');
+  if (!left?.moveFirst) return left;
+  if (!others.length) { toast(left.teams ? left.moveFirst : t('dept.needOther'), 'error'); return false; }
+  return ask(true, left.moveFirst);
+}
+
 /**
  * The product catalogue — the estate's controlled vocabulary.
  *
@@ -641,23 +668,7 @@ Views.catalog = async function (el) {
         Views.catalog(el);
       } else if (b.dataset.deldept) {
         const name = b.dataset.deldept;
-        // How many employees are in this department? If any, offer to move them.
-        let empTotal = 0;
-        try {
-          const res = await api('/employees?department=' + encodeURIComponent(name) + '&limit=1');
-          empTotal = res.total ?? (res.items ? res.items.length : 0);
-        } catch { /* fall through — backend still guards */ }
-        const others = departments.filter((d) => d !== name);
-        if (empTotal && !others.length) return toast(t('dept.moveFirst'), 'error');
-        const left = await confirmAction('dept', {
-          name, sub: empTotal ? t('cf.dept.s').replace('{n}', empTotal) : '',
-          ...(empTotal ? { select: { label: t('catalog.delDeptMoveTo'), options: others.map((d) => ({ value: d, label: d })) } }
-            : { show: [2], undo: 'cf.location.u' }),
-          refresh: () => Views.catalog(el),
-          run: (reassignTo) => api('/catalog/departments/' + encodeURIComponent(name), {
-            method: 'DELETE', body: empTotal ? { reassignTo } : undefined,
-          }),
-        });
+        const left = await deleteDepartment(name, departments.filter((d) => d !== name), () => Views.catalog(el));
         if (!left) return;
         AppConfig.departments = left;
         toast(t('cat.deptRemoved').replace('{name}', name), 'success');

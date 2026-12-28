@@ -75,6 +75,7 @@ function confirmDecision(a, decision, opts) {
     sub: [kind && t(kind), a.requesterName],
     rows: [
       requestAmount(a.payload) || [],
+      ...balanceRows(a.balance),
       ...(loan ? [[t('lc.returnDue'), due && fmtDate(due)], [t('lc.newDate'), requested && fmtDate(requested)]] : []),
       [t('tk.approval'), steps > 1 ? `${(a.currentLevel || 0) + 1} / ${steps}` : ''],
     ],

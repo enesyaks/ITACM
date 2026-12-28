@@ -3485,6 +3485,7 @@ button.af-parent-item,
   font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
   pointer-events: none;
 }
+.notif-badge.notif-onboarding { top: auto; bottom: 2px; background: #b45309; }
 .notif-badge.notif-badge-soft { background: #3525cd; }
 .notif-badge.hidden { display: none; }
 
@@ -6348,6 +6349,10 @@ body.ai-open .ai-panel { opacity: 1; visibility: visible; transform: none; }
 /* ---- loading states: boot splash + per-view spinner ---- */
 @keyframes itacm-spin { to { transform: rotate(360deg); } }
 #boot-splash { position: fixed; inset: 0; z-index: 9999; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--surface, #f7f6fb); transition: opacity .25s ease; }
+#server-wait { position: fixed; inset: 0; z-index: 9998; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 24px; text-align: center; background: var(--surface); color: var(--on-surface); }
+#server-wait > .ms { font-size: 44px; color: var(--on-surface-variant); }
+#server-wait p { margin: 0; max-width: 420px; line-height: 1.5; }
+#server-wait div { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 #boot-splash.hidden { opacity: 0; pointer-events: none; }
 .boot-spinner { width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--surface-container, #e9e6f2); border-top-color: var(--primary, #3525cd); animation: itacm-spin .8s linear infinite; }
 .boot-title { font: 600 13px/1.3 system-ui, -apple-system, sans-serif; color: var(--on-surface-variant, #464555); letter-spacing: .02em; text-align: center; }

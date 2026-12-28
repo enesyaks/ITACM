@@ -147,3 +147,14 @@
 .vf small .ms,.seat-caption .ms { font-size:16px; vertical-align:-3px; }
 .seat-check strong .ms { font-size:19px; vertical-align:-4px; }
 @media(max-width:600px) { .vf-team { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* What IT closes by hand after a campaign */
+.vf-review:focus { outline:none; }
+.vf-review .vf-row { align-items:center; }
+.vf-review .vf-row>div:first-child { flex:1; min-width:0; }
+.vf-review strong .ms { font-size:19px; vertical-align:-4px; }
+.vf-review small b { color:var(--on-surface); }
+.vf-review details { border-top:1px solid var(--outline-variant); }
+.vf-review summary { padding:14px 20px; }
+.vf-review .btn { min-height:40px; white-space:normal; }
+@media(max-width:800px) { .vf-review .vf-row { align-items:stretch; } .vf-review .btn { width:100%; min-height:44px; justify-content:center; } }

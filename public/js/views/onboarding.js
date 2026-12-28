@@ -763,13 +763,14 @@ async function refreshOnboardingBell() {
     const d = await api('/dashboard/stats');
     const due = (d.alerts && d.alerts.onboardingDueCount) || 0;
     const sched = (d.alerts && d.alerts.onboardingScheduledCount) || 0;
-    /* Badge: due count wins (urgent). If only upcoming scheduled, still show so staff can find it. */
+    /* Due wins (urgent); upcoming ones still show so staff can find them. This is a mark of its
+       own: the other badge on the bell is the unread count and belongs to refreshNotifBadge. */
     const n = due > 0 ? due : sched;
-    let badge = btn.querySelector('.notif-badge');
+    let badge = btn.querySelector('.notif-onboarding');
     if (n > 0) {
       if (!badge) {
         badge = document.createElement('span');
-        badge.className = 'notif-badge';
+        badge.className = 'notif-badge notif-onboarding';
         btn.appendChild(badge);
       }
       badge.textContent = n > 9 ? '9+' : String(n);

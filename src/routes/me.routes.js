@@ -161,20 +161,23 @@ router.get('/request-templates', requireTicketing, asyncHandler(async (req, res)
 
 /* Approvals the employee (as a manager) must act on — Portal accounts are
    confined to /me/*, so managers approve here rather than /api/approvals. */
+const { addToApprovals } = require('../providers/postgres/purchaseBalance');
 router.get('/approvals/pending', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
-  res.json({ success: true, data: emp ? await approvalService.listPending(emp.id) : [] });
+  res.json({ success: true, data: emp ? await addToApprovals(await approvalService.listPending(emp.id), req.user, emp.id) : [] });
 }));
 router.post('/approvals/:id/decide', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
-  res.json({ success: true, data: await approvalService.decide(req.params.id, {
+  const data = await approvalService.decide(req.params.id, {
     deciderUserId: req.user.uid || req.user.id,
     decision: req.body && req.body.decision,
     note: (req.body && req.body.note) || '',
     deciderName: (emp && emp.fullName) || (req.user && req.user.email) || 'Unknown',
     deciderEmployeeId: emp && emp.id,
     isAdmin: false,
-  }) });
+  });
+  await addToApprovals([data], req.user, emp && emp.id);
+  res.json({ success: true, data });
 }));
 // A Portal requester withdraws their OWN pending request (managers/requesters are
 // confined to /me/*). cancelByRequester enforces ownership; never admin here.

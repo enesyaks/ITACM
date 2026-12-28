@@ -3,6 +3,8 @@ const { query, withTransaction } = require('./pool');
 const { isUuid, mapRows } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
 const approvals = require('./approvalService');
+const balance = require('./purchaseBalance');
+const renewals = require('./purchaseRenewals');
 
 function requireValue(ok, msg = 'Invalid purchase details') {
   if (!ok) throw HttpError.badRequest(msg);
@@ -17,21 +19,45 @@ function currency(value) {
   requireValue(Intl.supportedValuesOf('currency').includes(code), 'Invalid currency');
   return code;
 }
-async function list() {
-  const { rows } = await query(`SELECT p.*,extract(year FROM coalesce(p.ordered_at,now()))::int AS budget_year,coalesce((SELECT json_agg(json_build_object('invoice',r.invoice,'units',r.units,'at',r.created_at,'tag',x.asset_tag)
-      ORDER BY r.created_at DESC) FROM purchase_receipts r LEFT JOIN assets x ON x.id=r.asset_id WHERE r.draft_id=p.id),'[]'::json) AS receipts,a.status AS approval_status,a.approver_name,a.decision_note,e.full_name AS requester
+/** People and departments change while a purchase is prepared; the approvers would then be the wrong ones. */
+const rerouted = () => HttpError.conflict('The requester or approval rules changed. Check and send again.', { code: 'purchase_route_changed' });
+
+/** Whose budget pays: the devices' department, else the requester's. The requester must be from there, or another manager would approve it. */
+function payingDepartment(purchase, employee) {
+  if (!purchase.device_department) return employee.department;
+  if (employee.department !== purchase.department)
+    throw HttpError.badRequest('The requester must be from the department that pays', { code: 'requester_department', value: purchase.department });
+  return purchase.department;
+}
+
+/** The manager first, then the approvers the rules add for this department and amount. */
+async function approvalLevels(run, quote, department) {
+  const { rows: [policy] } = await run('SELECT rules FROM center_policy WHERE id=1');
+  return ['manager', ...new Set(policy.rules
+    .filter((r) => r.currency === quote.currency && quote.total >= r.amount && (!r.department || department === r.department))
+    .map((r) => 'emp:' + r.employee))];
+}
+
+async function list(user) {
+  const { rows } = await query(`SELECT p.*,${balance.YEAR} AS budget_year,${balance.STATE} AS state,coalesce((SELECT json_agg(json_build_object('invoice',r.invoice,'units',r.units,'at',r.created_at,'tag',x.asset_tag)
+      ORDER BY r.created_at DESC) FROM purchase_receipts r LEFT JOIN assets x ON x.id=r.asset_id WHERE r.draft_id=p.id),'[]'::json) AS receipts,
+      coalesce((SELECT json_agg(json_build_object('assetId',x.id,'tag',x.asset_tag,'model',concat_ws(' ',x.brand,x.model),
+        'replacedAt',r.replaced_at,'replacedBy',n.asset_tag,
+        'category',x.category,'location',x.location,'department',nullif(btrim(h.department),'')) ORDER BY x.asset_tag)
+        FROM purchase_renewals r JOIN assets x ON x.id=r.asset_id LEFT JOIN employees h ON h.id=x.current_employee_id LEFT JOIN assets n ON n.id=r.replaced_by WHERE r.draft_id=p.id),'[]'::json) AS renewals,
+      a.status AS approval_status,a.approver_name,a.decision_note,e.full_name AS requester
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id LEFT JOIN employees e ON e.id=p.requester_id
     WHERE p.cancelled_at IS NULL ORDER BY p.received_at NULLS FIRST,p.created_at DESC`);
-  const budgets = await query(`SELECT b.*,coalesce(sum((p.quotes->p.selected->>'total')::numeric)
-      FILTER (WHERE p.ordered_at IS NOT NULL),0) AS committed,
-    coalesce(sum((p.quotes->p.selected->>'total')::numeric)
-      FILTER (WHERE p.ordered_at IS NULL AND a.status='approved'),0) AS approved_unordered
-    FROM purchase_budgets b LEFT JOIN purchase_drafts p ON p.department=b.department
-     AND p.cancelled_at IS NULL AND extract(year FROM coalesce(p.ordered_at,now()))=b.fiscal_year
-     AND p.quotes->p.selected->>'currency'=b.currency
-    LEFT JOIN approval_requests a ON a.id=p.approval_id
-    GROUP BY b.department,b.fiscal_year,b.currency ORDER BY b.fiscal_year DESC,b.department,b.currency`);
-  return { items: mapRows(rows), budgets: mapRows(budgets.rows) };
+  const shown = renewals.reader(user);
+  for (const p of rows) p.renewals = await renewals.redact(p.renewals, shown);
+  const totals = await balance.totals();
+  const items = rows.map(({ state, ...p }) => ({ ...p, ...balance.forItem(totals, { ...p, year: p.budget_year, state }) }));
+  // Older clients read `amount`, `committed` and `approvedUnordered`, as text.
+  const budgets = totals.filter((b) => b.budget !== null).map(({ budget, year, ordered, approved, ...b }) => ({
+    ...b, fiscalYear: year, amount: budget.toFixed(2), ordered, approved,
+    committed: String(ordered), approvedUnordered: String(approved),
+  }));
+  return { items: mapRows(items), budgets, replacements: await renewals.closing(user) };
 }
 // Quotes are append-only. Resolve the manager before holding a connection for the
 // transaction, then check the current draft state under the row lock.
@@ -41,22 +67,25 @@ async function prepareSubmission(input) {
   requireValue(/^\d+$/.test(String(input.index)) && Number.isInteger(index) && isUuid(input.requester));
   const {
     rows: [p],
-  } = await query('SELECT item,quantity,quotes FROM purchase_drafts WHERE id=$1', [id]);
+  } = await query('SELECT item,quantity,quotes,department,device_department FROM purchase_drafts WHERE id=$1', [id]);
   requireValue(p?.quotes[index]);
   const {
     rows: [emp],
-  } = await query("SELECT id,full_name,department FROM employees WHERE id=$1 AND status='Active'", [
+  } = await query("SELECT id,full_name,nullif(btrim(department),'') AS department FROM employees WHERE id=$1 AND status='Active'", [
     input.requester,
   ]);
   requireValue(emp, 'Select an active requester');
   const q = p.quotes[index];
-  const {rows:[policy]}=await query('SELECT rules FROM center_policy WHERE id=1');
-  const levels=['manager',...new Set(policy.rules.filter(r=>r.currency===q.currency&&q.total>=r.amount&&(!r.department||emp.department===r.department)).map(r=>'emp:'+r.employee))];
+  const department = payingDepartment(p, emp);
+  const levels = await approvalLevels(query, q, department);
   const preview=await approvals.previewChain(emp.id,levels);
   requireValue(preview.length===levels.length&&preview.every(s=>s.approvers.length),'The manager or a required approver is unavailable');
   if (input.action === 'preview') {
     requireValue((await approvals.getConfig()).enabled, 'Enable approvals and assign an active manager first');
-    return { department: emp.department, steps: preview.map(step => step.approvers) };
+    const rows = await balance.totals({ departments: [department] });
+    const { rows: [now] } = await query('SELECT extract(year FROM now())::int AS year');
+    return { department, steps: preview.map(step => step.approvers),
+      balance: balance.forItem(rows, { department, year: now.year, quotes: [q], selected: 0 }).balance };
   }
   const plan = await approvals.createRequest({
     type: 'purchase_request',
@@ -69,8 +98,15 @@ async function prepareSubmission(input) {
     prepare: true,
   });
   requireValue(plan.insert, 'Enable approvals and assign an active manager first');
-  return { plan, index, emp };
+  return { plan, index, emp, department, levels, quote: q };
 }
+
+// A department can be merged away while a budget or purchase is being written to
+// it. Merging takes the stronger lock on this table, so one waits for the other.
+const withDepartments = (work) => withTransaction(async (c) => {
+  await c.query('LOCK TABLE departments IN ROW EXCLUSIVE MODE');
+  return work(c);
+});
 
 async function change(input, actor) {
   const { action, id } = input;
@@ -85,12 +121,7 @@ async function change(input, actor) {
     );
     if (input.renewalAssetId != null) {
       requireValue(actor && require('./renewalAccess').manages(actor) && isUuid(input.renewalAssetId) && +input.quantity===1);
-      const result=await query(`INSERT INTO purchase_drafts(item,quantity,renewal_asset_id)
-        SELECT $1,1,id FROM assets WHERE id=$2 AND status NOT IN ('Sold','Scrap')
-          AND EXISTS(SELECT FROM app_settings WHERE id=1 AND renewals_enabled)
-        ON CONFLICT DO NOTHING RETURNING id`,[item,input.renewalAssetId]);
-      requireValue(result.rowCount,'Renewal unavailable');
-      return result.rows[0];
+      return withDepartments(c => renewals.openSingle(c,item,input.renewalAssetId));
     }
     const { rows } = await query('INSERT INTO purchase_drafts(item,quantity) VALUES($1,$2) RETURNING id', [
       item,
@@ -98,23 +129,34 @@ async function change(input, actor) {
     ]);
     return rows[0];
   }
+  if (action === 'renew') {
+    const item = typeof input.item === 'string' ? input.item.trim() : '';
+    requireValue(actor && item.length && item.length <= 160);
+    const readable = await renewals.readerFor(actor, input.assetIds);
+    return withDepartments(c => renewals.open(c, { ...input, item }, readable));
+  }
+  if (action === 'keep') {
+    const readable = await renewals.readerFor(actor, [input.assetId]);
+    return withDepartments(c => renewals.keep(c, input.assetId, readable, actor));
+  }
   if (action === 'budget') {
     const year = Number(input.year);
     requireValue(Number.isInteger(year) && year >= 2000 && year <= 2200);
-    const result = await query(
+    const result = await withDepartments(c => c.query(
       `INSERT INTO purchase_budgets(department,fiscal_year,currency,amount)
        SELECT name,$2,$3,$4 FROM departments WHERE name=$1
        ON CONFLICT(department,fiscal_year,currency) DO UPDATE SET amount=EXCLUDED.amount`,
       [input.department, year, currency(input.currency), amount(input.amount)]
-    );
+    ));
     requireValue(result.rowCount, 'Unknown department');
     return { saved: true };
   }
   requireValue(isUuid(id));
   if (action === 'preview') return prepareSubmission(input);
   const prepared = action === 'submit' ? await prepareSubmission(input) : null;
-  let request;
-  await withTransaction(async (c) => {
+  const readable = action === 'receive' ? await renewals.readerForDraft(actor, id) : null;
+  let request, shown;
+  await withDepartments(async (c) => {
     const {
       rows: [p],
     } = await c.query(
@@ -132,6 +174,7 @@ async function change(input, actor) {
     } else if (action === 'cancel') {
       requireValue(draft);
       await c.query('UPDATE purchase_drafts SET cancelled_at=now() WHERE id=$1', [id]);
+      await renewals.release(c, id);
     } else if (action === 'quote') {
       const vendor = String(input.vendor || '').trim();
       requireValue(draft && vendor.length && vendor.length <= 120 && p.quotes.length < 40);
@@ -142,17 +185,25 @@ async function change(input, actor) {
       ]);
     } else if (action === 'submit') {
       requireValue(draft);
-      const { plan, index, emp } = prepared;
-      request = await plan.insert(c.query.bind(c));
+      const { plan, index, emp, department, levels, quote } = prepared;
+      const run = c.query.bind(c);
+      // The approvers were found outside this transaction: hold the person still and compare.
+      const { rows: [now] } = await run(
+        "SELECT nullif(btrim(department),'') AS department FROM employees WHERE id=$1 AND status='Active' FOR SHARE", [emp.id]);
+      if (!now || now.department !== emp.department || payingDepartment(p, now) !== department
+        || (await approvalLevels(run, quote, department)).join() !== levels.join()) throw rerouted();
+      request = await plan.insert(run);
       await c.query(
-        `UPDATE purchase_drafts SET selected=$2,approval_id=$3,requester_id=$4,department=$5 WHERE id=$1`,
-        [id, index, request.id, emp.id, emp.department]
+        `UPDATE purchase_drafts SET selected=$2,approval_id=$3,requester_id=$4,
+          department=$5 WHERE id=$1`,
+        [id, index, request.id, emp.id, department]
       );
     } else if (action === 'order') {
       requireValue(p.status === 'approved' && !p.ordered_at, 'Manager approval is required');
       if (input.approvalId) requireValue(input.approvalId===p.approval_id, 'Purchase changed. Revise and request approval again.');
       const s=p.payload?.snapshot, q=p.quotes[p.selected];
       if(s)requireValue(s.item===p.item&&s.quantity===p.quantity&&s.vendor===q?.vendor&&s.total===q.total&&s.currency===q.currency,'Purchase changed. Revise and request approval again.');
+      await balance.lock(c,p.department);
       if(input.expected)requireValue(require('./itCalendar').validDate(input.expected));
       await c.query('UPDATE purchase_drafts SET ordered_at=now(),expected_delivery=$2 WHERE id=$1', [id,input.expected||null]);
     } else if (action === 'receive') {
@@ -184,6 +235,7 @@ async function change(input, actor) {
         const asset=(await c.query('SELECT id,status,asset_tag,current_employee_id FROM assets WHERE asset_tag=$1 FOR UPDATE',[input.assetTag.trim()])).rows[0];
         requireValue(asset,'Unknown asset tag');
         requireValue(asset.status==='In Stock' && !asset.current_employee_id && asset.id!==p.renewal_asset_id &&
+          !(await c.query('SELECT 1 FROM purchase_renewals WHERE draft_id=$1 AND asset_id=$2',[id,asset.id])).rowCount &&
           !(await c.query("SELECT 1 FROM asset_wipes WHERE asset_id=$1 AND state NOT IN ('cancelled','closed') UNION ALL SELECT 1 FROM loan_slots WHERE asset_id=$1 AND cancelled_by IS NULL AND ends>=current_date",[asset.id])).rowCount,'Asset unavailable');
         requireValue(!(await c.query('SELECT 1 FROM purchase_receipts WHERE asset_id=$1',[asset.id])).rowCount,'Asset already received');
         if(input.warranty) await c.query('UPDATE assets SET warranty_end_date=coalesce(warranty_end_date,$2) WHERE id=$1',[asset.id,input.warranty]);
@@ -191,6 +243,7 @@ async function change(input, actor) {
       }
       await require('./assetService').recordPurchaseCost(c,assets,
         {order:p,first:p.received_quantity,created:serials!==undefined},actor);
+      if(assets.length) await renewals.replace(c,id,assets,input.replaces,readable);
       // A unique request id on the first row protects the entire atomic batch.
       for(const [i,asset] of (assets.length?assets:[null]).entries()){
         await c.query(`INSERT INTO purchase_receipts(draft_id,units,invoice,asset_id,request_id) VALUES($1,$2,$3,$4,$5)`,
@@ -202,8 +255,10 @@ async function change(input, actor) {
         [id,invoice,assets[0]?.id||null,input.warranty||null,units]
       );
     } else throw HttpError.badRequest('Unknown purchase action');
+    if (['quote','submit','order'].includes(action)) shown = (await balance.forPurchases([id], { run: c.query.bind(c) })).get(id);
   });
   if (request) await approvals.announceStep(request);
-  return { id };
+  if (action === 'quote') return { id, balance: shown.balances.at(-1) };
+  return shown ? { id, balance: shown.balance } : { id };
 }
 module.exports = { list, change };

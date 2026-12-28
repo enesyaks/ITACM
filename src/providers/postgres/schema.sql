@@ -1297,11 +1297,16 @@ CREATE TABLE IF NOT EXISTS verification_items (
 CREATE INDEX IF NOT EXISTS verification_round_items ON verification_items(round_id);
 CREATE UNIQUE INDEX IF NOT EXISTS verification_open ON verification_items(kind,item_id) WHERE result IS NULL;
 CREATE INDEX IF NOT EXISTS verification_employee ON verification_items(employee_id,answered);
+-- When IT closed a "not in my team" or "nobody to ask" record; without a name it closed by itself.
+ALTER TABLE verification_items ADD COLUMN IF NOT EXISTS closed_at timestamptz;
+ALTER TABLE verification_items ADD COLUMN IF NOT EXISTS closed_by uuid;
 CREATE OR REPLACE FUNCTION retire_verification() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP='UPDATE' AND OLD.current_employee_id IS NOT DISTINCT FROM NEW.current_employee_id THEN RETURN NEW; END IF;
  UPDATE verification_items SET result='returned', answered=now()
  WHERE kind IN (TG_TABLE_NAME,TG_TABLE_NAME||'_manager') AND item_id=OLD.id AND result IS NULL;
+ UPDATE verification_items SET closed_at=now()
+ WHERE kind=TG_TABLE_NAME||'_manager' AND item_id=OLD.id AND result IN ('notMine','unrouted') AND closed_at IS NULL;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;

@@ -16,8 +16,8 @@ const ROUTES = {
   // from the Dashboard HR card, so the filing surface and the approving surface
   // stay separate.
   '#/hr': { title: 'HR Requests', view: 'hr', icon: 'group_add', hrOnly: true },
-  '#/renewals': {title:'Refresh budget',view:'renewals',icon:'savings',module:'renewals',perm:'viewRenewals'},
   '#/assets': { title: 'Hardware', view: 'assets', icon: 'devices' },
+  '#/purchases': { title: 'Purchasing', view: 'purchases', icon: 'shopping_cart', allow: () => Purchasing.seesBudgets() },
   '#/network': { title: 'Network & Server', view: 'network', icon: 'dns' },
   '#/catalog': { title: 'Product Catalog', view: 'catalog', icon: 'category' },
   '#/licenses': { title: 'Software & Licenses', view: 'licenses', icon: 'workspace_premium' },
@@ -121,7 +121,8 @@ function selfServiceTarget(rawHash, params) {
 }
 
 function isSelfServiceHash(hash) {
-  if(hash==='#/renewals')return moduleOn('renewals')&&Auth.can('viewRenewals');
+  // A manager without IT access opens the budgets shared with them here.
+  if (hash === '#/purchases') return Auth.can('viewRenewals');
   if (hash === '#/notifications') return true;
   if (hash === '#/my-tickets' || hash === '#/my-kb') return moduleOn('ticketing');
   return false;
@@ -175,6 +176,7 @@ function permittedNavEntries() {
     if (r.module && !moduleOn(r.module)) return false;
     if (r.hrOnly) return isHrUser(); // HR screen: any HR account, grouped or not
     if (r.iam && !hasAllIam(r.iam)) return false;
+    if (r.allow && !r.allow()) return false;
     return !r.perm || Auth.can(r.perm);
   });
 }
@@ -414,6 +416,8 @@ async function navigate() {
   const [rawHash, rawQuery] = location.hash.split('?');
   const homeHash = isPortalUser() ? PORTAL_HASH : (isHrConfined() ? HR_HOME_HASH : '#/dashboard');
   const params = Object.fromEntries(new URLSearchParams(rawQuery || ''));
+  const moved = movedAddress(rawHash, params);
+  if (moved) { location.replace(moved); return; }
   const view = $('#view');
   const goHome = { label: t('error.goHome'), icon: 'home', primary: true, onClick: () => { location.hash = homeHash; } };
 
@@ -450,7 +454,7 @@ async function navigate() {
   // Dashboard, and this page is scoped to the people who file the tickets.
   if (route.hrOnly && !isHrUser()) { location.hash = homeHash; return; }
   // A route the user isn't permitted to open → 403 screen (clearer than a silent bounce).
-  if ((route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam))) {
+  if ((route.perm && !Auth.can(route.perm)) || (route.iam && !hasAllIam(route.iam)) || (route.allow && !route.allow())) {
     markActiveNav(null);
     view.dataset.navGen = String(gen);
     renderErrorState(view, {
@@ -798,7 +802,7 @@ async function showApp() {
     window.__mobileShellReady = true;
     initMobileShell();
   }
-  startInboxStream();
+  LiveInbox.start(refreshNotifBadge);
   NotificationSound.start(Auth.profile);
   refreshNotifBadge();
   renderNav();
@@ -843,7 +847,7 @@ async function showApp() {
 
 function showLogin() {
   document.querySelector('.wt-dialog')?.close();
-  inboxConnection?.abort();
+  LiveInbox.stop();
   NotificationSound.reset();
   notifSequence++;
   _lastNotifUnread=null;
@@ -2755,37 +2759,6 @@ function notifIcon(type) {
 // Poll the unread count, paint the bell badge, and pop a toast when new ones land.
 let _lastNotifUnread = null;
 let notifOwner, notifSequence=0, newestNotice, polling=false;
-let inboxConnection,streaming=false;
-function startInboxStream(){
-  if(typeof TextDecoderStream==='undefined')return;
-  inboxConnection?.abort();
-  const connection=new AbortController();
-  inboxConnection=connection;
-  const {signal}=connection;
-  streaming=false;
-  async function listen(){
-    if(signal.aborted)return;
-    try{
-      const response=await fetch('/api/me/notifications/stream',{signal,headers:{Authorization:'Bearer '+Auth.token}});
-      if(!response.ok || !response.body)throw new Error('Stream unavailable');
-      const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer='';
-      while(!signal.aborted){
-        const {value,done}=await reader.read();
-        if(done)break;
-        buffer+=value;
-        const events=buffer.split('\n\n');
-        buffer=events.pop();
-        if(events.some(e=>e.startsWith('data:'))){
-          streaming=true;
-          await refreshNotifBadge();
-        }
-      }
-    }catch{/* fallback polling continues on unsupported browsers */}
-    if(!signal.aborted){streaming=false;setTimeout(listen,3000);}
-  }
-  listen();
-}
 async function refreshNotifBadge() {
   if (!Auth.profile) return;
   const profile=Auth.profile;
@@ -3177,7 +3150,6 @@ async function showSettings() {
       <div class="settings-shell">
         ${Auth.canIam('automation','manage')?`<a class="btn btn-outline" href="#/automation"><span class="ms">bolt</span>${esc(t('recovery.automation'))}</a>`:''}
         ${Auth.canIam('storage','read')?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
-        ${Auth.profile?.role==='Owner'?`<label class="life-loan"><input type="checkbox" id="set-renewals" ${AppConfig.renewalsEnabled?'checked':''}> <span class="ms">savings</span> ${esc(t('nav.renewals'))}</label>`:''}
         <div class="settings-intro">
           <p class="settings-lede">Workspace identity, zimmet look, and barcode labels used across the app.</p>
           <span class="draft-chip">Owner only</span>
@@ -3402,7 +3374,6 @@ async function showSettings() {
           const saved = await api('/settings', {
             method: 'PUT',
             body: {
-              renewalsEnabled: $('#set-renewals',overlay)?.checked,
               companyName: $('#set-company', overlay).value.trim(),
               companyLogo: newLogo || undefined,
               companyAddress: $('#set-address', overlay).value.trim(),
@@ -3418,9 +3389,7 @@ async function showSettings() {
           });
           Companies.invalidate();
           await Companies.load();
-          AppConfig.renewalsEnabled=!!saved.renewalsEnabled;
           renderNav();
-          if(!saved.renewalsEnabled&&location.hash.startsWith('#/renewals'))location.hash='#/dashboard';
           AppConfig.companyName = saved.companyName;
           AppConfig.companyLogo = saved.companyLogo;
           AppConfig.companyAddress = saved.companyAddress;
@@ -3938,7 +3907,7 @@ async function init() {
     }
   })();
   setInterval(async()=>{
-    if(streaming || document.hidden || !Auth.profile || polling)return;
+    if(LiveInbox.live || document.hidden || !Auth.profile || polling)return;
     polling=true;
     try{await refreshNotifBadge();}finally{polling=false;}
   },5000);
@@ -3989,7 +3958,7 @@ async function init() {
   }, true);
 
   // First run → onboarding wizard.
-  if (AppConfig.onboarded === false) {
+  if (AppConfig.onboarded === false && !AppConfig.configError) {
     showOnboarding();
     return;
   }
@@ -4001,15 +3970,50 @@ async function init() {
   }
 
   // Resume session if a token is stored and still valid.
-  if (Auth.token) {
-    try {
-      const profile = await api('/auth/verify-token', { method: 'POST' });
-      Auth.save(Auth.token, profile);
-      showApp();
-      return;
-    } catch { Auth.clear(); }
-  }
+  if (Auth.token) return resumeSession();
   showLogin();
+}
+
+/** The server looked at the session and said no. An outage says nothing about it. */
+function sessionRefused(err) {
+  return err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
+}
+
+async function resumeSession() {
+  try {
+    const profile = await api('/auth/verify-token', { method: 'POST' });
+    Auth.save(Auth.token, profile);
+  } catch (err) {
+    if (!sessionRefused(err)) return showServerWait();
+    Auth.clear();
+    return showLogin();
+  }
+  return showApp();
+}
+
+/** The server does not answer: keep the session and let the person try again. */
+function showServerWait() {
+  hideBootSplash();
+  document.getElementById('server-wait')?.remove();
+  const box = document.createElement('div');
+  box.id = 'server-wait';
+  box.innerHTML = `<span class="ms" aria-hidden="true">cloud_off</span>
+    <p role="alert">${esc(t('boot.wait'))}</p>
+    <div><button type="button" class="btn btn-primary" data-retry>${esc(t('cf.retry'))}</button>
+    <button type="button" class="btn btn-outline" data-signout>${esc(t('common.signout'))}</button></div>`;
+  document.body.append(box);
+  const retry = box.querySelector('[data-retry]');
+  retry.onclick = async () => {
+    retry.disabled = true;
+    await loadAppConfig();
+    if (typeof refreshLang === 'function') refreshLang();
+    applyStaticI18n();
+    applyBranding();
+    box.remove();
+    await resumeSession();
+  };
+  box.querySelector('[data-signout]').onclick = () => { box.remove(); Auth.clear(); showLogin(); };
+  retry.focus();
 }
 
 // Boot. If init throws before any screen renders, fall back to login so the

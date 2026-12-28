@@ -13,8 +13,9 @@ async function getEolAssets() {
     await client.query(`DECLARE fleet_rows NO SCROLL CURSOR FOR SELECT a.id, a.asset_tag, a.brand, a.model, a.category, a.location,
                     a.current_employee_id, a.current_employee_name, a.purchase_date, a.lifecycle_months,
                     a.cost, a.salvage_value,
-                    cm.lifecycle_months AS model_lifecycle_months
+                    cm.lifecycle_months AS model_lifecycle_months, rn.renewal
              FROM assets a
+             ${require('./purchaseRenewals').MARKER}
              LEFT JOIN catalog_models cm ON cm.category = a.category AND cm.brand = a.brand AND cm.model = a.model
              WHERE a.status IN ('In Stock', 'Assigned', 'In Repair', 'Reserved')`);
     const lc = resolveLifecycles(lcRes.rows[0]?.lifecycles);
@@ -52,9 +53,9 @@ async function getEolAssets() {
 
       const pd = row.purchase_date;
       const life = lifecycleProgress(pd, months, now);
-      if (!life.eol) return;
+      if (!life.eol || row.renewal?.state === 'replaced') return;
       if (!life.overdue) {
-        if (life.pct >= 90) soonCount++;
+        if (life.due) soonCount++;
         return;
       }
       overdueCount++;

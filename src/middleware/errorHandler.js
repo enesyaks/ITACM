@@ -1,6 +1,14 @@
 const { HttpError } = require('../utils/httpError');
 const { isOutage } = require('../utils/outage');
 
+/** Refusals raised by the lifecycle triggers on `assets` (migration 125), whichever screen caused the change. */
+const LIFECYCLE = {
+  'Pending disposal review': { code: 'disposal_pending' },
+  'Verified disposal evidence required': { code: 'disposal_evidence' },
+  'Return loan first': { code: 'loan_open' },
+  'Equipment reservation must be released first': { code: 'reservation_open' },
+};
+
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, next) {
   if (err instanceof HttpError) {
@@ -9,6 +17,10 @@ function errorHandler(err, req, res, next) {
       error: err.message,
       ...(err.details ? { details: err.details } : {}),
     });
+  }
+
+  if (err?.code === '23514' && Object.hasOwn(LIFECYCLE, err.message)) {
+    return res.status(409).json({ success: false, error: err.message, details: LIFECYCLE[err.message] });
   }
 
   // express.json body-parser limit

@@ -90,9 +90,6 @@ test(
     assert.deepEqual(await l.mine(person), []);
     const create = (actor) =>
       p.change({ action: 'create', quantity: 1, item: 'Refresh', renewalAssetId: a.id }, actor);
-    await assert.rejects(create(u));
-    await assert.rejects(r.report(u, year));
-    await query('UPDATE app_settings SET renewals_enabled=true');
     await assert.rejects(r.report(person, year));
     await assert.rejects(create(person));
     await assert.rejects(r.report(u, 2201));

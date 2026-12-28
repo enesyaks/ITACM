@@ -63,8 +63,7 @@ function renderAssetsSkeletonShell(el) {
 
 Views.assets = async function (el, params = {}) {
   const viewGeneration = el.dataset.navGen;
-  const canPurchase = Auth.canIam('dashboard','read') && Auth.canIam('procurement','manage');
-  if (params.purchases==='1' && canPurchase) return Views.purchases(el, params);
+  const canPurchase = Purchasing.buys();
   if (isStaleView(el)) return;
   // First paint (page opened / arrived from another view): show a full skeleton
   // immediately so the load is visible rather than a blank gap. A re-render of
@@ -113,7 +112,12 @@ Views.assets = async function (el, params = {}) {
   const sortOrder = (params.order === 'asc' || params.order === 'desc')
     ? params.order
     : (params.sort ? 'asc' : pref.order);
-  const useLifecycle = params.lifecycle === 'overdue' || params.lifecycle === 'soon';
+  const renewMonths = Renewal.months(params);
+  const renewDepartment = renewMonths ? params.department || '' : '';
+  // These filters are worked out here, over the complete list.
+  const useLifecycle = !!renewMonths || params.lifecycle === 'overdue' || params.lifecycle === 'soon';
+  const canSelect = Auth.canIam('asset', 'update') || Auth.canIam('asset', 'manage') || Auth.canIam('asset', 'unassign')
+    || Auth.canIam('maintenance', 'create') || canPurchase;
   let page = Math.max(1, Number(params.page) || 1);
   const HW_CATS = ['Laptop', 'Desktop', 'Monitor', 'Television', 'Phone', 'Tablet', 'Printer', 'Keyboard', 'Mouse', 'Headset', 'Docking Station', 'Webcam', 'Peripheral', 'Accessory', 'Other'];
   const STATUSES = ['In Stock', 'Assigned', 'In Repair', 'Reserved', 'Scrap', 'Sold'];
@@ -144,9 +148,10 @@ Views.assets = async function (el, params = {}) {
     q.set('limit', String(PAGE_SIZE));
     q.set('offset', String((page - 1) * PAGE_SIZE));
   }
-  let [{ items, total }, counts] = await Promise.all([
+  let [{ items, total }, figures, counts] = await Promise.all([
     loadHardware(q),
-    scopedView
+    renewMonths ? Renewal.figures() : null,
+    scopedView || renewMonths
       ? null
       : api('/assets/summary?categories=' + encodeURIComponent(HW_CATS.join(','))).catch(() => null),
   ]);
@@ -175,8 +180,12 @@ Views.assets = async function (el, params = {}) {
   if (el.dataset.navGen !== viewGeneration || isStaleView(el)) return;
   const a = counts || { total: 0, inStock: 0, inRepair: 0, assigned: 0 };
 
-  if (useLifecycle) {
-    if (params.lifecycle === 'overdue') {
+  let loaded = items; // before the renewal filter: its department list and tiles come from here
+  function applyLifecycle() {
+    if (!useLifecycle) return;
+    loaded = items;
+    if (renewMonths) items = Renewal.pick(items, renewMonths, renewDepartment);
+    else if (params.lifecycle === 'overdue') {
       items = items.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap' && x.status !== 'Sold');
     } else {
       items = items.filter((x) => {
@@ -187,6 +196,7 @@ Views.assets = async function (el, params = {}) {
     total = items.length;
     items = sortHwItems(items, sortKey, sortOrder);
   }
+  applyLifecycle();
 
   // Paging is recomputed on every results render (initial + in-place search
   // refresh) inside resultsCardHTML(); safePage is kept here because cur() reads
@@ -197,7 +207,7 @@ Views.assets = async function (el, params = {}) {
   selectedCats.forEach((c) => chips.push({ key: 'category', value: c, label: `${t('asset.f.category')}: ${c}` }));
   selectedLocs.forEach((l) => chips.push({ key: 'location', value: l, label: `${t('asset.f.location')}: ${l}` }));
   selectedCompanies.forEach((c) => chips.push({ key: 'companyId', value: c, label: `${t('co.field')}: ${Companies.nameOf(c)}` }));
-  if (params.lifecycle) chips.push({ key: 'lifecycle', label: `${t(params.lifecycle === 'overdue' ? 'network.pastEol' : 'asset.eolSoon')}` });
+  if (params.lifecycle && !renewMonths) chips.push({ key: 'lifecycle', label: `${t(params.lifecycle === 'overdue' ? 'network.pastEol' : 'asset.eolSoon')}` });
   if (params.search) chips.push({ key: 'search', label: `${t('common.search')}: ${params.search}` });
 
   const setHash = (next) => {
@@ -211,7 +221,10 @@ Views.assets = async function (el, params = {}) {
     status: selectedStatus.join(','),
     category: selectedCats.join(','),
     location: selectedLocs.join(','),
-    lifecycle: params.lifecycle || '',
+    companyId: selectedCompanies.join(','),
+    lifecycle: renewMonths ? '' : params.lifecycle || '',
+    renew: renewMonths,
+    department: renewDepartment,
     sort: sortKey,
     order: sortOrder,
     page: String(safePage),
@@ -233,7 +246,8 @@ Views.assets = async function (el, params = {}) {
   // from the ⚙ Sütunlar popover and the choice persists per browser. The check
   // and action columns are structural (rendered outside this list).
   const cols = columnPicker({
-    storageKey: 'itacm_cols_assets',
+    // The renewal list starts with who uses the device and when it was bought.
+    storageKey: renewMonths ? 'itacm_cols_renewal' : 'itacm_cols_assets',
     onChange: () => {
       const slot = $('#asset-results', el);
       if (slot) { slot.innerHTML = resultsCardHTML(); bindResultsSelection(); renderBulkBar(); }
@@ -245,14 +259,14 @@ Views.assets = async function (el, params = {}) {
       { key: 'brandModel', label: t('hw.colBrandModel') || 'Brand & Model', sortKey: 'brand',
         render: (x) => { const s = x.specs ? [x.specs.cpu, x.specs.ram].filter(Boolean).join(', ') : ''; return `<div class="hw-product"><span class="hw-cat" title="${esc(x.category)}"><span class="ms">${esc(catIcon(x.category))}</span></span><div class="hw-product-text"><div class="cell-title">${esc(x.brand)} ${esc(x.model)}</div><div class="cell-sub">${esc(x.category)}${s ? ' · ' + esc(s) : ''}</div></div></div>`; },
         csv: (x) => `${x.brand} ${x.model}` },
-      { key: 'serialNumber', label: t('hw.colSerial') || 'Serial No', sortKey: 'serialNumber', tdClass: 'mono hw-serial',
+      { key: 'serialNumber', label: t('hw.colSerial') || 'Serial No', default: !renewMonths, sortKey: 'serialNumber', tdClass: 'mono hw-serial',
         render: (x) => esc(x.serialNumber || '—'), csv: (x) => x.serialNumber || '' },
-      { key: 'mac', label: t('hw.colMac') || 'MAC', sortKey: 'mac', tdClass: 'mono hw-mac',
+      { key: 'mac', label: t('hw.colMac') || 'MAC', default: !renewMonths, sortKey: 'mac', tdClass: 'mono hw-mac',
         render: (x) => { const m = x.macEthernet || x.macWifi; return m ? esc(m) : '<span class="hw-na">—</span>'; }, csv: (x) => x.macEthernet || x.macWifi || '' },
-      { key: 'location', label: t('network.colLocation') || 'Location', sortKey: 'location', tdClass: 'hw-loc',
+      { key: 'location', label: t('network.colLocation') || 'Location', default: !renewMonths, sortKey: 'location', tdClass: 'hw-loc',
         render: (x) => esc(x.location || '—'), csv: (x) => x.location || '' },
       { key: 'status', label: t('common.status'), mandatory: true, sortKey: 'status',
-        render: (x) => `<div class="hw-status">${badge(x.status)}${lifePills(x)}</div>`, csv: (x) => x.status },
+        render: (x) => `<div class="hw-status">${badge(x.status)}${lifePills(x)}${renewalPill(x)}</div>`, csv: (x) => x.status },
       { key: 'category', label: t('cols.category'), default: false, render: (x) => esc(x.category || '—'), csv: (x) => x.category || '' },
       // Owning entity. Shown by default once a second company exists, because on
       // a holding install "whose laptop is this" is a question the list is asked
@@ -269,8 +283,8 @@ Views.assets = async function (el, params = {}) {
       { key: 'os', label: t('cols.os'), default: false, render: (x) => esc((x.specs && x.specs.os) || '—'), csv: (x) => (x.specs && x.specs.os) || '' },
       { key: 'hostname', label: t('cols.hostname'), default: false, render: (x) => esc((x.specs && x.specs.hostname) || '—'), csv: (x) => (x.specs && x.specs.hostname) || '' },
       { key: 'ip', label: t('cols.ip'), default: false, tdClass: 'mono', render: (x) => esc((x.specs && x.specs.ipAddress) || '—'), csv: (x) => (x.specs && x.specs.ipAddress) || '' },
-      { key: 'holder', label: t('cols.holder'), default: false, render: (x) => esc((x.currentEmployee && x.currentEmployee.fullName) || x.currentEmployeeName || '—'), csv: (x) => (x.currentEmployee && x.currentEmployee.fullName) || x.currentEmployeeName || '' },
-      { key: 'purchaseDate', label: t('cols.purchase'), default: false, render: (x) => esc(x.purchaseDate ? fmtDate(x.purchaseDate) : '—'), csv: (x) => (x.purchaseDate ? fmtDate(x.purchaseDate) : '') },
+      { key: 'holder', label: t('cols.holder'), default: !!renewMonths, render: (x) => esc((x.currentEmployee && x.currentEmployee.fullName) || x.currentEmployeeName || '—'), csv: (x) => (x.currentEmployee && x.currentEmployee.fullName) || x.currentEmployeeName || '' },
+      { key: 'purchaseDate', label: t('cols.purchase'), default: !!renewMonths, render: (x) => esc(x.purchaseDate ? fmtDate(x.purchaseDate) : '—'), csv: (x) => (x.purchaseDate ? fmtDate(x.purchaseDate) : '') },
       { key: 'warranty', label: t('cols.warranty'), default: false, render: (x) => esc(x.warrantyEndDate ? fmtDate(x.warrantyEndDate) : '—'), csv: (x) => (x.warrantyEndDate ? fmtDate(x.warrantyEndDate) : '') },
       { key: 'life', label: t('cols.life'), default: false, render: (x) => (x.lifecycleMonths != null ? esc(String(x.lifecycleMonths)) : '—'), csv: (x) => (x.lifecycleMonths != null ? String(x.lifecycleMonths) : '') },
       { key: 'cost', label: t('cols.cost'), default: false, render: (x) => (canViewAssetCosts ? (x.cost ? money(x.cost) : '—') : '—'), csv: (x) => (canViewAssetCosts && x.cost ? String(x.cost) : '') },
@@ -316,13 +330,14 @@ Views.assets = async function (el, params = {}) {
           return `
           <div tabindex="0" data-enter-open class="m-asset-card ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''} ${x.status === 'Reserved' ? 'row-reserved' : ''}" data-open-asset="${esc(x.id)}">
             <div class="m-asset-top">
+              ${canSelect ? `<label class="m-pick"><input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}"></label>` : ''}
               <span class="icon-chip chip-indigo"><span class="ms">${esc(catIcon(x.category))}</span></span>
               <div style="flex:1;min-width:0">
                 <div class="mono">${esc(x.assetTag)}</div>
                 <div class="cell-title">${esc(x.brand)} ${esc(x.model)}</div>
-                <div class="cell-sub">${esc(x.category)}${specsBits ? ' · ' + esc(specsBits) : ''}</div>
+                <div class="cell-sub">${esc(renewMonths && x.currentEmployee ? x.currentEmployee.fullName : [x.category, specsBits].filter(Boolean).join(' · '))}</div>
               </div>
-              <div class="hw-status">${badge(x.status)}${lifePills(x)}</div>
+              <div class="hw-status">${badge(x.status)}${lifePills(x)}${renewalPill(x)}</div>
             </div>
             <div class="cell-sub">${esc(x.location || '—')} · <span class="mono">${esc(x.serialNumber)}</span></div>
             ${rowActions(x, { mobile: true })}
@@ -331,7 +346,7 @@ Views.assets = async function (el, params = {}) {
     </div>
     <div class="table-wrap"><table class="data hw-table">
       <thead><tr>
-        <th class="hw-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}></th>
+        <th class="hw-col-check"><input type="checkbox" id="sel-all" aria-label="${esc(t('hw.selectPage'))}" ${canSelect ? '' : 'disabled'}></th>
         ${cols.headerCells({ sort: sortKey, order: sortOrder })}
         <th class="hw-col-actions"></th>
       </tr></thead>
@@ -340,7 +355,7 @@ Views.assets = async function (el, params = {}) {
           pageItems.map((x) => `
             <tr tabindex="0" data-enter-open class="hw-row asset-row ${x.status === 'Scrap' || x.status === 'Sold' ? 'row-scrap' : ''}" data-open-asset="${esc(x.id)}">
               <td class="hw-col-check">
-                <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" ${!(canUpdate || canUnassign || canRepair) ? 'disabled' : ''}>
+                <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" ${canSelect ? '' : 'disabled'}>
               </td>
               ${cols.bodyCells(x)}
               <td class="actions">${rowActions(x)}</td>
@@ -362,7 +377,6 @@ Views.assets = async function (el, params = {}) {
       scopeTitle,
       scopeSubtitle,
       `
-      ${canPurchase ? `<a href="#/assets?purchases=1" class="btn btn-outline"><span class="ms">shopping_cart</span> ${esc(t('po.title'))}</a>` : ''}
       ${lifeButton()}
       ${(Auth.canIam('asset', 'import'))
         ? `<button class="btn btn-outline" id="asset-import"><span class="ms">upload_file</span> ${esc(t('common.importExcel'))}</button>` : ''}
@@ -379,7 +393,7 @@ Views.assets = async function (el, params = {}) {
       ${esc(t('hw.networkNotePost'))}`}
     </p>
 
-    ${scopedView ? '' : `
+    ${renewMonths ? `<div id="renew-tiles">${Renewal.tiles(items, { months: renewMonths, department: renewDepartment, ...figures })}</div>` : scopedView ? '' : `
     <div class="grid grid-4" style="margin-bottom:20px">
       <div class="card card-pad metric">
         <div class="metric-top"><h3 class="card-title">${esc(t('common.totalHardware'))}</h3>${iconChip('devices', 'indigo')}</div>
@@ -403,6 +417,7 @@ Views.assets = async function (el, params = {}) {
     <div class="toolbar" id="asset-filters">
       <div class="search-box"><span class="ms">search</span>
         <input type="search" id="asset-search" placeholder="${esc(t('asset.f.searchPh'))}" value="${esc(params.search || '')}"></div>
+      ${Renewal.selects(loaded, renewMonths, renewDepartment)}
       ${statusPill
         || multiSelectHtml({
           id: 'status',
@@ -445,20 +460,22 @@ Views.assets = async function (el, params = {}) {
     const slot = $('#bulk-bar-slot', el);
     if (selected.size === 0) { slot.innerHTML = ''; return; }
     slot.innerHTML = `
-      <div class="bulk-bar">
+      <div class="bulk-bar${renewMonths && canPurchase ? ' bulk-renew' : ''}">
         <span class="ms" style="color:var(--indigo-700)">check_box</span>
         <strong>${esc(t('tk.selected').replace('{n}',selected.size))}</strong>
         <span class="spacer"></span>
+        ${renewMonths && canPurchase ? `<button class="btn btn-primary btn-sm" id="bulk-buy"><span class="ms">add_shopping_cart</span>${esc(t('po.addTo'))}</button>` : ''}
         <button class="btn btn-outline btn-sm" id="bulk-labels"><span class="ms">barcode</span>${esc(t('network.bulkLabels'))}</button>
         ${canUnassign ? `<button class="btn btn-outline btn-sm" id="bulk-return"><span class="ms">undo</span>${esc(t('hw.stockReturn'))}</button>` : ''}
         ${canRepair ? `<button class="btn btn-outline btn-sm" id="bulk-repair"><span class="ms">build</span>${esc(t('network.bulkRepair'))}</button>` : ''}
-        ${canUpdate ? `<button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span>${esc(t('network.bulkScrapConfirm'))}</button>` : ''}
+        ${canUpdate && !renewMonths ? `<button class="btn btn-danger btn-sm" id="bulk-scrap"><span class="ms">delete</span>${esc(t('network.bulkScrapConfirm'))}</button>` : ''}
         <button class="btn btn-outline btn-sm" id="bulk-clear">${esc(t('common.clear'))}</button>
       </div>`;
 
     const pick = () => items.filter((x) => selected.has(x.id));
 
     $('#bulk-labels', slot).addEventListener('click', () => printAssetLabels(pick()));
+    $('#bulk-buy', slot)?.addEventListener('click', () => addToPurchase(pick(), () => rerender({ page: safePage })));
 
     $('#bulk-clear', slot).addEventListener('click', () => {
       selected.clear();
@@ -483,7 +500,10 @@ Views.assets = async function (el, params = {}) {
     });
     el.querySelectorAll('input[data-sel]').forEach((c) => c.addEventListener('change', () => {
       if (c.checked) selected.add(c.dataset.sel); else selected.delete(c.dataset.sel);
-      const count = el.querySelectorAll('input[data-sel]').length;
+      // Every device has a box in the table and one on its phone card.
+      const boxes = [...el.querySelectorAll('input[data-sel]')];
+      boxes.forEach((b) => { if (b.dataset.sel === c.dataset.sel) b.checked = c.checked; });
+      const count = new Set(boxes.map((b) => b.dataset.sel)).size;
       selAll.checked = selected.size === count;
       selAll.indeterminate = selected.size > 0 && selected.size < count;
       renderBulkBar();
@@ -564,15 +584,8 @@ Views.assets = async function (el, params = {}) {
     exportQuery = rq;
     items = res.items || [];
     total = res.total;
-    if (useLifecycle) {
-      if (params.lifecycle === 'overdue') {
-        items = items.filter((x) => lifecycleInfo(x).overdue && x.status !== 'Scrap' && x.status !== 'Sold');
-      } else {
-        items = items.filter((x) => { const l = lifecycleInfo(x); return !l.overdue && l.pct != null && l.pct >= 90 && x.status !== 'Scrap' && x.status !== 'Sold'; });
-      }
-      total = items.length;
-      items = sortHwItems(items, sortKey, sortOrder);
-    }
+    applyLifecycle();
+    if (renewMonths) $('#renew-tiles', el).innerHTML = Renewal.tiles(items, { months: renewMonths, department: renewDepartment, ...figures });
     updateExport();
     selected.clear();
     const slot = $('#asset-results', el);
@@ -587,13 +600,14 @@ Views.assets = async function (el, params = {}) {
     getValue: () => params.search || '',
     apply: (search) => { refreshResults(search); },
   });
+  Renewal.bindSelects($('#asset-filters', el), (next) => rerender({ ...next, page: 1 }));
   mountMultiSelects($('#asset-filters', el), {
     status: scopedView ? undefined : (vals) => rerender({ status: vals.join(','), page: 1 }),
     category: (vals) => rerender({ category: vals.join(','), page: 1 }),
     location: (vals) => rerender({ location: vals.join(','), page: 1 }),
     companyId: (vals) => rerender({ companyId: vals.join(','), page: 1 }),
   });
-  if(params.wipe && el.querySelector('[data-life-open]')) openLife(()=>rerender({wipe:null}), 'wipe', '', null, params.wipe);
+  if(params.wipe && el.querySelector('[data-life-open]')) openLife(()=>rerender({wipe:null}), 'wipe', '', params.wipe);
   else if(params.loans==='1' && el.querySelector('[data-life-open]')) openLife(()=>rerender({loans:null}));
   el.querySelector('[data-life-open]')?.addEventListener('click',()=>openLife(()=>rerender({})));
   cols.mountGear($('#asset-filters', el));
@@ -638,7 +652,7 @@ Views.assets = async function (el, params = {}) {
   });
 
   bindView(el, async (e) => {
-    if (e.target.closest('input')) return; // checkboxes have their own handlers
+    if (e.target.closest('input, .m-pick')) return; // checkboxes have their own handlers
     if (e.target.closest('.msel')) return;
     const byId = (id) => items.find((x) => x.id === id);
 
@@ -674,17 +688,7 @@ Views.assets = async function (el, params = {}) {
     if (b.dataset.edit) assetForm(byId(b.dataset.edit), () => rerender({}));
     if (b.dataset.duplicate) assetForm(duplicateAssetSeed(byId(b.dataset.duplicate)), () => rerender({}));
     if (b.dataset.return) {
-      const x = byId(b.dataset.return);
-      formModal({
-        title: t('hw.d.returnTitle').replace('{tag}', () => x.assetTag),
-        fields: [{ name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true }],
-        submitLabel: 'hw.d.returnToStock',
-        async onSubmit(d) {
-          await api(`/assets/${x.id}/return`, { method: 'POST', body: d });
-          toast(t('hw.d.returnedToast').replace('{tag}', () => x.assetTag), 'success');
-          rerender({});
-        },
-      });
+      returnAssetForm(byId(b.dataset.return), () => rerender({}));
     }
     if (b.dataset.repair) {
       const x = byId(b.dataset.repair);
@@ -706,6 +710,20 @@ Views.assets = async function (el, params = {}) {
     }
   });
 };
+
+/** Take an assigned device back into stock; also used for replaced devices in Purchasing. */
+function returnAssetForm(x, done) {
+  formModal({
+    title: t('hw.d.returnTitle').replace('{tag}', () => x.assetTag),
+    fields: [{ name: 'conditionNote', label: 'hw.d.conditionNote', type: 'textarea', full: true }],
+    submitLabel: 'hw.d.returnToStock',
+    async onSubmit(d) {
+      await api(`/assets/${x.id}/return`, { method: 'POST', body: d });
+      toast(t('hw.d.returnedToast').replace('{tag}', () => x.assetTag), 'success');
+      done();
+    },
+  });
+}
 
 function exportCsv(items, cols) {
   // Export mirrors the visible columns (chosen from the ⚙ picker); fall back to
