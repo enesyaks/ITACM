@@ -141,9 +141,8 @@ async function purchaseOrders(el, host, params) {
       };
     }
     /* A delivery smaller than the order: the receiver says which old devices it replaces. */
-    const pickOld = (waiting) => `<fieldset class="po-pick" hidden><legend>${esc(t('old.pick'))}</legend>
-      <output aria-live="polite"></output>
-      <div>${waiting.map((x) => `<label><input type="checkbox" value="${esc(x.assetId)}"><span><b class="mono">${esc(x.tag)}</b> ${esc(x.model)}</span></label>`).join('')}</div></fieldset>`;
+    const pickOld = (p) => `<fieldset class="po-pick" hidden><legend>${esc(t('old.pick'))}</legend>
+      <output aria-live="polite"></output>${oldDeviceChoices(p.renewals)}</fieldset>`;
     function mountOld(f, waiting) {
       const box = f.querySelector('.po-pick'), boxes = [...box.querySelectorAll('input')];
       const units = () => (f.elements.serialList && !f.elements.serialList.closest('fieldset').disabled
@@ -334,7 +333,7 @@ async function purchaseOrders(el, host, params) {
           field('invoice'),
           ...(hardware ? [
             {type:'html',full:true,html:receiptFields(canRegister,current)},
-            ...(waiting.length > 1 ? [{type:'html',full:true,html:pickOld(waiting)}] : []),
+            ...(waiting.length > 1 ? [{type:'html',full:true,html:pickOld(current)}] : []),
             field('warranty','date',false)
           ] : [
             {name:'units',type:'number',required:true,label:t('po.quantity'),value:current.quantity-current.receivedQuantity},

@@ -137,3 +137,43 @@ test('only people of the paying department are offered as requester', () => {
   assert.equal(ctx.f({ deviceDepartment: true, department: 'A, B' }).searchUrl, '/employees?status=Active');
   assert.deepEqual(plain(ctx.f({ deviceDepartment: false, department: 'IT' })), {});
 });
+
+test('an old device the receiver may not see keeps its number, not a blank', () => {
+  const ctx = vm.createContext({ t: (k) => k, esc: (v) => String(v ?? '').replace(/</g, '&lt;') });
+  vm.runInContext(read('purchase-flow.js') + ';this.f=oldDeviceChoices', ctx);
+  const html = ctx.f([
+    { assetId: 'a', tag: 'IT-1', model: 'Dell <b>', replacedAt: '2027-01-01' },
+    { assetId: 'b', tag: 'IT-2', model: 'Dell <b>' },
+    { assetId: 'c', tag: null, model: null }, { assetId: 'd', tag: null, model: null }]);
+  assert.deepEqual([...html.matchAll(/value="(\w)"/g)].map((m) => m[1]), ['b', 'c', 'd']);
+  // The number is the place in the purchase: the same for everyone, and after a first delivery too.
+  assert.deepEqual([...html.matchAll(/<small>(\d)\.<\/small>/g)].map((m) => m[1]), ['2', '3', '4']);
+  assert.equal(html.match(/old\.hidden\b/g).length, 2);
+  assert.equal(html.match(/old\.hiddenInfo/g).length, 1);
+  assert.ok(!html.includes('null') && !html.includes('<b>D') && html.includes('Dell &lt;b>'));
+  assert.doesNotMatch(ctx.f([{ assetId: 'a', tag: 'IT-1', model: 'x' }, { assetId: 'b', tag: 'IT-2', model: 'x' }]), /old\.hidden/);
+});
+
+test('refreshing the onboarding count leaves the unread count alone', async () => {
+  const make = (id) => ({ id, className: '', textContent: '', dataset: {}, hidden: false, classList: {
+    set: new Set(), add(c) { this.set.add(c); }, remove(c) { this.set.delete(c); }, toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); } } });
+  const unread = Object.assign(make('notif-badge'), { className: 'notif-badge', textContent: '3' });
+  const kids = [unread];
+  const btn = { title: '', appendChild: (x) => kids.push(x), removeAttribute() { this.title = ''; },
+    querySelector: (s) => kids.find((x) => s.split('.').slice(1).every((c) => x.className.split(' ').includes(c))) || null };
+  let alerts = { onboardingDueCount: 0, onboardingScheduledCount: 0 };
+  const src = read('views/onboarding.js').match(/async function refreshOnboardingBell[\s\S]*?\n}/)[0];
+  const run = vm.runInNewContext(`(${src})`, { document: { getElementById: () => btn, createElement: () => make() },
+    Auth: { profile: {} }, t: (k) => k + ' {n}', api: async () => ({ alerts }) });
+  const same = () => { assert.equal(unread.textContent, '3'); assert.equal(unread.classList.set.size, 0); };
+  await run(); same();
+  alerts = { onboardingDueCount: 12, onboardingScheduledCount: 1 };
+  await run(); same();
+  assert.equal(kids.length, 2);
+  assert.equal(kids[1].textContent, '9+');
+  assert.equal(btn.title, 'emp.onboardDueBell 12');
+  alerts = { onboardingDueCount: 0, onboardingScheduledCount: 0 };
+  await run(); same();
+  assert.ok(kids[1].classList.set.has('hidden'));
+  assert.equal(btn.title, '');
+});

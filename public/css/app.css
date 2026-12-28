@@ -3485,6 +3485,7 @@ button.af-parent-item,
   font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
   pointer-events: none;
 }
+.notif-badge.notif-onboarding { top: auto; bottom: 2px; background: #b45309; }
 .notif-badge.notif-badge-soft { background: #3525cd; }
 .notif-badge.hidden { display: none; }
 

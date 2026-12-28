@@ -152,6 +152,18 @@ function requesterSource({ deviceDepartment, department }) {
   return { searchUrl: '/employees?status=Active' + narrow, filterEmployee: (e) => e.department === department };
 }
 
+/**
+ * Old devices still waiting for a replacement, as boxes to tick. The server hides the
+ * tag and model of a device the receiver may not read but accepts it, so each keeps
+ * its number in the purchase, and a colleague who sees the names can say which it is.
+ */
+function oldDeviceChoices(renewals) {
+  const waiting = renewals.map((x, i) => ({ ...x, n: i + 1 })).filter((x) => !x.replacedAt);
+  const name = (x) => (x.tag ? `<b class="mono">${esc(x.tag)}</b> ${esc(x.model)}` : esc(t('old.hidden')));
+  return `<div>${waiting.map((x) => `<label><input type="checkbox" value="${esc(x.assetId)}"><span><small>${x.n}.</small> ${name(x)}</span></label>`).join('')}</div>
+    ${waiting.some((x) => !x.tag) ? `<p class="cell-sub">${esc(t('old.hiddenInfo'))}</p>` : ''}`;
+}
+
 /** Suggest catalogue models while a product name is typed. */
 function suggestProducts(input) {
   input.maxLength = 160;
