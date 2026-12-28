@@ -3566,8 +3566,8 @@ function showTemplateCustomizer(studio) {
         if(index>0)list.unshift(...list.splice(index,1));
         toolbar();
       };
-      get('#tc-delete').onclick=()=>{
-        if(!confirm(t('con.deleteConfirm').replace('{name}',active().name)))return;
+      get('#tc-delete').onclick=async()=>{
+        if(!await askConfirm(t('con.deleteConfirm').replace('{name}',()=>active().name),{danger:true}))return;
         list.splice(list.indexOf(active()),1);activeId=list[0].id;refresh();
       };
       get('#tc-save').onclick=()=>{

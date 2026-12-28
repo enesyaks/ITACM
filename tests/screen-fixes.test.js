@@ -113,3 +113,87 @@ test('G29: a refused change status is explained in the reader’s language', () 
   assert.match(say('Use the approve/reject action for approval decisions'), /Onayla ya da Reddet/);
   assert.equal(say('anything else'), 'anything else');
 });
+
+/* ---- Wave D ---- */
+const scripts = () => ['js', 'js/views'].flatMap((dir) => fs.readdirSync(path.join(root, dir))
+  .filter((f) => f.endsWith('.js')).map((f) => `${dir}/${f}`));
+
+test('no browser dialog is left: every question uses the app window (G68, G69)', () => {
+  for (const file of scripts()) {
+    const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /(?<![\w$.])(?:window\.)?(?:confirm|prompt|alert)\(/, file);
+  }
+});
+
+test('askConfirm answers yes or no, and only after its own window is gone (G68)', async () => {
+  const code = read('js/ui.js');
+  const at = code.indexOf('function askConfirm(');
+  const source = code.slice(at, code.indexOf('\n}\n', at) + 2);
+  let call;
+  const ctx = { setTimeout, confirmModal: (message, onOk, opts) => { call = { message, onOk, opts }; } };
+  vm.runInNewContext(`${source}\nthis.ask = askConfirm;`, ctx);
+  let settled = false;
+  const yes = ctx.ask('Delete?', { danger: true }).then((v) => { settled = true; return v; });
+  assert.equal(call.opts.stack, true);
+  call.onOk();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the window closes first');
+  assert.equal(await yes, true);
+  const no = ctx.ask('Delete?');
+  call.opts.onCancel();
+  assert.equal(await no, false);
+});
+
+test('dark theme: no fixed white surface and no unreadable pair in app.css (G40, G56, G65-G67, 011)', () => {
+  const css = read('css/app.css');
+  // Paper, logos and the drawings of the first-run guide stay white in both themes.
+  const paper = /login|logo|\.ob-(mock|help|kpi|tr|mod-map|topo)|receipt|preview-paper|asset-label|doc-|dv-qr|iam-shot|onb-dot|toast|\.dv-(life|note)|audit-fact\.tone|af-u-clash/;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const name = selector.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    if (!paper.test(name)) assert.doesNotMatch(body, /background(-color)?:\s*#fff(fff)?\s*(;|$)/, name);
+    if (/background:\s*var\(--primary-container\)/.test(body)) assert.doesNotMatch(body, /(^|[;\s])color:\s*var\(--primary\)/, name);
+  }
+  assert.match(css, /\.toast-error \{ background: var\(--danger-fill\)/);
+  assert.doesNotMatch(read('css/workspace.css'), /\.btn-danger\)?\s*\{\s*color:\s*white/);
+});
+
+test('a solved ticket keeps its reply box in the portal, a closed one does not (S1)', () => {
+  const code = read('js/views/my-tickets.js');
+  assert.match(code, /const canReply = open \|\| tk\.status === 'resolved';/);
+  assert.match(code, /\$\{canReply \? `\$\{open \? '' : `<p class="cell-sub" id="mtk-reopen-note">/);
+  assert.match(code, /foot: `\$\{canReply \?/);
+});
+
+test('a past start date is asked about before it is sent (S4)', async () => {
+  const code = read('js/views/onboarding.js');
+  const cut = (name) => { const at = code.indexOf(`function ${name}(`); return code.slice(at, code.indexOf('\n}\n', at) + 2); };
+  const asked = [];
+  const ctx = { t: (k) => k, fmtDate: (d) => d, askConfirm: async (m) => { asked.push(m); return false; } };
+  vm.runInNewContext(`${cut('todayISO')}\nasync ${cut('askPastStart')}\nthis.ask = askPastStart; this.today = todayISO;`, ctx);
+  assert.equal(await ctx.ask(ctx.today()), true);
+  assert.equal(await ctx.ask('2999-01-01'), true);
+  assert.equal(asked.length, 0);
+  assert.equal(await ctx.ask('2020-01-01'), false);
+  assert.equal(asked.length, 1);
+  for (const file of ['js/views/onboarding.js', 'js/views/hr.js']) {
+    const text = read(file);
+    assert.ok(text.lastIndexOf('await askPastStart(') < text.indexOf(file.includes('hr.js') ? "'/hr/onboard-requests'" : "'/onboardings', { method: 'POST'"), file);
+  }
+});
+
+test('the new texts exist in all twelve languages', () => {
+  for (const key of ['mtk.replyReopens', 'onb.pastStart', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
+    'mail.kind.access', 'mail.kind.backup', 'mail.kind.onboarding', 'mail.kind.reports', 'mail.kind.test']) {
+    for (const lang of LANGS) assert.notEqual(text(key, lang), key, `${key} ${lang}`);
+  }
+  for (const lang of LANGS) {
+    assert.match(text('onb.pastStart', lang), /\{date\}/);
+    assert.match(text('mail.recipients', lang), /\{n\}/);
+  }
+});
+
+test('the reporting chart scrolls to the card it is drawn with (G63)', () => {
+  const code = read('js/views/org.js');
+  assert.match(code, /class="org-tree-wrap"/);
+  assert.match(code, /const chart = el\.querySelector\('\.org-tree-wrap'\)/);
+});

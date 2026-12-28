@@ -585,7 +585,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
 
       <section class="card card-pad int-pane" data-int="sync">
         <h3 style="margin:0 0 8px">${esc(t('int.h.sync'))}</h3>
-        <pre class="mono" style="white-space:pre-wrap;font-size:12px;background:#f6f5fa;padding:12px;border-radius:10px;overflow:auto">POST /api/integrations/sync/employees
+        <pre class="mono" style="white-space:pre-wrap;font-size:12px;background:var(--surface-low);padding:12px;border-radius:10px;overflow:auto">POST /api/integrations/sync/employees
 { "items": [{ "email":"a@x.com", "fullName":"Ada", "department":"IT" }] }
 
 POST /api/integrations/sync/assets
@@ -1377,6 +1377,13 @@ GET /api/integrations/licenses/:id/sam
     } catch (err) { toast(err.message, 'error'); }
   });
 
+  const topicKeys = { ticket: 'mail.kind.ticket', reply: 'notif.k.ticket_reply', resolution: 'mail.kind.resolution',
+    approval: 'notif.k.approval', sla: 'notif.k.sla', hr: 'notif.k.hr_request', handover: 'notif.k.handover',
+    handover_completed: 'notif.k.handover', handover_document: 'notif.k.handover', security: 'notif.k.security',
+    operations: 'notif.k.operations', access: 'mail.kind.access', backup: 'mail.kind.backup',
+    onboarding: 'mail.kind.onboarding', reports: 'mail.kind.reports', test: 'mail.kind.test' };
+  const mailTopic = (k) => Object.hasOwn(topicKeys, k) ? t(topicKeys[k])
+    : Object.hasOwn(verificationLabels, k) ? tplLabel(k) : k.replaceAll('_', ' ');
   $('#int-outbox',el)?.addEventListener('click',()=>{
     openModal({wide:true,title:t('live.mail'),body:`<div class="vf-actions">
       <select id="out-state" aria-label="${esc(t('common.status'))}">${['all','queued','sent','failed'].map(v=>`<option value="${v}">${esc(t(v==='all'?'ops.all':'live.'+v))}</option>`).join('')}</select>
@@ -1390,7 +1397,7 @@ GET /api/integrations/licenses/:id/sam
           const list=await api('/me/mail-history');
           if(!ov.isConnected||request!==seq)return;
           box.innerHTML=list.filter(x=>filter.value==='all'||x.state===filter.value).map((x)=>`<div class="vf-row">
-            <div><strong>${esc(x.topic.replaceAll('_',' '))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · #${esc((x.recipient||x.id).slice(0,8))}</small>
+            <div><strong>${esc(mailTopic(x.topic))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · ${esc(t('mail.recipients').replace('{n}',x.recipients))} · #${esc((x.recipient||x.id).slice(0,8))}</small>
             ${x.error?`<small>${esc(x.error)}</small>`:''}</div>
             <div><span class="pill pill-${x.state==='sent'?'emerald':x.state==='failed'?'rose':'amber'}">${esc(t('live.'+x.state))}</span>
             ${x.retry?`<button class="btn btn-outline btn-sm" data-retry="${x.id}" data-recipient="${x.recipient||''}" data-topic="${esc(x.topic)}">${esc(t('ops.retry'))}</button>`:''}</div></div>`).join('')||`<p>${esc(t('common.noResults'))}</p>`;
@@ -1651,7 +1658,7 @@ GET /api/integrations/licenses/:id/sam
         <iframe id="tpl-prev-frame" title="HTML preview" sandbox
           style="width:100%;height:360px;border:1px solid var(--border,#e8e6f0);border-radius:8px;background:#fff"></iframe>
         <pre id="tpl-prev-textpane" class="mono" hidden
-          style="white-space:pre-wrap;font-size:12px;background:#f6f5fa;padding:12px;border-radius:8px;max-height:360px;overflow:auto;margin:0">${esc(bodyText)}</pre>`,
+          style="white-space:pre-wrap;font-size:12px;background:var(--surface-low);padding:12px;border-radius:8px;max-height:360px;overflow:auto;margin:0">${esc(bodyText)}</pre>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close') || 'Close')}</button>`,
       onMount(overlay) {
         const frame = $('#tpl-prev-frame', overlay);
@@ -1712,7 +1719,7 @@ GET /api/integrations/licenses/:id/sam
       openModal({
         title: 'API key created',
         body: `<p>Copy now — it will not be shown again:</p>
-               <pre class="mono" style="word-break:break-all;padding:12px;background:#f6f5fa;border-radius:8px">${esc(data.apiKey)}</pre>`,
+               <pre class="mono" style="word-break:break-all;padding:12px;background:var(--surface-low);border-radius:8px">${esc(data.apiKey)}</pre>`,
         foot: '<button class="btn btn-primary" data-close>Done</button>',
       });
       Views.integrations(el);

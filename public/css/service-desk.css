@@ -392,7 +392,7 @@
   }
   .tkd .tkd-vis-opt.act {
     background: var(--primary);
-    color: #fff;
+    color: var(--on-primary);
   }
   .tkd .tkd-vis[data-vis='internal'] .act,
   .tkd .tkd-vis[data-vis='staff'] .act {
@@ -756,7 +756,7 @@
     font-weight: 700;
   }
   .days-grid button:is(:hover, [aria-pressed='true']) {
-    color: white;
+    color: var(--on-primary);
     background: var(--primary);
   }
   .days-grid b {

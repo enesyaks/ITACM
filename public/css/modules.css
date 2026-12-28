@@ -717,6 +717,7 @@
 @media screen {
   .view .module-heading {
     --module-accent: var(--primary);
+    --module-ink: var(--on-primary);
     padding: 18px 20px;
     border: 1px solid var(--outline-variant);
     background: linear-gradient(
@@ -738,6 +739,7 @@
     [data-module='consumables']
   ) {
     --module-accent: #137c94;
+    --module-ink: white;
   }
   .module-heading:is(
     [data-module='org'],
@@ -747,6 +749,7 @@
     [data-module='handover']
   ) {
     --module-accent: #087d69;
+    --module-ink: white;
   }
   .module-heading:is(
     [data-module='reports'],
@@ -755,6 +758,7 @@
     [data-module='integrations']
   ) {
     --module-accent: #8051cf;
+    --module-ink: white;
   }
   .module-heading .module-caption {
     display: flex;
@@ -775,7 +779,7 @@
     height: 50px;
     border-radius: 15px;
     font-size: 26px;
-    color: white;
+    color: var(--module-ink);
     background: linear-gradient(
       145deg,
       color-mix(in srgb, var(--module-accent) 80%, #fff),

@@ -104,8 +104,8 @@ Views.myTickets = async function (el, params) {
   if (params && params.open) openMine(params.open);
   $('#mtk-new', el).addEventListener('click', openCreate);
   const decideAppr = async (id, decision) => {
-      const note=decision==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
-      if(decision==='rejected'&&!note)return;
+    const note = decision === 'rejected' ? await askReason() : '';
+    if (note === null) return;
     try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision,note } });
       toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success'); closeModal(true); Views.myTickets(el);
     } catch (err) {
@@ -579,6 +579,8 @@ Views.myTickets = async function (el, params) {
         ${commentDocs(c.documents)}
       </div>`).join('') || `<p class="cell-sub">${esc(t('tk.noComments'))}</p>`;
     const open = !['resolved', 'closed', 'cancelled'].includes(tk.status);
+    // An answer to a solved ticket opens it again, so the box stays until it is closed.
+    const canReply = open || tk.status === 'resolved';
 
     openModal({
       title: `${tk.number} · ${tk.subject}`,
@@ -619,8 +621,8 @@ Views.myTickets = async function (el, params) {
             <section class="tkd-sec">
               <h4 class="tkd-h">${esc(t('mtk.updates'))}</h4>
               <div class="tk-comments">${comments}</div>
-              ${open ? `<div class="tkd-reply">
-                <textarea id="mtk-d-comment" aria-label="${esc(t('mtk.addComment'))}" maxlength="8000" rows="3" placeholder="${esc(t('mtk.addComment'))}"></textarea>
+              ${canReply ? `${open ? '' : `<p class="cell-sub" id="mtk-reopen-note">${esc(t('mtk.replyReopens'))}</p>`}<div class="tkd-reply">
+                <textarea id="mtk-d-comment" aria-label="${esc(t('mtk.addComment'))}" ${open ? '' : 'aria-describedby="mtk-reopen-note"'} maxlength="8000" rows="3" placeholder="${esc(t('mtk.addComment'))}"></textarea>
                 <div class="mtk-files" id="mtk-d-reply-files"></div>
                 <div class="tkd-reply-foot">
                   <label class="btn btn-ghost btn-sm" style="margin:0"><span class="ms ms-sm">attach_file</span> ${esc(t('tk.attach'))}
@@ -648,7 +650,7 @@ Views.myTickets = async function (el, params) {
             </section></aside>
           </div>
         </div>`,
-      foot: `${open ? `<button class="btn btn-primary" id="ops-jump"><span class="ms">reply</span>${esc(t('mtk.addComment'))}</button>` : ''}<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
+      foot: `${canReply ? `<button class="btn btn-primary" id="ops-jump"><span class="ms">reply</span>${esc(t('mtk.addComment'))}</button>` : ''}<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
         // The footer button writes the reply when there is one, and leads to the box when not.
         const jump = $('#ops-jump', ov);

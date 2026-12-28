@@ -2619,8 +2619,8 @@ Views.tickets = async function (el, params = {}) {
             if (need.length) {
               e.target.value = tk.status; // revert
               syncNote();
-              ov.querySelectorAll('.tkd-need').forEach((n) => n.classList.remove('tkd-need'));
-              need.forEach(([el]) => { el.classList.add('tkd-need'); });
+              ov.querySelectorAll('.tkd-need').forEach((n) => { n.classList.remove('tkd-need'); n.removeAttribute('aria-invalid'); });
+              need.forEach(([el]) => { el.classList.add('tkd-need'); el.setAttribute('aria-invalid', 'true'); });
               need[0][0].focus();
               toast(t('tk.requiredBeforeClose').replace('{fields}', need.map((x) => x[1]).join(', ')), 'error');
               return;
@@ -2643,7 +2643,7 @@ Views.tickets = async function (el, params = {}) {
           syncNote();
         });
         // Clear the required-field highlight once the user fills one in.
-        ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) e.target.classList.remove('tkd-need'); }));
+        ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) { e.target.classList.remove('tkd-need'); e.target.removeAttribute('aria-invalid'); } }));
         $('#tk-d-send-approval', ov)?.addEventListener('click', () => {
           formModal({
             title: t('tk.sendToApproval'),
@@ -2687,8 +2687,8 @@ Views.tickets = async function (el, params = {}) {
           });
         });
         const decideAppr = async (decision) => {
-      const note=decision==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
-      if(decision==='rejected'&&!note)return;
+          const note = decision === 'rejected' ? await askReason() : '';
+          if (note === null) return;
           try {
             await api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision,note } });
             toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');

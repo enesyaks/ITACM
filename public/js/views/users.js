@@ -677,7 +677,7 @@ Views.users = async function (el) {
               <div class="cell-sub">${(t('iam.nUsers') || '{n} users').replace('{n}', (detail.users || []).length)}
                 ${(detail.users || []).length ? ` · ${detail.users.map((u) => esc(u.username)).join(', ')}` : ''}</div>
               ${detail.is_system && canEditSystem
-                ? `<div class="cell-sub" style="margin-top:6px;color:var(--amber-700,#b45309)">${esc(t('iam.builtinWarn'))}<br><strong>${esc(t('iam.important'))}</strong> ${esc(t('iam.ownerVerify'))}</div>`
+                ? `<div class="cell-sub" style="margin-top:6px;color:var(--amber-800)">${esc(t('iam.builtinWarn'))}<br><strong>${esc(t('iam.important'))}</strong> ${esc(t('iam.ownerVerify'))}</div>`
                 : ''}
               ${!detail.is_system
                 ? `<div class="cell-sub" style="margin-top:6px">${esc(t('iam.changesApply'))}</div>`

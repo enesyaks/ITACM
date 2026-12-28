@@ -335,12 +335,19 @@ async function checkAnyPermission(user, checks) {
 // ====================================================================
 
 /**
+ * Members of a group. An account without a group works with the rights of its
+ * role, so it is counted under the system group that carries the role's name.
+ */
+const MEMBER_OF = `(u.permission_group_id = pg.id
+  OR (u.permission_group_id IS NULL AND pg.is_system AND pg.name = u.role))`;
+
+/**
  * Tüm izin gruplarını listele (sistem + özel).
  */
 async function listPermissionGroups() {
   const { rows } = await query(
     `SELECT pg.id, pg.name, pg.description, pg.is_system, pg.created_at,
-            (SELECT COUNT(*) FROM users u WHERE u.permission_group_id = pg.id) AS user_count
+            (SELECT COUNT(*) FROM users u WHERE ${MEMBER_OF}) AS user_count
      FROM permission_groups pg
      ORDER BY pg.is_system DESC, pg.name ASC`
   );
@@ -365,9 +372,10 @@ async function getPermissionGroup(groupId) {
   );
 
   const { rows: users } = await query(
-    `SELECT id AS uid, username, email, role
-     FROM users WHERE permission_group_id = $1
-     ORDER BY username`,
+    `SELECT u.id AS uid, u.username, u.email, u.role
+     FROM users u JOIN permission_groups pg ON pg.id = $1
+     WHERE ${MEMBER_OF}
+     ORDER BY u.username`,
     [groupId]
   );
 

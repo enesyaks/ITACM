@@ -679,7 +679,7 @@ async function openLicenseDocs({ license, onDone }) {
           downloadAuthed(`/api/licenses/documents/${a.dataset.licDl}/download`);
         }));
         overlay.querySelectorAll('[data-lic-del]').forEach((btn) => btn.addEventListener('click', async () => {
-          if (!confirm(t('doc.deleteConfirm'))) return;
+          if (!await askConfirm(t('doc.deleteConfirm'), { okText: t('common.delete'), danger: true })) return;
           try {
             await api(`/licenses/documents/${btn.dataset.licDel}`, { method: 'DELETE' });
             toast(t('doc.deleted'), 'success');

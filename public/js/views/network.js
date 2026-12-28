@@ -542,10 +542,10 @@ function renderListTable(items, canEdit, cols) {
             </td>
             ${cols.bodyCells(x)}
             <td class="actions net-col-actions" data-row-stop>
-              ${canEdit ? `<button class="btn btn-primary btn-sm" data-place="${esc(x.id)}" title="${esc(t('network.setPlacement'))}">
+              ${canEdit ? `<button class="btn btn-primary btn-sm" data-place="${esc(x.id)}" title="${esc(t('network.setPlacement'))}" aria-label="${esc(t('network.setPlacement') + ' · ' + x.assetTag)}">
                 <span class="ms">location_on</span></button>` : ''}
-              <button class="btn btn-outline btn-sm" data-view="${esc(x.id)}"><span class="ms">visibility</span></button>
-              ${canEdit ? `<button class="btn btn-outline btn-sm" data-edit="${esc(x.id)}"><span class="ms">edit</span></button>` : ''}
+              <button class="btn btn-outline btn-sm" data-view="${esc(x.id)}" title="${esc(t('common.view'))}" aria-label="${esc(t('common.view') + ' · ' + x.assetTag)}"><span class="ms">visibility</span></button>
+              ${canEdit ? `<button class="btn btn-outline btn-sm" data-edit="${esc(x.id)}" title="${esc(t('common.edit'))}" aria-label="${esc(t('common.edit') + ' · ' + x.assetTag)}"><span class="ms">edit</span></button>` : ''}
             </td>
           </tr>`).join('')}
     </tbody>

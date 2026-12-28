@@ -1,6 +1,12 @@
 /* Employee onboarding wizard + start-day due modal */
 'use strict';
 
+/** A start date in the past is allowed, but only after a yes: it is usually a slip. */
+async function askPastStart(date) {
+  if (!date || date >= todayISO()) return true;
+  return askConfirm(t('onb.pastStart').replace('{date}', () => fmtDate(date)), { okText: t('common.save') });
+}
+
 function todayISO() {
   const d = new Date();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -277,6 +283,7 @@ async function openOnboardWizard(existingEmp) {
           payload.department = stash.department || null;
           payload.title = stash.title || null;
         }
+        if (!await askPastStart(stash.startDate)) return;
         try {
           $('#obn-submit', overlay).disabled = true;
           await api('/onboardings', { method: 'POST', body: payload });

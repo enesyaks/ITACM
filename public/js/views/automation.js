@@ -115,7 +115,7 @@ Views.automation=async function(el){
   }
   get('[data-jobs]').onclick=async e=>{
     const btn=e.target.closest('[data-retry]');
-    if(!btn||btn.disabled||!confirm(btn.parentElement.innerText+'?'))return;
+    if(!btn||btn.disabled||!await askConfirm(btn.parentElement.querySelector('p').textContent,{title:t('ops.retry'),okText:t('ops.retry')}))return;
     btn.disabled=true;
     try{
       const result=await api(url+'/retry/'+btn.dataset.retry,{method:'POST',body:{}});
@@ -128,7 +128,7 @@ Views.automation=async function(el){
   form.oninput=()=>{dirty=stale=true;paint();};
   async function execute(mode){
     if(!form.reportValidity()||form.inert)return;
-    if(mode==='run'&&(run.disabled||!confirm(t('ops.confirm')+'\n'+data.pending.map(r=>(r.ruleName||t('ops.'+r.kind))+' × '+r.total+' · '+t('ops.action.'+(data.config.actions[r.kind]||data.config.rules.find(x=>x.id===r.kind)?.action))).join('\n'))))return;
+    if(mode==='run'&&(run.disabled||!await askConfirm(t('ops.confirm')+'\n'+data.pending.map(r=>(r.ruleName||t('ops.'+r.kind))+' × '+r.total+' · '+t('ops.action.'+(data.config.actions[r.kind]||data.config.rules.find(x=>x.id===r.kind)?.action))).join('\n'))))return;
     const fields=new FormData(form);
     const body={enabled:fields.has('enabled'),actions:{}};
     for(const k of Object.keys(icons)){

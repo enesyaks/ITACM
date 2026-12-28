@@ -661,7 +661,7 @@ Views.lines = async function(el, params={}) {
     ],
     async onSubmit(d) {
       if(d.removePuk)d.puk=null;
-      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !window.confirm(t('lines.cancelWarning'))) {
+      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !await askConfirm(t('lines.cancelWarning'))) {
         throw Error(t('common.cancel'));
       }
       delete d.removePuk;

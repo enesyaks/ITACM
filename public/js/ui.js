@@ -952,7 +952,7 @@ function confirmModal(message, onYes, { html = '', title, okText, danger = true,
     title: title || t('common.confirm'),
     stack,
     onClose: () => { if (!done && onCancel) onCancel(); },
-    body: `${html}<p style="margin:0">${esc(message)}</p>`,
+    body: `${html}${message ? `<p style="margin:0;white-space:pre-line">${esc(message)}</p>` : ''}`,
     foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
            <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="confirm-yes">${esc(okText || t('common.confirm'))}</button>`,
     onMount(overlay) {
@@ -966,6 +966,43 @@ function confirmModal(message, onYes, { html = '', title, okText, danger = true,
         catch (err) { done = false; yes.disabled = false; yes.innerHTML = label; toast(err.message, 'error'); }
       });
     },
+  });
+}
+
+/**
+ * A yes/no question in the app's own window. Resolves to true or false once the
+ * window is gone, so the caller may open or close another one straight away.
+ */
+function askConfirm(message, opts = {}) {
+  return new Promise((resolve) => {
+    confirmModal(message, () => { setTimeout(() => resolve(true)); },
+      { stack: true, danger: false, ...opts, onCancel: () => resolve(false) });
+  });
+}
+
+/** The reason for a refusal: resolves to the text, or null when it is called off. */
+function askReason(okText) {
+  return new Promise((resolve) => {
+    const label = t('v120.rejection.reason');
+    confirmModal('', () => {
+      const box = $('#ask-reason');
+      const reason = box.value.trim();
+      if (!reason) {
+        box.setAttribute('aria-invalid', 'true');
+        box.focus();
+        throw new Error(t('ob.err.required').replace('{field}', label));
+      }
+      setTimeout(() => resolve(reason));
+    }, {
+      stack: true,
+      title: label,
+      okText: okText || t('ch.reject'),
+      html: `<textarea id="ask-reason" rows="4" maxlength="1000" aria-label="${esc(label)}" aria-required="true"></textarea>`,
+      onCancel: () => resolve(null),
+    });
+    const box = $('#ask-reason');
+    box.addEventListener('input', () => box.removeAttribute('aria-invalid'));
+    box.focus();
   });
 }
 

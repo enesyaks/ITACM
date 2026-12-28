@@ -172,7 +172,7 @@ function enhanceApprovals20(el,pending,mine){
       {name:'department',type:'select',options:['',...(AppConfig.departments||[])],label:t('v120.department.blank.all')},
       {name:'amount',type:'number',value:0,required:true,label:t('v120.minimum.amount')},
       {name:'currency',type:'select',options:Intl.supportedValuesOf('currency'),value:appCurrency(),required:true,label:t('v120.currency.code')}],
-      onMount:o=>{o.querySelector('[name=amount]').step='0.01';o.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{if(confirm(t('v120.remove.rule'))&&await post20({action:'remove',id:b.dataset.remove}))b.parentElement.remove();});},
+      onMount:o=>{o.querySelector('[name=amount]').step='0.01';o.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{if(await askConfirm(t('v120.remove.rule'),{danger:true})&&await post20({action:'remove',id:b.dataset.remove}))b.parentElement.remove();});},
       onSubmit:d=>api('/dashboard/policy',{method:'POST',body:{...d,action:'rule'}})});
   };
 }
@@ -184,14 +184,16 @@ Views.executive=async function(el){
   const sum=k=>d.desk.reduce((s,r)=>s+Number(r[k]),0);
   const section=(title,items)=>`<article class="panel20"><h3>${title}</h3>${items.join('')||'—'}</article>`;
   const row=(key,value)=>`<div class="line20"><b>${esc(key)}</b><span>${value}</span></div>`;
+  // "a / b" keeps its order in Arabic: each amount is set apart from its neighbour.
+  const pair=(a,b)=>`<bdi>${a}</bdi> / <bdi>${b}</bdi>`;
   el.innerHTML=`<section class="center20">
     ${head20('monitoring',t('nav.executive'),t('v120.cost.service.and.exposure'),own?`<label><input type="checkbox" data-monthly ${p.monthly_pdf?'checked':''}> ${t('v120.monthly.pdf.to.owners')}</label>`:'')}
     <div class="metrics20">${[[t('v120.hardware.acquisition.cost'),money(a.hardware)],[t('v120.per.active.employee'),+a.people?money(a.hardware/a.people):'—'],[t('v120.resolution.sla.30.days'),sum('measured')?Math.round(100-100*sum('late')/sum('measured'))+'%':'—']].map(([k,v])=>`<div>${k}<strong>${v}</strong></div>`).join('')}</div>
     <div class="columns20">
-    ${section(t('v120.hardware.repairs'),d.months.map(r=>row(r.label,money(r.assets)+' / '+money(r.repairs))+`<div class="bar20"><i style="width:${Math.max(0,r.assets/max*100)}%"></i><i style="width:${Math.max(0,r.repairs/max*100)}%"></i></div>`))}
+    ${section(t('v120.hardware.repairs'),d.months.map(r=>row(r.label,pair(money(r.assets),money(r.repairs)))+`<div class="bar20"><i style="width:${Math.max(0,r.assets/max*100)}%"></i><i style="width:${Math.max(0,r.repairs/max*100)}%"></i></div>`))}
     ${section(t('v120.department.hardware'),d.departments.map(r=>row(r.label,money(r.amount))))}
-    ${section(t('v120.licenses.unused.seats.due.in.90'),d.licenses.map(r=>row(r.label,money(r.idle,r.label)+' / '+money(r.renewal,r.label))))}
-    ${section(t('v120.service.desk.resolved.total.30.days'),d.desk.map(r=>row(r.label,r.resolved+' / '+r.volume)))}
+    ${section(t('v120.licenses.unused.seats.due.in.90'),d.licenses.map(r=>row(r.label,pair(money(r.idle,r.label),money(r.renewal,r.label)))))}
+    ${section(t('v120.service.desk.resolved.total.30.days'),d.desk.map(r=>row(r.label,pair(r.resolved,r.volume))))}
     ${section(t('v120.review.next'),[row(t('v120.local.mfa.off'),a.unprotected),row(t('v120.approvals.over.7.days'),a.waiting),row(t('v120.warranty.ends.in.30.days'),a.expiring)])}
     </div><p>${t('v120.license.estimates.use.purchase.prices.and')}</p></section>`;
   if(own)el.querySelector('[data-monthly]').onchange=async e=>{
@@ -224,7 +226,7 @@ function security20(root,d){
       {name:'networks',type:'textarea',full:true,value:p.trusted.join('\n'),label:t('v120.trusted.networks.one.ip.or.cidr')}],
       onMount:o=>o.querySelectorAll('[data-group]').forEach(b=>b.onchange=async()=>{
         b.disabled=true;
-        if(!confirm(t('v120.apply.this.group.policy.now'))||!await post20({action:'group',id:b.dataset.group,enabled:b.checked}))b.checked=!b.checked;
+        if(!await askConfirm(t('v120.apply.this.group.policy.now'))||!await post20({action:'group',id:b.dataset.group,enabled:b.checked}))b.checked=!b.checked;
         b.disabled=false;
       }),onSubmit:v=>api('/dashboard/policy',{method:'POST',body:{action:'trusted',networks:v.networks.split(/\s+/).filter(Boolean)}})});
   };
