@@ -443,8 +443,8 @@ Views.tickets = async function (el, params = {}) {
         <strong>${esc(tk.number)}</strong><span>${esc(tk.subject)}</span>
         <span>${esc(before(tk))} → <strong>${esc(label)}</strong></span>
       </li>`).join('')}</ul>
-      ${askCode ? `<label class="vf-confirm">${esc(t('tk.resolutionCode'))} *
-        <select required id="tk-bulk-rescode"><option value="">—</option>${TK_RESOLUTION_CODES.map(rc => `<option value="${rc}">${esc(t('tk.rescode.' + rc))}</option>`).join('')}</select></label>` : ''}
+      ${askCode ? `<div class="form-field" style="margin:14px 0"><label for="tk-bulk-rescode">${esc(t('tk.resolutionCode'))} *</label>
+        <select required id="tk-bulk-rescode"><option value="">—</option>${TK_RESOLUTION_CODES.map(rc => `<option value="${rc}">${esc(t('tk.rescode.' + rc))}</option>`).join('')}</select></div>` : ''}
       <label class="vf-confirm">${esc(t(patch.status==='cancelled'?'hr.cancelReasonPh':askCode?'tk.resolutionNote':'live.reason'))} *
         <textarea required id="tk-cancel-note" maxlength="8000" rows="3"></textarea></label>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>

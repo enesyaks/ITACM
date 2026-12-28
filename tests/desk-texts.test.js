@@ -40,3 +40,11 @@ test('G33: the “no step yet” line is hidden by something that hides', () => 
   assert.ok(view.includes('empty.hidden = steps.length > 0'));
   assert.ok(!view.includes('is-hidden'), 'no style rule goes with that class');
 });
+
+test('G38: a form window shows a refusal that carries a code instead of a list', () => {
+  const source = read('ui.js').match(/toast\((err\.message \+ \([\s\S]*?: ''\)), 'error'\)/)[1];
+  const shown = new Function('err', `return ${source}`);
+  assert.equal(shown({ message: 'Etiket yok', details: { code: 'maintenance_asset_unknown' } }), 'Etiket yok');
+  assert.equal(shown({ message: 'Hata', details: [{ reason: 'dolu' }] }), 'Hata — dolu');
+  assert.equal(shown({ message: 'Hata' }), 'Hata');
+});
