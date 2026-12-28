@@ -43,20 +43,26 @@ test('the last Owner', db.skipReason ? { skip: db.skipReason } : {}, async (t) =
     assert.equal(await owners(), 1);
   });
 
+  // Each race gets two new Owners per round. Disabling somebody ends their session,
+  // so reused callers would answer 401 and never reach the rule being tested.
+  const disable = (who, target) => call(who, 'PUT', `/api/auth/users/${target.id}/status`, { status: 'Disabled' });
   const races = {
-    'both step down': [() => setRole(a, a, 'Viewer'), () => setRole(b, b, 'Viewer')],
-    'each demotes the other': [() => setRole(a, b, 'Viewer'), () => setRole(b, a, 'Viewer')],
-    'each disables the other': [
-      () => call(a, 'PUT', `/api/auth/users/${b.id}/status`, { status: 'Disabled' }),
-      () => call(b, 'PUT', `/api/auth/users/${a.id}/status`, { status: 'Disabled' })],
-    'one deletes the other, who steps down': [() => setRole(a, a, 'Viewer'), () => call(a, 'DELETE', `/api/auth/users/${b.id}`)],
+    'both step down': (x, y) => [setRole(x, x, 'Viewer'), setRole(y, y, 'Viewer')],
+    'each demotes the other': (x, y) => [setRole(x, y, 'Viewer'), setRole(y, x, 'Viewer')],
+    'each disables the other': (x, y) => [disable(x, y), disable(y, x)],
+    'one deletes the other, who steps down': (x, y) => [setRole(y, y, 'Viewer'), call(x, 'DELETE', `/api/auth/users/${y.id}`)],
+    'one deletes the other and steps down': (x, y) => [setRole(x, x, 'Viewer'), call(x, 'DELETE', `/api/auth/users/${y.id}`)],
   };
-  for (const [name, pair] of Object.entries(races)) {
+  for (const [name, race] of Object.entries(races)) {
     await t.test(`at the same moment: ${name}`, async () => {
-      for (let i = 0; i < (name.includes('deletes') ? 1 : 8); i += 1) {
-        await only(a, b);
-        await Promise.all(pair.map((go) => go()));
-        assert.equal(await owners(), 1, `round ${i + 1}`);
+      for (let i = 1; i <= 8; i += 1) {
+        const x = await login('Owner');
+        const y = await login('Owner');
+        await only(x, y);
+        const answers = await Promise.all(race(x, y));
+        const said = `round ${i}: ${JSON.stringify(answers.map((r) => [r.status, r.body.error]))}`;
+        assert.equal(await owners(), 1, said);
+        assert.ok(answers.some((r) => r.status === 200), said);
       }
     });
   }
