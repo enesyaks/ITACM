@@ -23,7 +23,7 @@ Views.storage=async function(el,params={},polls=0){
   root.innerHTML=`<header class="sh-cover ${usage}">
     <div><h2>${storageTitle()}</h2><p>${t('storage.volume')}</p>
     <strong>${size(v.free)} ${t('storage.free')}</strong>
-    <progress aria-label="Disk" max="100" value="${v.percent}"></progress>
+    <progress aria-label="${esc(t('storage.disk'))}" max="100" value="${v.percent}"></progress>
     <div class="sh-line"><span><bdi>${size(v.total-v.free)}</bdi> / <bdi>${size(v.total)}</bdi></span><b>${v.percent}%</b></div></div>
     <aside><span class="ms">${v.percent>=80?'warning':'monitor_heart'}</span>
     <b>${v.percent>=90?t('storage.critical'):v.percent>=80?t('storage.low'):t('storage.normal')}</b>

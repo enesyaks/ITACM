@@ -114,14 +114,14 @@ Views.users = async function (el) {
           </td>
           <td>
             <select class="ops-select" data-role="${esc(u.uid)}"
-              ${roleLocked ? 'disabled title="Only an Owner can change Owner/Admin roles"' : ''}>
+              ${roleLocked ? `disabled title="${esc(t('usr.ownerRole'))}"` : ''}>
               ${roleOptionsFor(u).includes(u.role) ? '' : `<option selected disabled value="${esc(u.role || '')}">${esc(roleLabel(u.role) || '—')}</option>`}
               ${roleOptionsFor(u).map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}
             </select>
           </td>
           <td>
             <select class="ops-select ops-select-wide" data-perm-group="${esc(u.uid)}"
-              ${groupLocked ? 'disabled title="Only an Owner can change Owner/Admin groups"' : ''}>
+              ${groupLocked ? `disabled title="${esc(t('usr.ownerGroup'))}"` : ''}>
               ${groupOptionsHtml(u.permissionGroupId)}
             </select>
             ${u.permissionGroupName && !u.permissionGroupId ? `<div class="cell-sub">${esc(u.permissionGroupName)}</div>` : ''}
@@ -144,10 +144,10 @@ Views.users = async function (el) {
               </button>` : ''}
               ${canAdminRow ? `
               <button type="button" class="ops-icon-btn" data-toggle-status="${esc(u.uid)}" data-cur="${esc(u.status || 'Active')}"
-                title="${u.status === 'Disabled' ? esc('Re-enable account') : esc('Disable sign-in')}">
+                title="${esc(t(u.status === 'Disabled' ? 'usr.signinOn' : 'usr.signinOff'))}">
                 <span class="ms">${u.status === 'Disabled' ? 'lock_open' : 'block'}</span>
               </button>
-              <button type="button" class="ops-icon-btn ops-icon-danger" data-del-user="${esc(u.uid)}" data-uname="${esc(u.username)}" title="${esc('Delete user')}">
+              <button type="button" class="ops-icon-btn ops-icon-danger" data-del-user="${esc(u.uid)}" data-uname="${esc(u.username)}" title="${esc(t('usr.deleteAccount'))}">
                 <span class="ms">delete</span>
               </button>` : ''}
             </div>
@@ -162,390 +162,110 @@ Views.users = async function (el) {
   ];
   const canEditSystem = Auth.profile?.role === 'Owner';
 
+  const RESOURCE_LABELS = {
+    asset: 'nav.hardware', license: 'nav.software', employee: 'nav.employees', contract: 'providers.tabContracts', provider: 'ctr.f.provider',
+    line: 'nav.lines', consumable: 'nav.consumables', maintenance: 'nav.maintenance', stock_count: 'nav.stockcount', report: 'nav.reports',
+    audit: 'nav.audit', dashboard: 'nav.dashboard', settings: 'common.settings', user_management: 'nav.users', integration: 'nav.integrations',
+    catalog: 'nav.catalog', handover: 'nav.handover', onboarding: 'mail.kind.onboarding', calendar: 'nav.calendar', executive: 'nav.executive',
+    security: 'nav.security', storage: 'nav.storage', automation: 'recovery.automation', procurement: 'po.title', report_schedule: 'v18.schedules',
+    hr_request: 'v120.hr.requests',
+  };
+  const resourceLabel = (res) => {
+    const key = RESOURCE_LABELS[res] || 'iam.resource.' + res;
+    const label = t(key);
+    return label === key ? res : label;
+  };
+  const actionLabel = (act) => {
+    const label = t('iam.a.' + act);
+    return label === 'iam.a.' + act ? act : label;
+  };
+  const permLabel = (res, act) => `${resourceLabel(res)} · ${actionLabel(act)}`;
+  const limitLabel = (type) => (type ? t('iam.lim.' + type) : `— ${t('iam.noLimit')} —`);
+  /** "asset:export|import" → "Export / Import"; the code itself stays in the tooltip. */
+  const codeLabel = (code) => code.replace(/^.*:/, '').split('|').map(actionLabel).join(' / ');
+
   /** Illustrated guide: what each matrix row controls in the UI. */
   function openIamPermissionGuide(startKey) {
-    const shot = (title, body) => `
+    // Each picture row: what the person sees, the button on it, the permission behind it, and whether this person has it.
+    const shot = (title, rows) => `
       <div class="iam-shot" aria-hidden="true">
         <div class="iam-shot-chrome"><i></i>${esc(title)}</div>
-        <div class="iam-shot-body">${body}</div>
+        <div class="iam-shot-body">${rows.map(([what, button, act, ok]) => `
+          <div class="iam-shot-row">
+            <strong>${esc(what)}</strong>
+            <div class="iam-shot-btns">${button ? `<em class="${ok ? '' : 'off'}">${esc(button)}</em>` : ''}
+              <span class="iam-shot-callout ${ok ? 'ok' : 'warn'}">${ok ? '✓' : '✕'} ${esc(actionLabel(act))}</span></div>
+          </div>`).join('')}</div>
       </div>`;
-    const keyRow = (code, text) => `
-      <div class="iam-guide-key"><code>${esc(code)}</code><span>${text}</span></div>`;
+    const keyRow = ([code, text]) => `
+      <div class="iam-guide-key"><code style="font-family:inherit" title="${esc(code)}">${esc(codeLabel(code))}</code><span>${esc(t(text))}</span></div>`;
 
+    const add = t('common.add'), hw = t('nav.hardware'), docs = t('common.documents');
     const topics = [
-      {
-        key: 'general',
-        icon: 'tune',
-        label: 'General rules',
-        title: 'How the matrix works',
-        lead: 'Owner bypasses everything. Always test with a user in this group — not as Owner.',
-        shot: shot('ITACM · add buttons', `
-          <div class="iam-shot-row">
-            <strong>Hardware Inventory</strong>
-            <span class="muted">list visible with read</span>
-            <div class="iam-shot-btns">
-              <em class="off">+ New Asset</em>
-              <span class="iam-shot-callout warn">needs create</span>
-            </div>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Same page with create</strong>
-            <span class="muted">manage alone is not enough</span>
-            <div class="iam-shot-btns"><em>+ New Asset</em>
-              <span class="iam-shot-callout ok">create ON</span></div>
-          </div>`),
-        keys: [
-          keyRow('create', 'Shows “Add New / New Asset” buttons. <strong>manage does not</strong> unlock create.'),
-          keyRow('manage', 'Also turns on read, update, delete and assign/unassign — never export, import, view_confidential, or employee view_*.'),
-          keyRow('view_confidential', 'Shows money amounts on contracts, licenses, lines and repairs.'),
-        ],
-      },
-      {
-        key: 'document',
-        icon: 'description',
-        label: 'document',
-        title: 'General documents (PDF / scans)',
-        lead: 'Providers, contracts, licenses, and repair paperwork — not employee zimmet scans.',
-        shot: shot('Provider · Documents', `
-          <div class="iam-shot-row">
-            <div class="iam-shot-lock">
-              <span class="ms" style="color:#777">picture_as_pdf</span>
-              <span class="iam-shot-blur">contract-invoice.pdf</span>
-            </div>
-            <span class="iam-shot-badge"><span class="ms ms-sm">lock</span> File on file — viewing locked</span>
-            <div class="iam-shot-btns"><em class="lock">visibility</em><em class="lock">download</em>
-              <span class="iam-shot-callout warn">read only</span></div>
-          </div>
-          <div class="iam-shot-row">
-            <div class="iam-shot-lock">
-              <span class="ms" style="color:#777">picture_as_pdf</span>
-              <strong style="color:var(--primary,#3525cd)">contract-invoice.pdf</strong>
-            </div>
-            <span class="muted">39 KB · openable</span>
-            <div class="iam-shot-btns"><em>visibility</em><em>download</em>
-              <span class="iam-shot-callout ok">+ download</span></div>
-          </div>`),
-        keys: [
-          keyRow('document:read', 'File is listed (blurred name, size, date). No open/download buttons.'),
-          keyRow('document:download', 'View popup + download. Read alone does <strong>not</strong> open the file.'),
-          keyRow('document:upload', 'Upload button on provider / contract / license / repair docs.'),
-          keyRow('document:delete', 'Delete / remove file button.'),
-        ],
-      },
-      {
-        key: 'handover_document',
-        icon: 'assignment',
-        label: 'handover_document',
-        title: 'Zimmet / handover documents',
-        lead: 'Employee card Documents tab — generated zimmet PDFs and signed scans. Independent from document:*.',
-        shot: shot('Employee · Documents', `
-          <div class="iam-shot-row">
-            <strong>Documents tab</strong>
-            <span class="muted">needs employee:view_handover</span>
-            <span class="iam-shot-callout ok">view_handover</span>
-          </div>
-          <div class="iam-shot-row">
-            <div class="iam-shot-btns"><em>Upload scan</em></div>
-            <span class="iam-shot-callout ok">handover_document:upload</span>
-          </div>`),
-        keys: [
-          keyRow('handover_document:read', 'List zimmet PDFs / scans on the employee card.'),
-          keyRow('handover_document:download', 'View / download zimmet files.'),
-          keyRow('handover_document:upload', 'Upload signed scan. Also needs employee:view_handover.'),
-          keyRow('handover_document:delete', 'Delete a zimmet archive file.'),
-        ],
-      },
-      {
-        key: 'report',
-        icon: 'summarize',
-        label: 'report',
-        title: 'Reports & Analytics',
-        lead: 'report:read opens the page. Each preset also needs that module’s read.',
-        shot: shot('Reports', `
-          <div class="iam-shot-row">
-            <strong>Reports &amp; Analytics</strong>
-            <span class="muted">page opens</span>
-            <span class="iam-shot-callout ok">report:read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Maintenance &amp; Cost</strong>
-            <span class="muted">preset card hidden without module read</span>
-            <span class="iam-shot-callout warn">needs maintenance:read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Export CSV / Print</strong>
-            <div class="iam-shot-btns"><em class="off">Export CSV</em></div>
-            <span class="iam-shot-callout warn">needs export</span>
-          </div>`),
-        keys: [
-          keyRow('report:read', 'Opens Reports & Analytics (KPIs, presets you are allowed to see).'),
-          keyRow('report:export', 'CSV export and letterhead print buttons.'),
-          keyRow('asset / maintenance / … :read', 'Each preset needs the matching module read (e.g. repair reports → maintenance:read).'),
-        ],
-      },
-      {
-        key: 'integration',
-        icon: 'hub',
-        label: 'integration',
-        title: 'Integrations (SMTP, API, webhooks)',
-        lead: 'Read can look at settings. Secrets stay blurred until manage.',
-        shot: shot('Integrations · SMTP', `
-          <div class="iam-shot-row">
-            <strong>Password</strong>
-            <span class="iam-shot-blur">••••••••••••</span>
-            <span class="iam-shot-callout warn">read → locked</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Save / Create key</strong>
-            <div class="iam-shot-btns"><em class="off">Save SMTP</em><em class="off">Create key</em></div>
-            <span class="iam-shot-callout warn">needs manage</span>
-          </div>`),
-        keys: [
-          keyRow('integration:read', 'View Integrations. Passwords, secrets and key prefixes are blurred; fields disabled.'),
-          keyRow('integration:update', 'Edit custom-field values on asset / employee / contract forms (not SMTP config).'),
-          keyRow('integration:manage', 'Change SMTP, webhooks, API keys, field definitions, sync API.'),
-        ],
-      },
-      {
-        key: 'consumable',
-        icon: 'inventory_2',
-        label: 'consumable',
-        title: 'Consumables (toner, cables)',
-        lead: 'Sarf malzeme stok ekranı — etiketlenmeyen kalemler.',
-        shot: shot('Consumables', `
-          <div class="iam-shot-row">
-            <strong>Toner 83A</strong>
-            <span class="muted">4 left · Min 5</span>
-            <div class="iam-shot-btns"><em class="off">−1</em><em class="off">+1</em>
-              <span class="iam-shot-callout warn">needs update</span></div>
-          </div>
-          <div class="iam-shot-row">
-            <strong>+ New Item</strong>
-            <span class="muted">create separate from manage</span>
-            <span class="iam-shot-callout warn">needs create</span>
-          </div>`),
-        keys: [
-          keyRow('consumable:read', 'Open Consumables list & related report presets.'),
-          keyRow('consumable:create', 'New Item button.'),
-          keyRow('consumable:update', '+1 / −1 / Adjust stock.'),
-          keyRow('consumable:manage', 'read + update + delete. Create stays a separate toggle.'),
-        ],
-      },
-      {
-        key: 'maintenance',
-        icon: 'build',
-        label: 'maintenance',
-        title: 'Maintenance & Repair',
-        lead: 'Repair logs, send-to-repair, costs, and maintenance reports.',
-        shot: shot('Maintenance & Repair', `
-          <div class="iam-shot-row">
-            <strong>HW-0981 · In Repair</strong>
-            <span class="muted">list / Notes</span>
-            <span class="iam-shot-callout ok">read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Cost column</strong>
-            <span class="muted">₺3.200 hidden as —</span>
-            <span class="iam-shot-callout warn">view_confidential</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Send to repair</strong>
-            <div class="iam-shot-btns"><em class="off">Repair</em></div>
-            <span class="iam-shot-callout warn">needs create</span>
-          </div>`),
-        keys: [
-          keyRow('maintenance:read', 'Repair log list + maintenance report presets.'),
-          keyRow('maintenance:create', 'Send asset to repair (Hardware / Network row action).'),
-          keyRow('maintenance:update', 'Close repair, add progress notes.'),
-          keyRow('view_confidential', 'Show repair cost amounts.'),
-        ],
-      },
-      {
-        key: 'provider',
-        icon: 'apartment',
-        label: 'provider / contract',
-        title: 'Providers & Contracts',
-        lead: 'Same menu, separate permissions. You can open Providers without Contracts.',
-        shot: shot('Providers & Contracts', `
-          <div class="iam-shot-row">
-            <strong>Providers tab</strong>
-            <span class="muted">vendors · contacts · support</span>
-            <span class="iam-shot-callout ok">provider:read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Contracts tab</strong>
-            <div class="iam-shot-btns"><em class="off">Contracts</em><em class="off">Add contract</em></div>
-            <span class="iam-shot-callout warn">needs contract:read</span>
-          </div>`),
-        keys: [
-          keyRow('provider:read', 'Open the page and list providers. Contracts tab stays hidden without contract:read.'),
-          keyRow('provider:create|update|delete', 'Add / edit / remove vendor companies.'),
-          keyRow('contract:read', 'Show Contracts tab, KPIs, and contract buttons on provider cards.'),
-          keyRow('contract:create|update|delete', 'Manage commercial agreements. view_confidential = amounts.'),
-        ],
-      },
-      {
-        key: 'catalog',
-        icon: 'category',
-        label: 'catalog',
-        title: 'Product Catalog',
-        lead: 'Shared lists that feed every form: brands, models, locations, departments, specs.',
-        shot: shot('Product Catalog', `
-          <div class="iam-shot-row">
-            <strong>Brands &amp; Models</strong>
-            <span class="muted">Laptop · Dell · L5540</span>
-            <span class="iam-shot-callout ok">read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Locations / Specs / Lifecycle</strong>
-            <div class="iam-shot-btns"><em class="off">Add</em><em class="off">Save</em></div>
-            <span class="iam-shot-callout warn">create / update</span>
-          </div>`),
-        keys: [
-          keyRow('catalog:read', 'Open Product Catalog page and load dropdown lists.'),
-          keyRow('catalog:create', 'Add model, location, department, CPU/RAM option, import from assets.'),
-          keyRow('catalog:update', 'Save lifecycle months, set default location.'),
-          keyRow('catalog:delete', 'Remove catalog entries / locations / departments.'),
-        ],
-      },
-      {
-        key: 'employee',
-        icon: 'badge',
-        label: 'employee / handover',
-        title: 'Employee card & zimmet',
-        lead: 'Tabs and actions on the employee detail modal, plus handover create.',
-        shot: shot('Employee · Ayşe Yılmaz', `
-          <div class="iam-shot-row">
-            <strong>Tabs</strong>
-            <div class="iam-shot-btns"><em>Overview</em><em class="off">History</em><em class="off">Documents</em>
-              <span class="iam-shot-callout warn">view_*</span></div>
-          </div>
-          <div class="iam-shot-row">
-            <strong>Handover / Assign</strong>
-            <div class="iam-shot-btns"><em class="off">Zimmet</em><em class="off">Assign license</em>
-              <span class="iam-shot-callout warn">create / assign</span></div>
-          </div>`),
-        keys: [
-          keyRow('handover:create', 'Make zimmet / handover form.'),
-          keyRow('employee:view_handover', 'Handover receipts + Documents tab (files still need handover_document:*).'),
-          keyRow('employee:view_inventory|view_history', 'Extra tabs on the employee card.'),
-          keyRow('license:assign · line:assign · asset:unassign', 'Assign software / lines / return device from the card.'),
-        ],
-      },
-      {
-        key: 'asset',
-        icon: 'devices',
-        label: 'asset',
-        title: 'Hardware Inventory',
-        lead: 'Main device register. Network & Server shares the same asset permissions.',
-        shot: shot('Hardware Inventory', `
-          <div class="iam-shot-row">
-            <strong>HW-1042 · MacBook</strong>
-            <span class="muted">list / detail</span>
-            <span class="iam-shot-callout ok">read</span>
-          </div>
-          <div class="iam-shot-row">
-            <strong>+ New Asset / Import</strong>
-            <div class="iam-shot-btns"><em class="off">New Asset</em><em class="off">Import</em>
-              <span class="iam-shot-callout warn">create / import</span></div>
-          </div>`),
-        keys: [
-          keyRow('asset:read', 'See inventory list and asset detail.'),
-          keyRow('asset:create', 'New Asset button.'),
-          keyRow('asset:assign|unassign', 'Assign / return device actions.'),
-          keyRow('asset:export|import', 'CSV export and inventory import (manage does not include these).'),
-        ],
-      },
-      {
-        key: 'ticket',
-        icon: 'confirmation_number',
-        label: 'ticket',
-        title: 'Service desk (tickets)',
-        lead: 'Incidents and service requests. report and configure are separate from the day-to-day work so a regular IT user can’t open the report or change templates/SLA.',
-        shot: shot('Service Desk · toolbar', `
-          <div class="iam-shot-row">
-            <strong>read + update + assign</strong>
-            <span class="muted">works tickets</span>
-            <div class="iam-shot-btns"><em class="off">Report</em><em class="off">Templates</em>
-              <span class="iam-shot-callout warn">hidden</span></div>
-          </div>
-          <div class="iam-shot-row">
-            <strong>+ report / configure</strong>
-            <span class="muted">independent permissions</span>
-            <div class="iam-shot-btns"><em>Report</em><em>Templates</em>
-              <span class="iam-shot-callout ok">shown</span></div>
-          </div>`),
-        keys: [
-          keyRow('ticket:read', 'See and work tickets (list, detail, worklog).'),
-          keyRow('ticket:create', 'New ticket button.'),
-          keyRow('ticket:assign', 'Pick up / reassign tickets.'),
-          keyRow('ticket:report', 'Open the service-desk Report (SLA, CSAT, per-agent).'),
-          keyRow('ticket:workload', 'View the team workload panel.'),
-          keyRow('ticket:configure', 'Request templates, SLA targets and the approval-workflow settings.'),
-          keyRow('ticket:manage', 'Queues, others’ tickets — and also read+update+assign.'),
-        ],
-      },
-      {
-        key: 'problem',
-        icon: 'troubleshoot',
-        label: 'problem',
-        title: 'Problem management',
-        lead: 'Root-cause records that group recurring incidents (known errors).',
-        shot: shot('Problems', `
-          <div class="iam-shot-row">
-            <strong>read</strong><span class="muted">list &amp; detail</span>
-            <div class="iam-shot-btns"><em class="off">New problem</em>
-              <span class="iam-shot-callout warn">needs create</span></div>
-          </div>`),
-        keys: [
-          keyRow('problem:read', 'See problems and their linked incidents.'),
-          keyRow('problem:create', 'New problem button.'),
-          keyRow('problem:update', 'Edit root cause, workaround, status; link/unlink incidents.'),
-          keyRow('problem:manage', 'read + update.'),
-        ],
-      },
-      {
-        key: 'change',
-        icon: 'published_with_changes',
-        label: 'change',
-        title: 'Change enablement',
-        lead: 'Planned changes with an approval (CAB) decision distinct from editing.',
-        shot: shot('Changes', `
-          <div class="iam-shot-row">
-            <strong>update</strong><span class="muted">edit the change</span>
-            <div class="iam-shot-btns"><em class="off">Approve</em>
-              <span class="iam-shot-callout warn">needs approve</span></div>
-          </div>`),
-        keys: [
-          keyRow('change:read', 'See changes and their plans.'),
-          keyRow('change:create', 'New change button.'),
-          keyRow('change:update', 'Edit type, risk, schedule, plans.'),
-          keyRow('change:approve', 'CAB decision — approve / reject (separate from update).'),
-          keyRow('change:manage', 'read + update + approve.'),
-        ],
-      },
-    ];
+      { key: 'general', icon: 'tune', label: t('ig.general'),
+        shot: [[hw, add, 'create', false], [hw, add, 'create', true]],
+        keys: [['create', 'ig.create'], ['manage', 'ig.manage'], ['view_confidential', 'ig.money']] },
+      { key: 'document', icon: 'description',
+        shot: [['contract-invoice.pdf', t('common.open'), 'download', false], ['contract-invoice.pdf', t('common.open'), 'download', true]],
+        keys: [['document:read', 'ig.file.read'], ['document:download', 'ig.file.download'], ['document:upload', 'ig.file.upload'], ['document:delete', 'ig.file.delete']] },
+      { key: 'handover_document', icon: 'assignment',
+        shot: [[docs, '', 'view_handover', true], [docs, t('emp.uploadScan'), 'upload', true]],
+        keys: [['handover_document:read', 'ig.file.read'], ['handover_document:download', 'ig.file.download'], ['handover_document:upload', 'ig.ho.upload'], ['handover_document:delete', 'ig.file.delete']] },
+      { key: 'report', icon: 'summarize',
+        shot: [[t('nav.reports'), '', 'read', true], [t('nav.reports'), t('rep.exportCsv'), 'export', false]],
+        keys: [['report:read', 'ig.read'], ['report:export', 'ig.rep.export'], ['maintenance:read', 'ig.rep.module']] },
+      { key: 'integration', icon: 'hub',
+        shot: [[t('login.password'), '••••••••', 'read', true], [t('login.password'), t('common.save'), 'manage', false]],
+        keys: [['integration:read', 'ig.read'], ['integration:update', 'ig.int.update'], ['integration:manage', 'ig.int.manage']] },
+      { key: 'consumable', icon: 'inventory_2',
+        shot: [['Toner 83A', '−1 / +1', 'update', false], [t('nav.consumables'), t('con.newItem'), 'create', false]],
+        keys: [['consumable:read', 'ig.read'], ['consumable:create', 'ig.create'], ['consumable:update', 'ig.con.update'], ['consumable:manage', 'ig.manage']] },
+      { key: 'maintenance', icon: 'build',
+        shot: [['HW-0981', '', 'read', true], ['HW-0981', '—', 'view_confidential', false], ['HW-0982', t('network.bulkRepair'), 'create', false]],
+        keys: [['maintenance:read', 'ig.read'], ['maintenance:create', 'ig.mnt.create'], ['maintenance:update', 'ig.mnt.update'], ['view_confidential', 'ig.money']] },
+      { key: 'provider', icon: 'apartment', label: t('nav.providers'),
+        shot: [[t('ctr.f.provider'), '', 'read', true], [t('providers.tabContracts'), t('providers.addContract'), 'read', false]],
+        keys: [['provider:read', 'ig.read'], ['provider:create|update|delete', 'ig.update'], ['contract:read', 'ig.prov.contract'], ['contract:view_confidential', 'ig.money']] },
+      { key: 'catalog', icon: 'category',
+        shot: [[t('nav.catalog'), '', 'read', true], [t('asset.f.location'), add, 'create', false]],
+        keys: [['catalog:read', 'ig.read'], ['catalog:create', 'ig.create'], ['catalog:update', 'ig.update'], ['catalog:delete', 'ig.delete']] },
+      { key: 'employee', icon: 'badge', label: `${t('nav.employees')} / ${t('nav.m.handover')}`,
+        shot: [['Ayşe Yılmaz', t('common.history'), 'view_history', false], ['Ayşe Yılmaz', t('nav.m.handover'), 'create', false]],
+        keys: [['handover:create', 'ig.emp.handover'], ['employee:view_handover|view_inventory|view_history', 'ig.emp.tabs'], ['license:assign|unassign', 'ig.emp.assign']] },
+      { key: 'asset', icon: 'devices',
+        shot: [['HW-1042 · MacBook', '', 'read', true], [hw, t('common.newAsset'), 'create', false], [hw, t('common.import'), 'import', false]],
+        keys: [['asset:read', 'ig.read'], ['asset:create', 'ig.create'], ['asset:assign|unassign', 'ig.emp.assign'], ['asset:export|import', 'ig.asset.files']] },
+      { key: 'ticket', icon: 'confirmation_number',
+        shot: [[t('nav.tickets'), t('tk.report'), 'report', false], [t('nav.tickets'), t('common.settings'), 'configure', true]],
+        keys: [['ticket:read', 'ig.read'], ['ticket:create', 'ig.create'], ['ticket:assign', 'ig.tk.assign'], ['ticket:report', 'ig.tk.report'], ['ticket:workload', 'ig.tk.workload'], ['ticket:configure', 'ig.tk.configure'], ['ticket:manage', 'ig.manage']] },
+      { key: 'problem', icon: 'troubleshoot',
+        shot: [[t('nav.problems'), t('pr.new'), 'create', false]],
+        keys: [['problem:read', 'ig.read'], ['problem:create', 'ig.create'], ['problem:update', 'ig.pr.update'], ['problem:manage', 'ig.manage']] },
+      { key: 'change', icon: 'published_with_changes',
+        shot: [[t('nav.changes'), t('ch.approve'), 'approve', false]],
+        keys: [['change:read', 'ig.read'], ['change:create', 'ig.create'], ['change:update', 'ig.update'], ['change:approve', 'ig.ch.approve'], ['change:manage', 'ig.manage']] },
+    ].map((topic) => ({ ...topic, label: topic.label || resourceLabel(topic.key) }));
 
-    const initial = topics.find((t) => t.key === startKey) ? startKey : 'general';
+    const initial = topics.some((topic) => topic.key === startKey) ? startKey : 'general';
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay iam-guide-overlay';
     overlay.innerHTML = `
-      <div class="modal modal-xl iam-guide-panel" role="dialog" aria-modal="true" aria-label="Permission guide">
+      <div class="modal modal-xl iam-guide-panel" role="dialog" aria-modal="true" aria-label="${esc(t('iam.whatToggles'))}">
         <div class="modal-head">
-          <h3><span class="ms" style="vertical-align:-3px">help</span> What do these toggles control?</h3>
-          <button type="button" class="modal-close" data-iam-guide-close aria-label="Close">×</button>
+          <h3><span class="ms" style="vertical-align:-3px">help</span> ${esc(t('iam.whatToggles'))}</h3>
+          <button type="button" class="modal-close" data-iam-guide-close aria-label="${esc(t('common.close'))}">×</button>
         </div>
         <div class="modal-body iam-guide-body">
           <nav class="iam-guide-nav" id="iam-guide-nav">
-            ${topics.map((t) => `
-              <button type="button" data-iam-topic="${esc(t.key)}" class="${t.key === initial ? 'is-on' : ''}">
-                <span class="ms">${esc(t.icon)}</span>${esc(t.label)}
+            ${topics.map((topic) => `
+              <button type="button" data-iam-topic="${esc(topic.key)}" class="${topic.key === initial ? 'is-on' : ''}">
+                <span class="ms">${esc(topic.icon)}</span>${esc(topic.label)}
               </button>`).join('')}
           </nav>
           <div class="iam-guide-content" id="iam-guide-content"></div>
         </div>
         <div class="modal-foot">
-          <span class="cell-sub" style="margin-right:auto">Tip: click the <strong>?</strong> on a matrix row to jump here.</span>
+          <span class="cell-sub" style="margin-right:auto">${esc(t('iam.guideTip'))}</span>
           <button type="button" class="btn btn-outline" data-iam-guide-close>${esc(t('common.close') || 'Close')}</button>
         </div>
       </div>`;
@@ -558,10 +278,10 @@ Views.users = async function (el) {
       const box = overlay.querySelector('#iam-guide-content');
       if (!box) return;
       box.innerHTML = `
-        <h3>${esc(topic.title)}</h3>
-        <p class="iam-guide-lead">${esc(topic.lead)}</p>
-        ${topic.shot}
-        <div class="iam-guide-keys">${topic.keys.join('')}</div>`;
+        <h3>${esc(topic.label)}</h3>
+        <p class="iam-guide-lead">${esc(t(`ig.${topic.key}.lead`))}</p>
+        ${shot(topic.label, topic.shot)}
+        <div class="iam-guide-keys">${topic.keys.map(keyRow).join('')}</div>`;
     };
 
     const close = () => {
@@ -615,7 +335,6 @@ Views.users = async function (el) {
   const openGroupDetail = async (groupId) => {
     const [detail,schema] = await Promise.all([api(`/auth/permission-groups/${groupId}`),api('/auth/iam-schema')]);
     const {resources:IAM_RESOURCES,actionsByResource:ACTIONS_BY_RESOURCE,actions:IAM_ACTIONS_FLAT}=schema;
-    const labels={calendar:t('nav.calendar'),executive:t('nav.executive'),security:t('nav.security'),storage:t('nav.storage'),automation:t('recovery.automation'),procurement:t('po.title'),report_schedule:t('v18.schedules'),hr_request:t('v120.hr.requests')};
     const notes={
       calendar:t('v120.view.dates.for.accessible.modules'),
       executive:t('v120.view.organization.wide.costs.and.performance'),
@@ -645,19 +364,18 @@ Views.users = async function (el) {
           const constrained = !!(entry && entry.constraint_type);
           return `
             <label class="iam-action-cell ${on ? 'is-on' : ''} ${constrained ? 'is-constrained' : ''}"
-              title="${esc(constrained ? `${entry.constraint_type}=${JSON.stringify(entry.constraint_value)}` : act)}">
+              title="${esc(constrained ? `${res}:${act} · ${limitLabel(entry.constraint_type)}: ${JSON.stringify(entry.constraint_value)}` : `${res}:${act}`)}">
               <input type="checkbox" data-iam-toggle data-resource="${esc(res)}" data-action="${esc(act)}"
                 data-entry-id="${entry ? esc(entry.id) : ''}" ${on ? 'checked' : ''} ${editable ? '' : 'disabled'}>
-              <span>${esc(act)}</span>
+              <span>${esc(actionLabel(act))}</span>
             </label>`;
         }).join('');
-        const resLabelRaw = labels[res] || (typeof t === 'function') ? t(`iam.resource.${res}`) : '';
-        const resLabel = (resLabelRaw && resLabelRaw !== `iam.resource.${res}`) ? resLabelRaw : res;
+        const resLabel = resourceLabel(res);
         return `<tr>
           <td class="iam-resource-cell">
             <strong title="${esc(res)}">${esc(resLabel)}</strong>
             ${notes[res]?`<small class="cell-sub" style="display:block;max-width:26ch;min-width:15ch;white-space:normal">${esc(notes[res])}</small>`:`<button type="button" class="iam-row-help" data-iam-resource-help="${esc(res)}"
-              title="What does ${esc(res)} control?" aria-label="Help for ${esc(res)}">
+              title="${esc(tx('iam.helpFor', { name: resLabel }))}" aria-label="${esc(tx('iam.helpFor', { name: resLabel }))}">
               <span class="ms">help</span>
             </button>`}
           </td>
@@ -708,40 +426,40 @@ Views.users = async function (el) {
           </div>
           <div id="iam-toggle-error" class="cell-sub" style="color:var(--danger);margin:-8px 0 12px;display:none"></div>
 
-          <h4 class="iam-section-label">Add entry with constraint (optional)</h4>
+          <h4 class="iam-section-label">${esc(t('iam.addLimited'))}</h4>
           <div class="iam-add-row">
             <div>
-              <label class="cell-sub iam-field-label">Resource</label>
-              <select id="iam-add-resource">${IAM_RESOURCES.map((r) => `<option value="${esc(r)}">${esc(r)}</option>`).join('')}</select>
+              <label class="cell-sub iam-field-label">${esc(t('iam.colResource'))}</label>
+              <select id="iam-add-resource">${IAM_RESOURCES.map((r) => `<option value="${esc(r)}">${esc(resourceLabel(r))}</option>`).join('')}</select>
             </div>
             <div>
-              <label class="cell-sub iam-field-label">Action</label>
-              <select id="iam-add-action">${(ACTIONS_BY_RESOURCE[IAM_RESOURCES[0]] || []).map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}</select>
+              <label class="cell-sub iam-field-label">${esc(t('audit.action'))}</label>
+              <select id="iam-add-action">${(ACTIONS_BY_RESOURCE[IAM_RESOURCES[0]] || []).map((a) => `<option value="${esc(a)}">${esc(actionLabel(a))}</option>`).join('')}</select>
             </div>
             <div>
-              <label class="cell-sub iam-field-label">Constraint</label>
-              <select id="iam-add-constraint">${IAM_CONSTRAINTS.map((c) => `<option value="${esc(c)}">${esc(c || '— none —')}</option>`).join('')}</select>
+              <label class="cell-sub iam-field-label">${esc(t('iam.limit'))}</label>
+              <select id="iam-add-constraint">${IAM_CONSTRAINTS.map((c) => `<option value="${esc(c)}">${esc(limitLabel(c))}</option>`).join('')}</select>
             </div>
             <div style="flex:1;min-width:160px">
-              <label class="cell-sub iam-field-label">Value (JSON / text)</label>
-              <input type="text" id="iam-add-constraint-value" placeholder='e.g. ["IT","Finance"] or 50000'>
+              <label class="cell-sub iam-field-label">${esc(t('iam.limitValue'))}</label>
+              <input type="text" id="iam-add-constraint-value" placeholder='["IT","Finance"] · 50000'>
             </div>
             <button type="button" class="btn btn-primary" id="iam-add-entry-btn" ${editable ? '' : 'disabled'}>
-              <span class="ms">add</span> Add
+              <span class="ms">add</span> ${esc(t('common.add'))}
             </button>
           </div>
           <div id="iam-add-error" class="cell-sub" style="color:var(--danger);margin-top:6px;display:none"></div>
 
           ${constrainedEntries.length ? `
-          <h4 class="iam-section-label" style="margin-top:18px">Constrained entries</h4>
+          <h4 class="iam-section-label" style="margin-top:18px">${esc(t('iam.limited'))}</h4>
           <div class="table-wrap"><table class="data">
-            <thead><tr><th>Resource</th><th>Action</th><th>Constraint</th><th></th></tr></thead>
+            <thead><tr><th>${esc(t('iam.colResource'))}</th><th>${esc(t('audit.action'))}</th><th>${esc(t('iam.limit'))}</th><th></th></tr></thead>
             <tbody>
               ${constrainedEntries.map((e) => `
                 <tr>
-                  <td><strong>${esc(e.resource)}</strong></td>
-                  <td><span class="pill pill-indigo" style="font-size:11px">${esc(e.action)}</span></td>
-                  <td class="mono" style="font-size:12px">${esc(e.constraint_type)}=${esc(JSON.stringify(e.constraint_value))}</td>
+                  <td><strong title="${esc(e.resource)}">${esc(resourceLabel(e.resource))}</strong></td>
+                  <td><span class="pill pill-indigo" style="font-size:11px">${esc(actionLabel(e.action))}</span></td>
+                  <td class="mono" style="font-size:12px">${esc(limitLabel(e.constraint_type))}: ${esc(JSON.stringify(e.constraint_value))}</td>
                   <td>
                     <button type="button" class="btn btn-outline btn-sm iam-edit-constraint" data-entry-id="${esc(e.id)}"
                       data-ctype="${esc(e.constraint_type || '')}" data-cval="${esc(JSON.stringify(e.constraint_value ?? ''))}"
@@ -772,23 +490,23 @@ Views.users = async function (el) {
 
       document.getElementById('iam-edit-desc-btn')?.addEventListener('click', () => {
         formModal({
-          title: `Edit description — ${detail.name}`,
+          title: tx('iam.editGroup', { name: detail.name }),
           fields: [
             ...(detail.is_system
               ? []
-              : [{ name: 'name', label: 'Name *', value: detail.name, required: true }]),
+              : [{ name: 'name', label: t('prov.f.name') + ' *', value: detail.name, required: true }]),
             {
-              name: 'description', label: 'Description', type: 'textarea',
+              name: 'description', label: t('iam.description'), type: 'textarea',
               value: detail.description || '', full: true,
             },
           ],
-          submitLabel: 'Save',
+          submitLabel: t('common.save'),
           async onSubmit(d) {
             const body = detail.is_system
               ? { description: d.description }
               : { name: d.name, description: d.description };
             await api(`/auth/permission-groups/${groupId}`, { method: 'PUT', body });
-            toast('Group updated', 'success');
+            toast(t('iam.groupSaved'), 'success');
             await reloadModal();
             Views.users(el);
           },
@@ -827,7 +545,7 @@ Views.users = async function (el) {
               });
               cb.dataset.entryId = created?.id || '';
               cb.closest('.iam-action-cell')?.classList.add('is-on');
-              toast(`Enabled ${resource}:${action}`, 'success');
+              toast(tx('iam.on', { name: permLabel(resource, action) }), 'success');
               // manage expands sibling ops server-side — refresh matrix
               if (action === 'manage') {
                 await refreshDetail(groupId, detail);
@@ -841,7 +559,7 @@ Views.users = async function (el) {
               });
               cb.dataset.entryId = '';
               cb.closest('.iam-action-cell')?.classList.remove('is-on', 'is-constrained');
-              toast(`Disabled ${resource}:${action}`, 'success');
+              toast(tx('iam.off', { name: permLabel(resource, action) }), 'success');
             }
           } catch (err) {
             cb.checked = !cb.checked;
@@ -856,7 +574,7 @@ Views.users = async function (el) {
         const sel = document.getElementById('iam-add-action');
         if (!sel) return;
         const acts = ACTIONS_BY_RESOURCE[res] || IAM_ACTIONS_FLAT;
-        sel.innerHTML = acts.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+        sel.innerHTML = acts.map((a) => `<option value="${esc(a)}">${esc(actionLabel(a))}</option>`).join('');
       };
       document.getElementById('iam-add-resource')?.addEventListener('change', syncAddActions);
 
@@ -869,7 +587,7 @@ Views.users = async function (el) {
         let constraintValue;
         if (constraintType) {
           if (!rawVal) {
-            showErr('iam-add-error', 'Constraint value is required when a constraint type is selected');
+            showErr('iam-add-error', t('iam.limitNeeded'));
             return;
           }
           try {
@@ -887,7 +605,7 @@ Views.users = async function (el) {
             method: 'POST',
             body: { resource, action, constraintType: constraintType || null, constraintValue },
           });
-          toast(`Added ${resource}:${action}`, 'success');
+          toast(tx('iam.on', { name: permLabel(resource, action) }), 'success');
           await reloadModal();
         } catch (err) {
           showErr('iam-add-error', err.message);
@@ -898,7 +616,7 @@ Views.users = async function (el) {
         b.addEventListener('click', async () => {
           try {
             await api(`/auth/permission-groups/${groupId}/entries/${b.dataset.entryId}`, { method: 'DELETE' });
-            toast('Entry removed', 'success');
+            toast(tx('iam.off', { name: t('iam.limited') }), 'success');
             await reloadModal();
           } catch (err) { toast(err.message, 'error'); }
         });
@@ -907,26 +625,26 @@ Views.users = async function (el) {
       document.querySelectorAll('.iam-edit-constraint').forEach((b) => {
         b.addEventListener('click', () => {
           formModal({
-            title: 'Edit constraint',
+            title: t('iam.editLimit'),
             fields: [
               {
-                name: 'constraintType', label: 'Constraint type', type: 'select',
+                name: 'constraintType', label: t('iam.limit'), type: 'select',
                 value: b.dataset.ctype || '',
-                options: IAM_CONSTRAINTS.map((c) => ({ value: c, label: c || '— none —' })),
+                options: IAM_CONSTRAINTS.map((c) => ({ value: c, label: limitLabel(c) })),
               },
               {
-                name: 'constraintValue', label: 'Value (JSON / text)',
+                name: 'constraintValue', label: t('iam.limitValue'),
                 value: b.dataset.cval === '""' ? '' : (b.dataset.cval || ''),
                 full: true,
-                placeholder: '["IT"] or 50000 or true',
+                placeholder: '["IT"] · 50000 · true',
               },
             ],
-            submitLabel: 'Save',
+            submitLabel: t('common.save'),
             async onSubmit(d) {
               let constraintValue = null;
               const raw = String(d.constraintValue || '').trim();
               if (d.constraintType) {
-                if (!raw) throw new Error('Constraint value required');
+                if (!raw) throw new Error(t('iam.limitNeeded'));
                 try { constraintValue = JSON.parse(raw); }
                 catch {
                   constraintValue = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : raw;
@@ -941,7 +659,7 @@ Views.users = async function (el) {
                   constraintValue,
                 },
               });
-              toast('Constraint updated', 'success');
+              toast(t('iam.limitSaved'), 'success');
               await reloadModal();
             },
           });
@@ -953,10 +671,10 @@ Views.users = async function (el) {
   };
 
   $('#iam-new-group', el)?.addEventListener('click', () => formModal({
-    title: 'New permission group',
+    title: t('usr.newGroup'),
     fields: [
-      { name: 'name', label: 'Name *', required: true },
-      { name: 'description', label: 'Description', type: 'textarea', full: true },
+      { name: 'name', label: t('prov.f.name') + ' *', required: true },
+      { name: 'description', label: t('iam.description'), type: 'textarea', full: true },
     ],
     submitLabel: 'usr.createGroup',
     async onSubmit(d) {
@@ -976,15 +694,15 @@ Views.users = async function (el) {
   el.querySelectorAll('[data-iam-edit]').forEach((b) => {
     b.addEventListener('click', () => {
       formModal({
-        title: `Edit "${b.dataset.gname}"`,
+        title: tx('iam.editGroup', { name: b.dataset.gname }),
         fields: [
-          { name: 'name', label: 'Name *', value: b.dataset.gname, required: true },
-          { name: 'description', label: 'Description', type: 'textarea', value: b.dataset.gdesc || '', full: true },
+          { name: 'name', label: t('prov.f.name') + ' *', value: b.dataset.gname, required: true },
+          { name: 'description', label: t('iam.description'), type: 'textarea', value: b.dataset.gdesc || '', full: true },
         ],
-        submitLabel: 'Save',
+        submitLabel: t('common.save'),
         async onSubmit(d) {
           await api(`/auth/permission-groups/${b.dataset.iamEdit}`, { method: 'PUT', body: d });
-          toast('Group updated', 'success');
+          toast(t('iam.groupSaved'), 'success');
           Views.users(el);
         },
       });
@@ -995,7 +713,7 @@ Views.users = async function (el) {
     b.addEventListener('click', async () => {
       if (await confirmAction('group', { name: b.dataset.gname, refresh: () => Views.users(el),
         run: () => api(`/auth/permission-groups/${b.dataset.iamDel}`, { method: 'DELETE' }) })) {
-        toast('Group deleted', 'success');
+        toast(t('iam.groupDeleted'), 'success');
         Views.users(el);
       }
     });
@@ -1009,32 +727,17 @@ Views.users = async function (el) {
   function reportItUserCreated(r, role) {
     if (!r) return;
     if (r.emailStatus === 'sent') {
-      toast(`${role} user created — sign-in details emailed to ${r.email}`, 'success');
+      toast(tx('usr.createdMailed', { role: roleLabel(role), email: r.email }), 'success');
       return;
     }
     if (r.tempPassword) {
       const why = mailNotSentText(r);
-      // Reuse the same one-time credentials modal the employee grant-access flow uses.
-      if (typeof showPortalCredentials === 'function') {
-        const tr = (typeof window.i18nLang === 'function' && window.i18nLang() === 'tr');
-        showPortalCredentials({
-          why,
-          email: r.email,
-          password: r.tempPassword,
-          title: tr ? `BT kullanıcısı oluşturuldu (${role})` : `IT user created (${role})`,
-        });
-      } else {
-        openModal({
-          title: 'IT user created',
-          body: `<p>${esc(why)}</p><p><strong>${esc(r.email)}</strong></p>`
-            + `<p>Temporary password: <code>${esc(r.tempPassword)}</code></p>`
-            + '<p class="cell-sub">They must change it at first sign-in.</p>',
-        });
-      }
-      toast(`${role} user created — password not emailed`, 'warning');
+      // The same one-time credentials window the employee grant-access flow uses.
+      showPortalCredentials({ why, email: r.email, password: r.tempPassword, title: tx('usr.created', { role: roleLabel(role) }) });
+      toast(tx('usr.createdNoMail', { role: roleLabel(role) }), 'warning');
       return;
     }
-    toast(`${role} user created`, 'success');
+    toast(tx('usr.created', { role: roleLabel(role) }), 'success');
   }
 
   $('#user-new', el)?.addEventListener('click', () => {
@@ -1044,7 +747,7 @@ Views.users = async function (el) {
     let pendingCreds = null;
 
     formModal({
-      title: 'New IT User',
+      title: t('usr.newUser'),
       onClose() {
         if (!pendingCreds) return;
         const { result, role } = pendingCreds;
@@ -1085,7 +788,7 @@ Views.users = async function (el) {
           value: groupList.find((g) => g.name === 'Helpdesk')?.id || '',
           options: [
             { value: '', label: '— ' + t('usr.noGroupOpt') + ' —' },
-            ...groupList.map((g) => ({ value: g.id, label: g.name + (g.is_system ? ' (system)' : '') })),
+            ...groupList.map((g) => ({ value: g.id, label: g.name + (g.is_system ? ` (${t('iam.system')})` : '') })),
           ],
         },
       ],
@@ -1095,7 +798,7 @@ Views.users = async function (el) {
           ? { employeeId: d.employeeId, role: d.role }
           : { username: (d.username || '').trim(), email: (d.email || '').trim(), role: d.role };
         if (!d.employeeId && (!body.username || !body.email)) {
-          throw new Error('Pick an employee, or fill in both display name and email');
+          throw new Error(t('usr.pickOrFill'));
         }
         if (d.password) body.password = d.password;
 
@@ -1139,13 +842,13 @@ Views.users = async function (el) {
       fields.push({ name: 'code', label: t('usr.ot.mfa') + ' *', required: true });
     } else {
       const note = pre.smtpConfigured
-        ? 'The new account becomes Owner and an invite with a temporary password is emailed to it. You drop to Admin and must sign in again.'
-        : 'The new account becomes Owner with the temporary password you set — share it with them. You drop to Admin and must sign in again.';
+        ? t('usr.ot.newMail')
+        : t('usr.ot.newPass');
       fields.push({ type: 'html', full: true, html: `<p class="onb-hint" style="margin:0">${esc(note)}</p>` });
-      fields.push({ name: 'username', label: 'New owner display name *', required: true });
-      fields.push({ name: 'email', label: 'New owner email *', type: 'email', required: true });
+      fields.push({ name: 'username', label: t('usr.ot.newName') + ' *', required: true });
+      fields.push({ name: 'email', label: t('usr.ot.newEmail') + ' *', type: 'email', required: true });
       if (!pre.smtpConfigured) {
-        fields.push({ name: 'password', label: 'Temporary password * (min 8)', type: 'password', required: true });
+        fields.push({ name: 'password', label: t('usr.ot.tempPass') + ' *', type: 'password', required: true });
       }
       fields.push({ name: 'code', label: t('usr.ot.mfa') + ' *', required: true });
     }
@@ -1155,9 +858,9 @@ Views.users = async function (el) {
       submitLabel: t('usr.ot.title'),
       async onSubmit(d) {
         const res = await api('/auth/owner/transfer', { method: 'POST', body: d });
-        let msg = `Ownership transferred to ${res.newOwner.email}. You are now Admin — sign in again.`;
+        let msg = tx('usr.ot.done', { email: res.newOwner.email });
         if (res.mode === 'create' && res.smtpUsed && res.emailStatus === 'failed') {
-          msg = `Owner created (${res.newOwner.email}) but the invite email failed. Temporary password: ${res.tempPassword} — share it securely, then sign in again.`;
+          msg = tx('usr.ot.mailFailed', { email: res.newOwner.email, password: res.tempPassword });
         }
         toast(msg, 'success');
         // Sessions were revoked server-side; force a fresh login as the demoted (Admin) account.

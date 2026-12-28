@@ -706,7 +706,7 @@ async function showMandatoryOwnerMfa() {
               const codes = (res.backupCodes || []).join('\n');
               box.innerHTML = `
                 <p class="pill pill-emerald">${esc(t('account.mfaEnabled') || 'MFA enabled')}</p>
-                <p class="cell-sub">${esc(t('account.mfaBackupSave') || 'Save these backup codes somewhere safe — each works once:')}</p>
+                <p class="cell-sub">${esc(t('account.mfaBackupSave') || t('account.mfaSaveCodes'))}</p>
                 <pre class="mono" style="background:var(--surface-low);padding:12px;border-radius:8px;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(codes)}</pre>
                 <button type="button" class="btn btn-primary" id="owner-mfa-continue" style="margin-top:12px">
                   ${esc(t('account.mfaContinue') || 'Continue to app')}
@@ -958,7 +958,7 @@ function renderObTplCards() {
     <label class="ob-tpl-card ${obDefaultTplId === p.id ? 'selected' : ''}">
       <input type="radio" name="obTpl" value="${esc(p.id)}" ${obDefaultTplId === p.id ? 'checked' : ''}>
       <span class="ob-tpl-card-body">
-        <strong>${esc(i18nLang()==='tr'&&HandoverStudio.find(p.id)?p.desc:p.name)}</strong>
+        <strong>${esc(designName(p))}</strong>
         ${designSwatchesHtml(p.swatches)}
       </span>
     </label>`).join('');
@@ -2165,7 +2165,7 @@ function renderObSetupStep() {
   const done = $('#onboarding-btn'); if (done) done.classList.toggle('hidden', !last);
   if(obStep===2){
     const design=HANDOVER_DESIGN_CATALOG.find(d=>d.id===obDefaultTplId);
-    $('#ob-summary').textContent=[form.elements.companyName.value.trim(),$('#ob-tag-sample').textContent,i18nLang()==='tr'&&HandoverStudio.find(design.id)?design.desc:design.name,form.elements.ticketingEnabled.checked?t('nav.tickets'):''].filter(Boolean).join(' · ');
+    $('#ob-summary').textContent=[form.elements.companyName.value.trim(),$('#ob-tag-sample').textContent,designName(design),form.elements.ticketingEnabled.checked?t('nav.tickets'):''].filter(Boolean).join(' · ');
   }
   if (obStep === 1) { renderObTplCards(); renderObTplOptions(); }
   const rail = $('#onb-tour-rail'); if (rail) rail.classList.add('hidden');
@@ -2451,7 +2451,7 @@ function bindOnboarding() {
     preview.classList.add('hidden');
     if (!file) return;
     if (file.size > 300 * 1024) {
-      toast('Logo too large — keep it under 300KB', 'error');
+      toast(t('set.logoBig'), 'error');
       form.elements.logoFile.value = '';
       return;
     }
@@ -2565,12 +2565,12 @@ async function globalSearch(qText) {
   ).slice(0, 5);
 
   openModal({
-    title: `Search results — “${needle}”`,
+    title: tx('search.results', { q: needle }),
     wide: true,
     body: (assets.length + emps.length + lics.length === 0)
-      ? '<div class="table-empty">No matches in hardware, employees, or software.</div>'
+      ? `<div class="table-empty">${esc(t('search.none'))}</div>`
       : `
-      ${assets.length ? `<div class="gs-section">Hardware (${assets.length})</div>` +
+      ${assets.length ? `<div class="gs-section">${esc(t('nav.hardware'))} (${assets.length})</div>` +
         assets.map((a) => `
         <div class="gs-item" data-gs-asset="${esc(a.id)}">
           <span class="ms">${catIcon(a.category)}</span>
@@ -2578,7 +2578,7 @@ async function globalSearch(qText) {
             <span class="cell-sub mono">${esc(a.assetTag)} · ${esc(a.serialNumber)}</span></div>
           ${badge(a.status)}
         </div>`).join('') : ''}
-      ${emps.length ? `<div class="gs-section">Employees (${emps.length})</div>` +
+      ${emps.length ? `<div class="gs-section">${esc(t('nav.employees'))} (${emps.length})</div>` +
         emps.map((p) => `
         <div class="gs-item" data-gs-emp="${esc(p.id)}">
           <span class="avatar" style="width:28px;height:28px;font-size:11px">${esc(initials(p.fullName))}</span>
@@ -2586,16 +2586,16 @@ async function globalSearch(qText) {
             <span class="cell-sub">${esc(p.department || '—')} · ${esc(p.email)}</span></div>
           <span class="badge-count ${p.activeAssetCount ? '' : 'zero'}">${p.activeAssetCount}</span>
         </div>`).join('') : ''}
-      ${lics.length ? `<div class="gs-section">Software (${lics.length})</div>` +
+      ${lics.length ? `<div class="gs-section">${esc(t('nav.software'))} (${lics.length})</div>` +
         lics.map((l) => `
         <div class="gs-item" data-gs-lic>
           <span class="ms">vpn_key</span>
           <div style="flex:1"><strong>${esc(l.softwareName)}</strong>
-            <span class="cell-sub">${l.usedSeats}/${l.totalSeats} seats</span></div>
+            <span class="cell-sub">${esc(tx('search.seats', { n: l.usedSeats, total: l.totalSeats }))}</span></div>
         </div>`).join('') : ''}`,
     foot: `
-      <button class="btn btn-outline" id="gs-again"><span class="ms">search</span> Search again</button>
-      <button class="btn btn-outline" data-close>Close</button>`,
+      <button class="btn btn-outline" id="gs-again"><span class="ms">search</span> ${esc(t('search.again'))}</button>
+      <button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
     onMount(overlay) {
       const again = $('#gs-again', overlay);
       if (again) again.addEventListener('click', () => {
@@ -2808,8 +2808,8 @@ async function showNotifications(previous=null) {
     unread: !n.readAt,
   }));
   const todayStr = (() => {
-    const t = new Date();
-    return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+    const d0 = new Date();
+    return `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`;
   })();
   const dismissed = loadDismissedNotifs();
   const onboardSched = d.alerts.onboardingScheduled || [];
@@ -2822,9 +2822,7 @@ async function showNotifications(previous=null) {
         id: `onboard:${o.id}`,
         icon: 'event_available',
         tone: due ? 'rose' : 'indigo',
-        label: due
-          ? `${o.employeeName || 'Employee'} — onboarding due (${o.itemCount || 0} reserved)`
-          : `${o.employeeName || 'Employee'} — scheduled ${sd} (${o.itemCount || 0} reserved)`,
+        label: tx(due ? 'bell.onbDue' : 'bell.onbSched', { name: o.employeeName || t('audit.employee'), date: fmtDate(sd), n: o.itemCount || 0 }),
         go: null,
         onboardId: o.id,
       };
@@ -2832,17 +2830,17 @@ async function showNotifications(previous=null) {
     ...d.alerts.expiringLicenses.map((l) => ({
       id: `lic:${l.id || l.softwareName}`,
       icon: 'vpn_key', tone: l.daysLeft <= 7 ? 'rose' : 'amber',
-      text: `${l.softwareName} expires in ${l.daysLeft} days`, go: '#/licenses',
+      text: tx('bell.licence', { name: l.softwareName, n: l.daysLeft }), go: '#/licenses',
     })),
     ...d.alerts.lowStockConsumables.map((c) => ({
       id: `stock:${c.id || c.itemName}:${c.totalStock}`,
       icon: 'inventory_2', tone: 'rose',
-      text: `${c.itemName} is low on stock (${c.totalStock}/min ${c.minimumStockAlertLevel})`, go: '#/consumables',
+      text: tx('bell.stock', { name: c.itemName, n: c.totalStock, min: c.minimumStockAlertLevel }), go: '#/consumables',
     })),
     ...(d.assets.inRepair > 0 ? [{
       id: `repair:${d.assets.inRepair}`,
       icon: 'build', tone: 'amber',
-      text: `${d.assets.inRepair} device(s) currently in repair`, go: '#/maintenance',
+      text: tx('bell.repair', { n: d.assets.inRepair }), go: '#/maintenance',
     }] : []),
   ];
   const items = raw.filter(n => n.id.startsWith('inapp:') || !dismissed[n.id]);
@@ -2994,31 +2992,31 @@ async function showAccountSecurity() {
     body: `
       <div class="settings-shell">
         <section class="settings-panel">
-          <header class="settings-panel-head"><h3>Password</h3></header>
+          <header class="settings-panel-head"><h3>${esc(t('login.password'))}</h3></header>
           ${directory ? `
           <p class="cell-sub" style="margin:0">${esc(t('account.pwdDirectory'))}</p>
           ` : `
           <div class="form-grid" style="grid-template-columns:1fr">
-            <div class="form-field"><label>Current password</label>
+            <div class="form-field"><label>${esc(t('account.pwdCurrent'))}</label>
               <input type="password" id="sec-cur" autocomplete="current-password"></div>
-            <div class="form-field"><label>New password (min 8)</label>
+            <div class="form-field"><label>${esc(t('account.pwdNew8'))}</label>
               <input type="password" id="sec-new" autocomplete="new-password"></div>
-            <div class="form-field"><label>Confirm new password</label>
+            <div class="form-field"><label>${esc(t('account.pwdConfirm'))}</label>
               <input type="password" id="sec-new2" autocomplete="new-password"></div>
           </div>
-          <button class="btn btn-primary btn-sm" id="sec-pwd" style="margin-top:8px">Change password</button>
+          <button class="btn btn-primary btn-sm" id="sec-pwd" style="margin-top:8px">${esc(t('account.pwdChange'))}</button>
           `}
         </section>
         <section class="settings-panel" style="margin-top:16px">
           <header class="settings-panel-head">
-            <h3>Two-factor authentication (TOTP)</h3>
-            <span class="pill ${status.enabled ? 'pill-emerald' : 'pill-slate'}">${status.enabled ? 'Enabled' : 'Off'}</span>
-            ${mandatory ? '<span class="pill pill-amber">Required</span>' : ''}
+            <h3>${esc(t('account.mfaTitle'))}</h3>
+            <span class="pill ${status.enabled ? 'pill-emerald' : 'pill-slate'}">${esc(t(status.enabled ? 'int.st.on' : 'int.st.off'))}</span>
+            ${mandatory ? `<span class="pill pill-amber">${esc(t('account.mfaRequired'))}</span>` : ''}
           </header>
           <p class="cell-sub" style="margin:0 0 10px">${mandatory
             ? esc(Auth.profile?.role!=='Owner'?t('v120.mfa.required.by.group.policy'):t('account.mfaOwnerNote') || 'MFA is mandatory for Owner accounts and cannot be turned off.')
-            : 'Use an authenticator app (Google Authenticator, 1Password, Authy…).'}
-            Backup codes remaining: <strong>${status.backupCodesRemaining || 0}</strong></p>
+            : esc(t('account.mfaApps'))}
+            ${esc(t('account.mfaCodesLeft'))} <strong>${status.backupCodesRemaining || 0}</strong></p>
           <div id="sec-mfa-body">
             ${status.unreadable
               ? `<p class="cell-sub" role="alert">${esc(t('account.mfaUnreadable'))}</p>
@@ -3027,15 +3025,15 @@ async function showAccountSecurity() {
               ? (mandatory
                 ? `<p class="cell-sub">${esc(t('account.mfaOwnerLocked') || 'Disable is not available for Owner accounts.')}</p>`
                 : `<div class="form-grid" style="grid-template-columns:1fr 1fr">
-                   <div class="form-field"><label>Password</label><input type="password" id="sec-dis-pwd"></div>
-                   <div class="form-field"><label>Authenticator code</label><input type="text" id="sec-dis-code" inputmode="numeric" maxlength="8"></div>
+                   <div class="form-field"><label>${esc(t('login.password'))}</label><input type="password" id="sec-dis-pwd"></div>
+                   <div class="form-field"><label>${esc(t('account.mfaCode'))}</label><input type="text" id="sec-dis-code" inputmode="numeric" maxlength="8"></div>
                  </div>
-                 <button class="btn btn-danger btn-sm" id="sec-mfa-off" style="margin-top:8px">Disable MFA</button>`)
-              : `<button class="btn btn-primary btn-sm" id="sec-mfa-on">Set up MFA</button>`}
+                 <button class="btn btn-danger btn-sm" id="sec-mfa-off" style="margin-top:8px">${esc(t('account.mfaDisable'))}</button>`)
+              : `<button class="btn btn-primary btn-sm" id="sec-mfa-on">${esc(t('account.mfaSetup'))}</button>`}
           </div>
         </section>
       </div>`,
-    foot: `<button class="btn btn-outline" data-close>Close</button>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
   });
 
   const modal = document.querySelector('.modal-overlay .modal') || document.querySelector('.modal');
@@ -3076,7 +3074,7 @@ async function showAccountSecurity() {
           Auth.save(res.token, { ...(Auth.profile || {}), ...(res.user || {}), mustChangePassword: false });
         }
       }
-      toast('Password updated', 'success');
+      toast(t('account.pwdUpdated'), 'success');
       $('#sec-cur', root).value = '';
       $('#sec-new', root).value = '';
       $('#sec-new2', root).value = '';
@@ -3088,14 +3086,14 @@ async function showAccountSecurity() {
       const setup = await api('/auth/mfa/setup', { method: 'POST' });
       const body = $('#sec-mfa-body', root);
       body.innerHTML = `
-        <p class="cell-sub">Scan this QR with your authenticator app, then enter a code to confirm.</p>
+        <p class="cell-sub">${esc(t('account.mfaScan'))}</p>
         <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
           <img src="${esc(setup.qrDataUrl)}" alt="MFA QR" width="160" height="160" style="border-radius:8px;border:1px solid var(--outline-variant)">
           <div style="flex:1;min-width:180px">
             <div class="mono cell-sub" style="word-break:break-all;margin-bottom:8px">${esc(setup.secret)}</div>
-            <div class="form-field"><label>Code from app</label>
+            <div class="form-field"><label>${esc(t('account.mfaCode'))}</label>
               <input type="text" id="sec-en-code" inputmode="numeric" maxlength="8"></div>
-            <button class="btn btn-primary btn-sm" id="sec-mfa-confirm" style="margin-top:8px">Enable MFA</button>
+            <button class="btn btn-primary btn-sm" id="sec-mfa-confirm" style="margin-top:8px">${esc(t('account.mfaEnable'))}</button>
           </div>
         </div>`;
       $('#sec-mfa-confirm', body).addEventListener('click', async () => {
@@ -3106,12 +3104,12 @@ async function showAccountSecurity() {
           });
           const codes = (res.backupCodes || []).join('\n');
           body.innerHTML = `
-            <p class="pill pill-emerald">MFA enabled</p>
-            <p class="cell-sub">Save these backup codes somewhere safe — each works once:</p>
+            <p class="pill pill-emerald">${esc(t('account.mfaEnabled'))}</p>
+            <p class="cell-sub">${esc(t('account.mfaSaveCodes'))}</p>
             <pre class="mono" style="background:var(--surface-low);padding:12px;border-radius:8px;white-space:pre-wrap">${esc(codes)}</pre>`;
           if (codes) downloadTextFile('itacm-mfa-backup-codes.txt', mfaCodesFileBody(codes));
           if (Auth.profile) Auth.profile.mfaEnabled = true;
-          toast('MFA enabled', 'success');
+          toast(t('account.mfaEnabled'), 'success');
         } catch (err) { toast(err.message, 'error'); }
       });
     } catch (err) { toast(err.message, 'error'); }
@@ -3126,7 +3124,7 @@ async function showAccountSecurity() {
           code: $('#sec-dis-code', root).value.trim(),
         },
       });
-      toast('MFA disabled', 'success');
+      toast(t('account.mfaDisabled'), 'success');
       closeModal();
       showAccountSecurity();
     } catch (err) { toast(err.message, 'error'); }
@@ -3135,7 +3133,7 @@ async function showAccountSecurity() {
 
 async function showSettings() {
   if (!Auth.can('canManageBranding')) {
-    toast('Only the Owner can change company & branding settings', 'error');
+    toast(t('set.ownerRequired'), 'error');
     return;
   }
   await ensureFullConfig();
@@ -3151,30 +3149,30 @@ async function showSettings() {
         ${Auth.canIam('automation','manage')?`<a class="btn btn-outline" href="#/automation"><span class="ms">bolt</span>${esc(t('recovery.automation'))}</a>`:''}
         ${Auth.canIam('storage','read')?`<a class="btn btn-outline" href="#/storage"><span class="ms">monitor_heart</span>${esc(storageTitle())}</a>`:''}
         <div class="settings-intro">
-          <p class="settings-lede">Workspace identity, zimmet look, and barcode labels used across the app.</p>
-          <span class="draft-chip">Owner only</span>
+          <p class="settings-lede">${esc(t('set.lede'))}</p>
+          <span class="draft-chip">${esc(t('set.ownerOnly'))}</span>
         </div>
 
         <section class="settings-panel">
           <header class="settings-panel-head">
             <span class="icon-chip chip-indigo"><span class="ms">apartment</span></span>
             <div>
-              <h4>Brand identity</h4>
-              <p>Shown in the sidebar, zimmet forms, and printed labels.</p>
+              <h4>${esc(t('set.brand'))}</h4>
+              <p>${esc(t('set.brandSub'))}</p>
             </div>
           </header>
           <div class="form-grid">
             <div class="form-field">
-              <label>Company name</label>
+              <label>${esc(t('ob.companyNameLabel'))}</label>
               <input id="set-company" value="${esc(AppConfig.companyName || '')}" maxlength="80" placeholder="Acme Teknoloji A.Ş.">
             </div>
             <div class="form-field">
-              <label>Language / Dil</label>
+              <label>${esc(t('common.language'))}</label>
               <select id="set-lang">
                 ${Object.entries(I18N_LANGS).map(([code, name]) =>
                   `<option value="${code}" ${i18nLang() === code ? 'selected' : ''}>${name}</option>`).join('')}
               </select>
-              <span class="ob-hint">Applies to this browser; also saved as the instance default.</span>
+              <span class="ob-hint">${esc(t('set.langHint'))}</span>
             </div>
             <div class="form-field">
               <label>${esc(t('set.currency'))}</label>
@@ -3193,22 +3191,22 @@ async function showSettings() {
               <span class="ob-hint">${esc(t('set.tagHint')).replace('{tag}', () => `<strong class="mono" id="set-tag-sample">${esc((AppConfig.assetTagPrefix || 'IT') + '-1001')}</strong>`)}</span>
             </div>
             <div class="form-field full">
-              <label>Company address <span class="ob-hint">(optional — under the logo on zimmet forms)</span></label>
+              <label>${esc(t('ob.companyAddressLabel'))} <span class="ob-hint">${esc(t('set.addressHint'))}</span></label>
               <input id="set-address" value="${esc(AppConfig.companyAddress || '')}" maxlength="200"
-                placeholder="e.g. Maslak, İstanbul / Büyükdere Cad. No:123">
+                placeholder="Maslak, İstanbul / Büyükdere Cad. No:123">
             </div>
             <div class="form-field full">
-              <label>Company logo</label>
+              <label>${esc(t('ob.companyLogoLabel'))}</label>
               <div class="settings-logo-row">
                 <div id="set-logo-preview" class="settings-logo-preview ${hasLogo ? '' : 'is-empty'}">
                   ${hasLogo
                     ? `<img src="${esc(AppConfig.companyLogo)}" alt="logo">`
-                    : `<span class="ms">image</span><span>No logo</span>`}
+                    : `<span class="ms">image</span><span>${esc(t('set.noLogo'))}</span>`}
                 </div>
                 <div class="settings-logo-actions">
-                  <label class="btn btn-outline" for="set-logo"><span class="ms">upload</span> Upload logo</label>
+                  <label class="btn btn-outline" for="set-logo"><span class="ms">upload</span> ${esc(t('set.uploadLogo'))}</label>
                   <input type="file" id="set-logo" accept="image/png,image/jpeg,image/webp" class="hidden">
-                  <span class="ob-hint">PNG, JPG or WebP · max 300KB</span>
+                  <span class="ob-hint">${esc(t('set.logoHint'))}</span>
                 </div>
               </div>
             </div>
@@ -3257,7 +3255,7 @@ async function showSettings() {
             <div class="form-field full">
               <label>${esc(t('ops.fields'))}</label>
               <div id="lbl-toggles" class="lbl-toggles settings-toggles">
-                <label class="settings-toggle"><input type="checkbox" id="lbl-logo"> Logo</label>
+                <label class="settings-toggle"><input type="checkbox" id="lbl-logo"> ${esc(t('co.fLogo'))}</label>
                 <label class="settings-toggle"><input type="checkbox" id="lbl-company"> ${esc(t('ops.co'))}</label>
                 <label class="settings-toggle"><input type="checkbox" id="lbl-model"> ${esc(t('ops.model'))}</label>
                 <label class="settings-toggle"><input type="checkbox" id="lbl-category"> ${esc(t('ops.category'))}</label>
@@ -3274,10 +3272,8 @@ async function showSettings() {
         <section class="settings-note">
           <span class="ms">folder_managed</span>
           <div>
-            <strong>Document storage</strong>
-            <p>Signed scans and repair paperwork are kept on the server filesystem
-              (<code>DATA_DIR</code> / Docker volume <code>app-data</code>), role-gated.
-              Accepted uploads: PDF, PNG, JPEG, WebP · max 8MB.</p>
+            <strong>${esc(t('audit.srcDocuments'))}</strong>
+            <p>${tx('set.docStorage', { path: '<code>DATA_DIR</code>' })}</p>
           </div>
         </section>
       </div>`,
@@ -3287,7 +3283,7 @@ async function showSettings() {
       $('#set-logo', overlay).addEventListener('change', (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        if (file.size > 300 * 1024) { toast('Logo too large — max 300KB', 'error'); e.target.value = ''; return; }
+        if (file.size > 300 * 1024) { toast(t('set.logoBig'), 'error'); e.target.value = ''; return; }
         const r = new FileReader();
         r.onload = () => {
           newLogo = r.result;
@@ -3401,7 +3397,7 @@ async function showSettings() {
           AppConfig.assetTagPrefix = saved.assetTagPrefix || tagPrefixChoice;
           AppConfig.language = saved.language || langChoice;
           applyBranding();
-          toast('Settings saved', 'success');
+          toast(t('common.saved'), 'success');
           closeModal();
           // Always write the browser locale key — independent of remember-me / session storage.
           const prevLang = i18nLang();
@@ -3503,7 +3499,7 @@ function showTemplateCustomizer(studio) {
         }else{
           editor.innerHTML=`<div class="te-inputs">${input('name','rt.name',60)}
             <label class="te-field"><span>${esc(t('handover.template'))}</span>
-            <select data-tpl="design">${HANDOVER_DESIGN_CATALOG.map(d=>`<option value="${esc(d.id)}" ${tpl.design===d.id?'selected':''}>${esc(lang==='tr'&&HandoverStudio.find(d.id)?d.desc:d.name)}</option>`).join('')}</select></label>
+            <select data-tpl="design">${HANDOVER_DESIGN_CATALOG.map(d=>`<option value="${esc(d.id)}" ${tpl.design===d.id?'selected':''}>${esc(designName(d))}</option>`).join('')}</select></label>
             <div class="te-palette">${designSwatchesHtml(HANDOVER_DESIGN_CATALOG.find(d=>d.id===tpl.design)?.swatches)}</div>
             <p class="cell-sub">${esc(t('studio.shared'))}</p></div>`;
         }

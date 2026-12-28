@@ -468,7 +468,7 @@ function openProviderDetail(p, opts = {}) {
         const gone = () => { closeModal(false, overlay); refresh(); };
         if (await confirmAction('supplier', { name: p.name, sub: p.category, refresh: refresh,
           run: () => api(`/providers/${p.id}`, { method: 'DELETE' }) })) {
-          toast('Provider deleted', 'success');
+          toast(t('prov.deleted'), 'success');
           gone();
         }
       });
@@ -596,7 +596,7 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
         if (!c) return;
         if (!await confirmAction('contract', { name: c.title, sub: [c.providerName, c.endDate && fmtDate(c.endDate)], refresh,
           run: () => api(`/contracts/${c.id}`, { method: 'DELETE' }) })) return;
-        toast('Contract deleted', 'success');
+        toast(t('prov.contractDeleted'), 'success');
         refresh();
       });
     });
@@ -847,7 +847,7 @@ function openProviderForm(provider, done, opts = {}) {
         value: provider?.category || cats[0] || '',
         options: cats.map((c) => ({ value: c, label: c })),
         otherPlaceholder: t('prov.f.catOtherPh'),
-        otherRequiredMsg: 'Type a custom category',
+        otherRequiredMsg: t('prov.typeCategory'),
       },
       {
         name: 'status', label: t('common.status'), type: 'select',
@@ -894,10 +894,10 @@ function openProviderForm(provider, done, opts = {}) {
       let saved;
       if (isEdit) {
         saved = await api(`/providers/${provider.id}`, { method: 'PATCH', body });
-        toast('Provider updated', 'success');
+        toast(t('prov.saved'), 'success');
       } else {
         saved = await api('/providers', { method: 'POST', body });
-        toast('Provider created', 'success');
+        toast(t('prov.saved'), 'success');
       }
       if (typeof done === 'function') done(saved);
     },
@@ -946,7 +946,7 @@ async function openContractForm(contract, providers, done) {
         value: contract?.category || cats[0] || '',
         options: cats.map((c) => ({ value: c, label: c })),
         otherPlaceholder: t('prov.f.catOtherPh'),
-        otherRequiredMsg: 'Type a custom category',
+        otherRequiredMsg: t('prov.typeCategory'),
       },
       {
         name: 'status', label: t('common.status'), type: 'select',
@@ -1004,9 +1004,9 @@ async function openContractForm(contract, providers, done) {
           name: 'costCurrency', label: t('common.currency'), type: 'selectOther',
           value: contract?.costCurrency || appCurrency(),
           options: currencyOptionsForSelect(contract?.costCurrency || appCurrency()),
-          otherLabel: 'Other ISO code…',
-          otherPlaceholder: 'e.g. USD',
-          otherRequiredMsg: 'Enter a 3-letter currency code',
+          otherLabel: t('money.other'),
+          otherPlaceholder: 'USD',
+          otherRequiredMsg: t('money.code'),
         },
       ] : []),
       {
@@ -1021,18 +1021,18 @@ async function openContractForm(contract, providers, done) {
     ],
     async onSubmit(d) {
       const { body, values } = peelCustomFieldPayload(d, cfDefs);
-      if (!body.providerId) throw new Error('Select a provider');
+      if (!body.providerId) throw new Error(t('prov.select'));
       if ((body.startDate && body.endDate && body.endDate < body.startDate) ||
           (body.noticeDays && (!Number.isInteger(Number(body.noticeDays)) || Number(body.noticeDays)<0))) throw new Error(t('ops.invalid'));
       body.autoRenew = body.autoRenew === 'true' || body.autoRenew === true;
       let id = contract?.id;
       if (isEdit) {
         await api(`/contracts/${contract.id}`, { method: 'PATCH', body });
-        toast('Contract updated', 'success');
+        toast(t('prov.contractSaved'), 'success');
       } else {
         const created = await api('/contracts', { method: 'POST', body });
         id = created?.id;
-        toast('Contract created', 'success');
+        toast(t('prov.contractSaved'), 'success');
       }
       if (cfDefs.length && id) await saveCustomFieldValues('contract', id, values);
       done();
@@ -1076,7 +1076,7 @@ async function openEntityDocs({ kind, id, title, onDone }) {
           : (documents.length === 0
           ? `<div class="table-empty">${esc(t('providers.docsEmpty') || 'No documents yet.')}</div>`
           : `<div class="table-wrap" style="border:1px solid var(--outline-variant);border-radius:var(--radius-lg)"><table class="data">
-              <thead><tr><th>Document</th><th>Size</th><th>Added</th><th style="text-align:right"></th></tr></thead>
+              <thead><tr><th>${esc(t('emp.docColName'))}</th><th>${esc(t('emp.docColSize'))}</th><th>${esc(t('emp.docColAdded'))}</th><th style="text-align:right"></th></tr></thead>
               <tbody>
                 ${documents.map((d) => `
                 <tr>
@@ -1108,7 +1108,7 @@ async function openEntityDocs({ kind, id, title, onDone }) {
             const file = upFile.files[0];
             if (!file) return;
             if (file.size > 8 * 1024 * 1024) {
-              toast('File too large — max 8MB (PDF, PNG, JPEG, WebP)', 'error');
+              toast(tx('common.fileBig', { n: 8 }), 'error');
               return;
             }
             upBtn.disabled = true;
@@ -1123,7 +1123,7 @@ async function openEntityDocs({ kind, id, title, onDone }) {
                 method: 'POST',
                 body: { filename: file.name, base64 },
               });
-              toast(`"${file.name}" uploaded`, 'success');
+              toast(t('doc.uploaded'), 'success');
               closeModal();
               if (onDone) onDone();
               openEntityDocs({ kind, id, title, onDone });

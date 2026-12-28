@@ -1,7 +1,7 @@
 /* =============================== ORGANIZATION =============================== */
 /* Topology-style org chart: Company → Departments → Teams drawn as an SVG node
  * graph (same look as the network topology view). Click a node to manage it.
- * Strings follow the app language via T(en, tr); other languages get English. */
+ */
 Views.org = async function (el) {
   if (isStaleView(el)) return;
   const canManage = Auth.canIam('employee', 'manage');
@@ -9,7 +9,6 @@ Views.org = async function (el) {
   const canEdit = Auth.canIamOp('employee', 'update');
   const generation = el.dataset.navGen;
   const _lng = (typeof window.i18nLang === 'function' ? window.i18nLang() : 'en');
-  const T = (en, tr) => (_lng === 'tr' ? tr : t(en));
 
   // Top-down chart: GAPX separates sibling columns, GAPYV separates levels.
   const NW = 216, NH = 66, GAPX = 40, GAPYV = 74, PAD = 30;
@@ -24,7 +23,7 @@ Views.org = async function (el) {
       const kids = p.children.length;
       const collapsed = view.collapsed.has(p.id);
       const accent = p.isDeptManager ? C_DEPT : p.isTeamLead ? C_TEAM : C_PERSON;
-      const role = p.isDeptManager ? T('Dept manager', 'Departman yöneticisi') : p.isTeamLead ? t('ws.teamLead') : '';
+      const role = p.isDeptManager ? t('org.deptManager') : p.isTeamLead ? t('ws.teamLead') : '';
       const card = `<div class="orgn" data-person="${esc(p.id)}" style="--org-accent:${accent}">
           <span class="orgn-av" style="background:${accent}22;color:${accent}">${esc(initials(p.fullName))}</span>
           <div class="orgn-main">
@@ -32,7 +31,7 @@ Views.org = async function (el) {
             <span class="orgn-sub">${esc(p.title || '—')}${p.department ? ' · ' + esc(p.department) : ''}</span>
             ${role ? `<span class="orgn-role" style="color:${accent}">${esc(role)}</span>` : ''}
           </div>
-          ${kids ? `<button type="button" class="orgn-toggle" data-toggle="${esc(p.id)}" title="${kids} ${esc(T('reports', 'bağlı'))}">${collapsed ? '+' + kids : '−'}</button>` : ''}
+          ${kids ? `<button type="button" class="orgn-toggle" data-toggle="${esc(p.id)}" title="${esc(tx('org.reports', { n: kids }))}">${collapsed ? '+' + kids : '−'}</button>` : ''}
         </div>`;
       return `<li>${card}${kids && !collapsed ? `<ul>${p.children.map(li).join('')}</ul>` : ''}</li>`;
     };
@@ -46,14 +45,14 @@ Views.org = async function (el) {
       title,
       body: `<div id="org-pick-host"></div>`,
       foot: `
-        <button class="btn btn-outline" data-close>${esc(T('Cancel', 'İptal'))}</button>
-        <button class="btn btn-outline" id="org-pick-none"><span class="ms">person_off</span> ${esc(T('Clear', 'Temizle'))}</button>
-        <button class="btn btn-primary" id="org-pick-save" disabled>${esc(T('Save', 'Kaydet'))}</button>`,
+        <button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
+        <button class="btn btn-outline" id="org-pick-none"><span class="ms">person_off</span> ${esc(t('common.clear'))}</button>
+        <button class="btn btn-primary" id="org-pick-save" disabled>${esc(t('common.save'))}</button>`,
       onMount(overlay) {
         let chosen = selected || null;
         mountEmployeeSearchField($('#org-pick-host', overlay), {
           selected: selected && selected.id ? selected : null,
-          placeholder: T('Search by name, email or department…', 'İsim, e-posta veya departmanla ara…'),
+          placeholder: t('org.search'),
           onChange(emp) { chosen = emp; $('#org-pick-save', overlay).disabled = !emp; },
         });
         $('#org-pick-save', overlay).addEventListener('click', async () => {
@@ -71,18 +70,18 @@ Views.org = async function (el) {
   function moveMember(dept, member) {
     const options = [
       ...dept.teams.map((tm) => `<button class="btn btn-outline" data-team="${esc(tm.id)}" style="justify-content:flex-start">${esc(tm.name)}</button>`),
-      `<button class="btn btn-outline" data-team="" style="justify-content:flex-start"><span class="ms">person_off</span> ${esc(T('No team (department only)', 'Takımsız (sadece departman)'))}</button>`,
+      `<button class="btn btn-outline" data-team="" style="justify-content:flex-start"><span class="ms">person_off</span> ${esc(t('org.noTeam'))}</button>`,
     ].join('');
     openModal({
-      title: `${T('Move', 'Taşı')} — ${member.fullName}`,
-      body: `<div style="display:flex;flex-direction:column;gap:8px">${dept.teams.length ? '' : `<div class="cell-sub">${esc(T('This department has no teams yet.', 'Bu departmanda henüz takım yok.'))}</div>`}${options}</div>`,
-      foot: `<button class="btn btn-outline" data-close>${esc(T('Close', 'Kapat'))}</button>`,
+      title: `${t('org.move')} — ${member.fullName}`,
+      body: `<div style="display:flex;flex-direction:column;gap:8px">${dept.teams.length ? '' : `<div class="cell-sub">${esc(t('org.deptNoTeams'))}</div>`}${options}</div>`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       stack: true,
       onMount(overlay) {
         overlay.querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', async () => {
           try {
             await api(`/org/employees/${encodeURIComponent(member.id)}/team`, { method: 'PATCH', body: { teamId: b.dataset.team || null } });
-            toast(T('Member moved', 'Üye taşındı'), 'success'); closeModal(); await load();
+            toast(t('org.moved'), 'success'); closeModal(); await load();
           } catch (err) { toast(err.message, 'error'); }
         }));
       },
@@ -91,30 +90,30 @@ Views.org = async function (el) {
 
   const memberChips = (dept, members, leadId) => members.length
     ? `<div style="display:flex;flex-wrap:wrap;gap:6px;max-height:240px;overflow:auto">${members.map((m) => `
-        <span class="chip" ${canManage ? `data-move data-mid="${esc(m.id)}"` : ''} style="${canManage ? 'cursor:pointer' : ''}" title="${canManage ? esc(T('Move member', 'Üyeyi taşı')) : ''}">
+        <span class="chip" ${canManage ? `data-move data-mid="${esc(m.id)}"` : ''} style="${canManage ? 'cursor:pointer' : ''}" title="${canManage ? esc(t('org.moveMember')) : ''}">
           <span class="avatar" style="width:22px;height:22px;font-size:10px">${esc(initials(m.fullName))}</span>
           ${esc(m.fullName)}${leadId && leadId === m.id ? ' <span class="cell-sub">· Lead</span>' : ''}</span>`).join('')}</div>`
-    : `<div class="cell-sub">${esc(T('No members yet.', 'Henüz üye yok.'))}</div>`;
+    : `<div class="cell-sub">${esc(t('org.noMembers'))}</div>`;
 
   const managerPill = (p) => p
     ? `<span class="pill pill-indigo"><span class="ms ms-sm">badge</span> ${esc(p.fullName)}</span>`
-    : `<span class="pill pill-slate"><span class="ms ms-sm">help</span> ${esc(T('Unassigned', 'Atanmadı'))}</span>`;
+    : `<span class="pill pill-slate"><span class="ms ms-sm">help</span> ${esc(t('network.unassigned'))}</span>`;
 
   /* ---------- Node management modals ---------- */
   function assignUnassigned(dept) {
     formModal({
-      title: T('Assign employee', 'Çalışan bağla') + ' · ' + dept.name,
+      title: t('org.assignEmployee') + ' · ' + dept.name,
       fields: [
         { name: 'employeeId', type: 'select', required: true, full: true,
           label: t('ws.peopleMissing'),
-          options: [{ value: '', label: T('Choose an employee', 'Çalışan seçin') },
+          options: [{ value: '', label: t('org.chooseEmployee') },
             ...lastTree.unassigned.map((p) => ({ value: p.id, label: [p.fullName, p.title, p.department].filter(Boolean).join(' · ') }))] },
-        { type: 'html', full: true, html: `<p class="cell-sub">${esc(T('Replaces any unmatched department name. The direct manager stays the same.', 'Varsa eşleşmeyen departman adı değişir. Doğrudan yönetici ataması korunur.'))}</p>` },
+        { type: 'html', full: true, html: `<p class="cell-sub">${esc(t('org.replaces'))}</p>` },
       ],
-      submitLabel: T('Assign', 'Bağla'),
+      submitLabel: t('org.assign'),
       async onSubmit(d) {
         await api('/employees/' + encodeURIComponent(d.employeeId), { method: 'PUT', body: { department: dept.name } });
-        toast(T('Employee assigned', 'Çalışan bağlandı'), 'success');
+        toast(t('org.assigned'), 'success');
         await load();
       },
     });
@@ -126,29 +125,29 @@ Views.org = async function (el) {
       wide: true,
       body: `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-          <span class="cell-sub" style="min-width:68px">${esc(T('Manager', 'Yönetici'))}</span>${managerPill(dept.manager)}
+          <span class="cell-sub" style="min-width:68px">${esc(t('hr.manager'))}</span>${managerPill(dept.manager)}
           ${canManage ? `<button class="btn btn-outline btn-sm" id="dm-mgr" style="margin-left:auto"><span class="ms">manage_accounts</span> ${esc(t('ws.setManager'))}</button>` : ''}
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 6px">
           <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--on-surface-variant);margin:0">${esc(t('ws.teams'))} (${dept.teams.length})</h3>
-          ${canManage ? `<button class="btn btn-primary btn-sm" id="dm-addteam"><span class="ms">add</span> ${esc(T('Add team', 'Takım ekle'))}</button>` : ''}
+          ${canManage ? `<button class="btn btn-primary btn-sm" id="dm-addteam"><span class="ms">add</span> ${esc(t('org.addTeam'))}</button>` : ''}
         </div>
         ${dept.teams.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px">${dept.teams.map((tm) => `
-          <button class="btn btn-outline btn-sm" data-open-team="${esc(tm.id)}"><span class="ms">groups</span> ${esc(tm.name)} <span class="badge-count">${tm.members.length}</span></button>`).join('')}</div>` : `<div class="cell-sub" style="margin-bottom:8px">${esc(T('No teams yet.', 'Henüz takım yok.'))}</div>`}
-        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--on-surface-variant);margin:14px 0 6px">${esc(T('Direct members', 'Doğrudan üyeler'))} (${dept.directMembers.length})</h3>
+          <button class="btn btn-outline btn-sm" data-open-team="${esc(tm.id)}"><span class="ms">groups</span> ${esc(tm.name)} <span class="badge-count">${tm.members.length}</span></button>`).join('')}</div>` : `<div class="cell-sub" style="margin-bottom:8px">${esc(t('org.noTeams'))}</div>`}
+        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--on-surface-variant);margin:14px 0 6px">${esc(t('org.directMembers'))} (${dept.directMembers.length})</h3>
         ${memberChips(dept, dept.directMembers, null)}`,
-      foot: `<button class="btn btn-outline" data-close>${esc(T('Close', 'Kapat'))}</button>
-        ${canEdit && lastTree.unassigned.length ? `<button class="btn btn-primary" id="dm-assign">${esc(T('Assign employee', 'Çalışan bağla'))}</button>` : ''}`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+        ${canEdit && lastTree.unassigned.length ? `<button class="btn btn-primary" id="dm-assign">${esc(t('org.assignEmployee'))}</button>` : ''}`,
       onMount(overlay) {
         $('#dm-assign', overlay)?.addEventListener('click', () => assignUnassigned(dept));
         const mgr = $('#dm-mgr', overlay);
         if (mgr) mgr.addEventListener('click', () => setManager(dept));
         const add = $('#dm-addteam', overlay);
         if (add) add.addEventListener('click', () => formModal({
-          title: T('Add team', 'Takım ekle'), stack: true,
-          fields: [{ name: 'name', label: T('Team name', 'Takım adı'), required: true, full: true, maxlength: 60 }],
-          submitLabel: T('Add', 'Ekle'),
-          async onSubmit(d) { await api('/org/teams', { method: 'POST', body: { name: d.name, departmentId: dept.id } }); toast(T('Team added', 'Takım eklendi'), 'success'); closeModal(); await load(); },
+          title: t('org.addTeam'), stack: true,
+          fields: [{ name: 'name', label: t('org.teamName'), required: true, full: true, maxlength: 60 }],
+          submitLabel: t('common.add'),
+          async onSubmit(d) { await api('/org/teams', { method: 'POST', body: { name: d.name, departmentId: dept.id } }); toast(t('org.teamAdded'), 'success'); closeModal(); await load(); },
         }));
         overlay.querySelectorAll('[data-open-team]').forEach((b) => b.addEventListener('click', () => {
           const tm = dept.teams.find((x) => x.id === b.dataset.openTeam);
@@ -168,35 +167,35 @@ Views.org = async function (el) {
       wide: true,
       body: `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-          <span class="cell-sub" style="min-width:52px">Lead</span>${managerPill(tm.lead)}
+          <span class="cell-sub" style="min-width:52px">${esc(t('ws.teamLead'))}</span>${managerPill(tm.lead)}
           ${canManage ? `<div class="actions" style="margin-left:auto">
-            <button class="btn btn-outline btn-sm" id="tm-lead"><span class="ms">military_tech</span> ${esc(T('Set lead', 'Lead ata'))}</button>
-            <button class="btn btn-outline btn-sm" id="tm-rename">${esc(T('Rename', 'Yeniden adlandır'))}</button>
+            <button class="btn btn-outline btn-sm" id="tm-lead"><span class="ms">military_tech</span> ${esc(t('org.setLead'))}</button>
+            <button class="btn btn-outline btn-sm" id="tm-rename">${esc(t('org.rename'))}</button>
             <button class="btn btn-outline btn-sm" id="tm-del"><span class="ms">delete</span></button>
           </div>` : ''}
         </div>
-        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--on-surface-variant);margin:14px 0 6px">${esc(T('Members', 'Üyeler'))} (${tm.members.length})</h3>
+        <h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--on-surface-variant);margin:14px 0 6px">${esc(t('org.members'))} (${tm.members.length})</h3>
         ${memberChips(dept, tm.members, tm.lead && tm.lead.id)}`,
-      foot: `<button class="btn btn-outline" data-close>${esc(T('Close', 'Kapat'))}</button>`,
+      foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(overlay) {
         const lead = $('#tm-lead', overlay);
         if (lead) lead.addEventListener('click', () => pickEmployee({
-          title: `${T('Set lead', 'Lead ata')} — ${tm.name}`, selected: tm.lead,
+          title: `${t('org.setLead')} — ${tm.name}`, selected: tm.lead,
           onPick: (id) => api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'PATCH', body: { leadEmployeeId: id } }),
         }));
         const ren = $('#tm-rename', overlay);
         if (ren) ren.addEventListener('click', () => formModal({
-          title: T('Rename', 'Yeniden adlandır'), stack: true,
-          fields: [{ name: 'name', label: T('Team name', 'Takım adı'), required: true, full: true, value: tm.name, maxlength: 60 }],
-          submitLabel: T('Save', 'Kaydet'),
-          async onSubmit(d) { await api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'PATCH', body: { name: d.name } }); toast(T('Saved', 'Kaydedildi'), 'success'); closeModal(); await load(); },
+          title: t('org.rename'), stack: true,
+          fields: [{ name: 'name', label: t('org.teamName'), required: true, full: true, value: tm.name, maxlength: 60 }],
+          submitLabel: t('common.save'),
+          async onSubmit(d) { await api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'PATCH', body: { name: d.name } }); toast(t('common.saved'), 'success'); closeModal(); await load(); },
         }));
         const del = $('#tm-del', overlay);
         if (del) del.addEventListener('click', async () => {
           const gone = async () => { closeModal(false, overlay); await load(); };
           if (await confirmAction('team', { name: tm.name, sub: dept.name, refresh: gone,
             run: () => api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'DELETE' }) })) {
-            toast(T('Team deleted', 'Takım silindi'), 'success');
+            toast(t('org.teamDeleted'), 'success');
             await gone();
           }
         });
@@ -275,7 +274,7 @@ Views.org = async function (el) {
     };
 
     const peopleCount = tree.departments.reduce((n, d) => n + d.memberCount, 0) + tree.unassigned.length;
-    const uPeople = T('people', 'kişi'), uTeams = T('teams', 'takım');
+    const uPeople = t('nav.m.employees'), uTeams = t('ws.teams');
 
     const placed = [];
     const edges = [];
@@ -284,8 +283,8 @@ Views.org = async function (el) {
     const root = at('root', PAD + contentW / 2 - NW / 2, levelY(0));
     placed.push(root);
     nodes.push(nodeSvg('root', '', 'root', root.x, root.y,
-      AppConfig.companyName || T('Organization', 'Organizasyon'),
-      `${tree.departments.length} ${T('departments', 'departman')}`,
+      AppConfig.companyName || t('nav.org'),
+      `${tree.departments.length} ${t('ws.departments')}`,
       `${peopleCount.toLocaleString()} ${uPeople}`, C_ROOT));
 
     layout.forEach(({ d, start, span }) => {
@@ -295,7 +294,7 @@ Views.org = async function (el) {
       placed.push(dp);
       edges.push(edgeSvg('root', dKey, root, dp));
       nodes.push(nodeSvg('dept', d.id, dKey, dp.x, dp.y, d.name,
-        `${T('Mgr', 'Yön')}: ${d.manager ? d.manager.fullName : '—'}`,
+        `${t('org.mgr')}: ${d.manager ? d.manager.fullName : '—'}`,
         `${d.memberCount} ${uPeople} · ${d.teams.length} ${uTeams}`, C_DEPT));
 
       d.teams.forEach((tm, j) => {
@@ -304,7 +303,7 @@ Views.org = async function (el) {
         placed.push(tp);
         edges.push(edgeSvg(dKey, tKey, dp, tp));
         nodes.push(nodeSvg('team', tm.id, tKey, tp.x, tp.y, tm.name,
-          `Lead: ${tm.lead ? tm.lead.fullName : '—'}`, `${tm.members.length} ${uPeople}`, C_TEAM));
+          `${t('ws.teamLead')}: ${tm.lead ? tm.lead.fullName : '—'}`, `${tm.members.length} ${uPeople}`, C_TEAM));
       });
     });
 
@@ -432,7 +431,7 @@ Views.org = async function (el) {
     direct: t('ws.direct'),
     team: t('ws.teamLead'),
     department: t('ws.deptLead'),
-    cycle: T('Check reporting cycle', 'Döngüsel bağlantıyı kontrol edin'),
+    cycle: t('org.cycle'),
   };
   const modes = [
     ['departments', 'domain', t('ws.departments')],
@@ -454,11 +453,11 @@ Views.org = async function (el) {
   function directory(tree) {
     const members = view.mode === 'members';
     const filters = members
-      ? [['all', T('All employees', 'Tüm çalışanlar')], ['unassigned', noDepartment], ['missing', noManager],
+      ? [['all', t('org.all')], ['unassigned', noDepartment], ['missing', noManager],
         ...tree.departments.map((d) => [d.id, d.name])]
-      : [['all', t('ws.allDept')], ['missing', noManager], ['empty', T('No employees', 'Çalışanı olmayanlar')]];
+      : [['all', t('ws.allDept')], ['missing', noManager], ['empty', t('org.empty')]];
     if (!filters.some(([id]) => id === view.filter)) view.filter = 'all';
-    const placeholder = members ? T('Find employee, team or manager', 'Çalışan, takım veya yönetici ara') : t('ws.findDept');
+    const placeholder = members ? t('org.find') : t('ws.findDept');
     return `<div class="org-tools">
       <label class="module-filter"><span class="ms">search</span>
         <input type="search" id="org-query" aria-label="${esc(placeholder)}" placeholder="${esc(placeholder)}" value="${esc(view.query)}"></label>
@@ -466,7 +465,7 @@ Views.org = async function (el) {
         ${filters.map(([id, name]) => `<option value="${esc(id)}" ${id === view.filter ? 'selected' : ''}>${esc(name)}</option>`).join('')}
       </select>
     </div>
-    ${members ? `<p class="org-note">${esc(T('Manager priority is direct manager, team lead, then department manager. Only active employees are listed.', 'Yönetici sırası doğrudan yönetici, takım lideri ve departman yöneticisidir. Yalnızca aktif çalışanlar listelenir.'))}</p>` : ''}
+    ${members ? `<p class="org-note">${esc(t('org.priority'))}</p>` : ''}
     <div id="org-results"></div>`;
   }
 
@@ -485,8 +484,8 @@ Views.org = async function (el) {
     });
     if (!shown.length) {
       target.innerHTML = `<div class="table-empty">${esc(!list.length
-        ? members ? T('No active employees yet.', 'Henüz aktif çalışan yok.')
-          : !canCreate ? T('No departments yet.', 'Henüz departman yok.') : T('Add your first department. Its manager and employees can be assigned later.', 'İlk departmanınızı ekleyin. Yönetici ve çalışanları daha sonra bağlayabilirsiniz.')
+        ? members ? t('org.noActive')
+          : !canCreate ? t('cat.noDepartments') : t('org.firstDept')
         : t('common.noResults'))}</div>`;
       return;
     }
@@ -495,16 +494,16 @@ Views.org = async function (el) {
     const start = view.page * pageSize;
     const page = shown.slice(start, start + pageSize);
     const heads = members
-      ? [t('ws.employee'), T('Department / team', 'Departman / Takım'), T('Manager', 'Yönetici')]
+      ? [t('ws.employee'), t('org.deptTeam'), t('hr.manager')]
       : [t('ws.unit'), labels.department, t('ws.teams'), t('ws.employees')];
     target.innerHTML = `<div class="table-wrap"><table class="data org-table">
       <thead><tr>${heads.map((h) => `<th>${esc(h)}</th>`).join('')}<th></th></tr></thead>
       <tbody>${page.map((r) => members ? `<tr>
         <td><strong>${esc(r.fullName)}</strong><div class="cell-sub">${esc(r.title || '')}</div></td>
         <td>${r.departmentId ? esc(r.department) : `<span class="pill pill-amber">${esc(noDepartment)}</span>`}
-          <div class="cell-sub">${esc(r.departmentId ? r.team || '' : r.department ? T('Unmatched', 'Eşleşmeyen kayıt') + ' · ' + r.department : '')}</div></td>
+          <div class="cell-sub">${esc(r.departmentId ? r.team || '' : r.department ? t('org.unmatched') + ' · ' + r.department : '')}</div></td>
         <td>${managerCell(r.manager, r.managerSource)}</td>
-        <td class="actions">${canEdit ? `<button class="btn btn-outline btn-sm" data-edit-person="${r.id}">${esc(T('Edit', 'Düzenle'))}</button>` : ''}</td>
+        <td class="actions">${canEdit ? `<button class="btn btn-outline btn-sm" data-edit-person="${r.id}">${esc(t('common.edit'))}</button>` : ''}</td>
       </tr>` : `<tr>
         <td><button class="org-name" data-dept="${r.id}"><span class="ms">domain</span>${esc(r.name)}</button></td>
         <td>${managerCell(r.manager)}</td><td>${r.teams.length}</td>
@@ -541,14 +540,14 @@ Views.org = async function (el) {
       ['members', 'unassigned', t('ws.peopleMissing'), tree.unassigned.length, 'group_add', 'amber'],
     ];
     el.innerHTML = `
-      ${pageHead(T('Organization', 'Organizasyon'), T('Manage departments, teams and reporting lines.', 'Departmanları, takımları ve yönetici bağlantılarını yönetin.'), canCreate
+      ${pageHead(t('nav.org'), t('org.sub'), canCreate
         ? `<button class="btn btn-primary" id="org-add-dept"><span class="ms">add</span>${esc(t('ws.newDept'))}</button>` : '')}
       ${(tree.acting || []).map(a=>`<details class="card card-pad" style="margin-bottom:12px">
-        <summary style="cursor:pointer"><strong>${esc(T('Acting assignments','Geçici vekâletler'))} · ${a.rows.length}</strong>
-          <span class="pill pill-amber">${esc(T('Review','Kontrol'))} · ${esc(new Date(a.reviewAt).toLocaleString())}</span></summary>
+        <summary style="cursor:pointer"><strong>${esc(t('org.acting'))} · ${a.rows.length}</strong>
+          <span class="pill pill-amber">${esc(t('org.review'))} · ${esc(new Date(a.reviewAt).toLocaleString())}</span></summary>
         ${a.rows.map(r=>`<p>${esc(r.name)} → <strong>${esc(r.manager)}</strong></p>`).join('')}
-        <p class="cell-sub">${esc(T('Adjust reporting lines in the chart first. Confirming keeps current assignments and ends reminders.','Gerekli değişiklikleri önce şemadan yapın. Onayladığınızda mevcut atamalar korunur ve hatırlatmalar sona erer.'))}</p>
-        <button class="btn btn-outline btn-sm" data-confirm-acting="${esc(a.id)}">${esc(T('Confirm current assignments','Mevcut atamaları kalıcı yap'))}</button>
+        <p class="cell-sub">${esc(t('org.adjust'))}</p>
+        <button class="btn btn-outline btn-sm" data-confirm-acting="${esc(a.id)}">${esc(t('org.confirm'))}</button>
       </details>`).join('')}
       <div class="org-stats">${cards.map(([mode, filter, label, count, icon, tone]) => `
         <button class="card" data-jump="${mode}" data-filter="${filter}">${iconChip(icon, tone)}
@@ -557,12 +556,12 @@ Views.org = async function (el) {
         <div class="org-tabs">${modes.map(([mode, icon, label]) => `
           <button class="btn" data-org-mode="${mode}" aria-pressed="${view.mode === mode}"><span class="ms">${icon}</span>${esc(label)}</button>`).join('')}</div>
         ${view.mode === 'people'
-          ? `<p class="org-note">${esc(T('Only connected people appear here. Edit assignments in Employees.', 'Şemada yalnızca yönetici bağlantısı olan kişiler ve yöneticileri görünür. Atamaları Çalışanlar sekmesinden düzenleyebilirsiniz.'))}</p>
-            ${reporting.length ? peopleTreeHtml(reporting) : `<div class="table-empty">${esc(T('No reporting lines yet.', 'Henüz yönetici bağlantısı yok.'))}</div>`}`
+          ? `<p class="org-note">${esc(t('org.connected'))}</p>
+            ${reporting.length ? peopleTreeHtml(reporting) : `<div class="table-empty">${esc(t('org.noLines'))}</div>`}`
           : view.mode === 'struct'
-            ? `<div class="org-tools"><span class="cell-sub">${teams} ${esc(T('teams', 'takım'))} · ${esc(T('Select a unit to see details.', 'Ayrıntılar için bir birim seçin.'))}</span>
-              <button class="btn btn-outline btn-sm" id="org-topo-reset" ${hasOrgLayout() ? '' : 'disabled'}>${esc(T('Reset layout', 'Düzeni sıfırla'))}</button></div>
-              ${tree.departments.length ? topologySvg(tree) : `<div class="table-empty">${esc(T('No departments yet.', 'Henüz departman yok.'))}</div>`}`
+            ? `<div class="org-tools"><span class="cell-sub">${teams} ${esc(t('ws.teams'))} · ${esc(t('org.select'))}</span>
+              <button class="btn btn-outline btn-sm" id="org-topo-reset" ${hasOrgLayout() ? '' : 'disabled'}>${esc(t('network.topoReset'))}</button></div>
+              ${tree.departments.length ? topologySvg(tree) : `<div class="table-empty">${esc(t('cat.noDepartments'))}</div>`}`
             : directory(tree)}
       </section>`;
     drawRows(tree);
@@ -585,17 +584,17 @@ Views.org = async function (el) {
     if (addDept) addDept.addEventListener('click', () => formModal({
       title: t('ws.newDept'),
       fields: [
-        { name: 'name', label: T('Department name', 'Departman adı'), required: true, full: true },
+        { name: 'name', label: t('org.deptName'), required: true, full: true },
         ...(canManage ? [{ name: 'managerEmployeeId', type: 'employeeSearch', full: true,
-          label: T('Department manager (optional)', 'Departman yöneticisi (isteğe bağlı)') }] : []),
-        { type: 'html', full: true, html: `<p class="cell-sub">${esc(T('You can assign people later. Choosing a manager does not transfer them to this department.', 'Çalışanları daha sonra bağlayabilirsiniz. Yönetici seçimi, kişinin kendi departmanını değiştirmez.'))}</p>` },
+          label: t('org.deptMgrOpt') }] : []),
+        { type: 'html', full: true, html: `<p class="cell-sub">${esc(t('org.laterHint'))}</p>` },
       ],
       onMount(overlay) { overlay.querySelector('[name=name]').maxLength = 60; },
-      submitLabel: T('Add', 'Ekle'),
+      submitLabel: t('common.add'),
       async onSubmit(d) {
         AppConfig.departments = await api('/catalog/departments', { method: 'POST', body: d });
         Object.assign(view, { mode: 'departments', query: '', filter: 'all', page: 0 });
-        toast(T('Department added', 'Departman eklendi'), 'success');
+        toast(t('org.deptAdded'), 'success');
         await load();
       },
     }));
@@ -702,26 +701,26 @@ Views.org = async function (el) {
       fields: [
         { name: 'department', label: t('ws.unit'), type: 'select', full: true, value: emp.department || '',
           options: [{ value: '', label: noDepartment }, ...(emp.department && !names.includes(emp.department)
-            ? [{ value: emp.department, label: emp.department + ' · ' + T('Unmatched', 'Eşleşmeyen kayıt') }] : []), ...names] },
-        ...(current?.team ? [{ type: 'html', full: true, html: `<div class="cell-sub">${esc(T('Changing department removes membership of', 'Departman değişikliğinde bu takım üyeliği kaldırılır'))} · ${esc(current.team)}</div>` }] : []),
+            ? [{ value: emp.department, label: emp.department + ' · ' + t('org.unmatched') }] : []), ...names] },
+        ...(current?.team ? [{ type: 'html', full: true, html: `<div class="cell-sub">${esc(t('org.leaves'))} · ${esc(current.team)}</div>` }] : []),
         { name: 'managerEmployeeId', label: labels.direct, type: 'employeeSearch', full: true,
           selected: emp.manager || null, excludeIds: [id] },
         { type: 'html', full: true, html: `<div class="cell-sub" id="org-inherit"></div>` },
-        { name: 'approvalDelegateId', label: T('Approval delegate', 'Onay vekili'), type: 'employeeSearch', full: true, selected: emp.approvalDelegate || null, excludeIds: [id] },
-        { name: 'approvalDelegateUntil', label: T('Delegate until (optional)', 'Vekâlet bitişi (isteğe bağlı)'), type: 'date', value: emp.approvalDelegateUntil || '' },
+        { name: 'approvalDelegateId', label: t('org.delegate'), type: 'employeeSearch', full: true, selected: emp.approvalDelegate || null, excludeIds: [id] },
+        { name: 'approvalDelegateUntil', label: t('org.delegateUntil'), type: 'date', value: emp.approvalDelegateUntil || '' },
       ],
       onMount(overlay, form) {
         const hint = () => {
           const dept = lastTree.departments.find((d) => d.name === form.elements.department.value);
           const lead = dept?.teams.find((tm) => tm.id === emp.teamId)?.lead;
           const inherited = [lead, dept?.manager].find((m) => m && m.id !== id);
-          $('#org-inherit', overlay).textContent = T('If left blank', 'Boş bırakılırsa') + ' · ' +
+          $('#org-inherit', overlay).textContent = t('org.ifBlank') + ' · ' +
             (inherited ? inherited.fullName + ' (' + (lead === inherited ? labels.team : labels.department) + ')' : noManager);
         };
         form.elements.department.addEventListener('change', hint);
         hint();
       },
-      submitLabel: T('Save', 'Kaydet'),
+      submitLabel: t('common.save'),
       async onSubmit(d) {
         await api('/employees/' + encodeURIComponent(id), { method: 'PUT', body: {
           department: d.department || null,
@@ -730,7 +729,7 @@ Views.org = async function (el) {
           approvalDelegateId: d.approvalDelegateId || null,
           approvalDelegateUntil: d.approvalDelegateId ? (d.approvalDelegateUntil || null) : null,
         } });
-        toast(T('Saved', 'Kaydedildi'), 'success');
+        toast(t('common.saved'), 'success');
         await load();
       },
     });

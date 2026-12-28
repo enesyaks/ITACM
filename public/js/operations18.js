@@ -106,7 +106,7 @@ function schedules18(el){
   const path='/dashboard/schedules';
   section.innerHTML=`<summary>${ui18('schedules')}</summary><p class="cell-sub">${esc(Auth.profile.email)} · UTC</p>
     <form class="pair18"><select aria-label="${esc(t('nav.reports'))}" name="report">${Object.entries(names).map(([k,v])=>`<option value="${k}">${esc(t(v))}</option>`).join('')}</select>
-    <select name="format" aria-label="Format"><option value="pdf">PDF</option><option value="xlsx">Excel</option></select>
+    <select name="format" aria-label="${esc(t('common.format'))}"><option value="pdf">PDF</option><option value="xlsx">Excel</option></select>
     <select name="frequency" aria-label="${ui18('schedules')}"><option value="daily">${esc(t('int.ldap.sched.daily'))}</option><option value="weekly">${ui18('weekly')}</option></select>
     <select name="hour" aria-label="UTC">${Array.from({length:24},(_,i)=>`<option value="${i}" ${i===9?'selected':''}>${String(i).padStart(2,'0')}:00 UTC</option>`).join('')}</select>
     <button class="btn btn-primary">${esc(t('common.add'))}</button></form><div data-list18></div>`;
