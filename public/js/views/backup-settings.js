@@ -96,8 +96,8 @@ async function mountBackupSettings(host){
     if(busy||cfg.running||!form.reportValidity())return;
     const body={provider:f.provider.value,enabled:f.enabled.checked,hour:Number(f.hour.value),keep:Number(f.keep.value),revision:cfg.revision};
     if(body.provider!=='local')for(const k of ['endpoint','region','bucket','prefix','accessKey','secretKey'])body[k]=f[k].value.trim();
-    if(kind==='save'&&((body.provider==='local'&&ownerTarget!=='local')||body.keep<cfg.keep||cfg.locked)&&!confirm(label('confirm')))return;
-    if(kind==='run'&&!confirm(label('run')+' · '+ownerTarget.toUpperCase()+'?'))return;
+    if(kind==='save'&&((body.provider==='local'&&ownerTarget!=='local')||body.keep<cfg.keep||cfg.locked)&&!await askConfirm(label('confirm')))return;
+    if(kind==='run'&&!await askConfirm(ownerTarget.toUpperCase(),{title:label('run'),okText:label('run')}))return;
     busy=true;paint();feedback(kind==='save'?t('storage.saving'):label('running'));
     try{
       const path='/storage/backup'+(kind==='save'?'':'/'+kind);

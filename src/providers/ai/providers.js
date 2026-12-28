@@ -341,7 +341,7 @@ function ollamaUnreachable(err, url) {
   if (!/unreachable|ECONNREFUSED|EHOSTUNREACH|ENOTFOUND|timed out/i.test(msg)) return err;
   return HttpError.badGateway(
     `Ollama is unreachable at ${url}. When ITACM runs in Docker the base URL must be `
-    + `http://host.docker.internal:11434 (not 127.0.0.1), and Ollama must be running on the host.`,
+    + `http://host.docker.internal:11434 (not 127.0.0.1), and Ollama must be running on the host.`, { code: 'ollama_unreachable', value: url }
   );
 }
 
@@ -501,7 +501,7 @@ function toAnthropicMessages(messages) {
 }
 
 async function chatAnthropic(cfg, { messages, tools, signal }) {
-  if (!cfg.apiKey) throw HttpError.badRequest('Anthropic API key is required');
+  if (!cfg.apiKey) throw HttpError.badRequest('Anthropic API key is required', { code: 'ai_key_required' });
   const base = String(cfg.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
   const url = `${base}/v1/messages`;
   const { system, messages: anthMsgs } = toAnthropicMessages(messages);
@@ -549,7 +549,7 @@ async function chatAnthropic(cfg, { messages, tools, signal }) {
 }
 
 async function* chatStreamAnthropic(cfg, { messages, tools, signal }) {
-  if (!cfg.apiKey) throw HttpError.badRequest('Anthropic API key is required');
+  if (!cfg.apiKey) throw HttpError.badRequest('Anthropic API key is required', { code: 'ai_key_required' });
   const base = String(cfg.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
   const url = `${base}/v1/messages`;
   const { system, messages: anthMsgs } = toAnthropicMessages(messages);
@@ -629,10 +629,10 @@ function createProvider(cfg) {
   };
 
   if (!runtime.baseUrl && style !== 'ollama') {
-    throw HttpError.badRequest(`AI base URL is required for provider "${id}"`);
+    throw HttpError.badRequest(`AI base URL is required for provider "${id}"`, { code: 'server_required' });
   }
   if (!runtime.model) {
-    throw HttpError.badRequest('AI model is required');
+    throw HttpError.badRequest('AI model is required', { code: 'ai_model_required' });
   }
 
   async function chatOnce(args) {

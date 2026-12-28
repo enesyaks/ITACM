@@ -37,10 +37,10 @@ router.get('/locations', requirePermission('catalog', 'read'), asyncHandler(asyn
 /** POST /api/catalog/locations — add a location. İzin: catalog:create */
 router.post('/locations', requirePermission('catalog', 'create'), asyncHandler(async (req, res) => {
   const name = String((req.body || {}).name || '').trim();
-  if (!name || name.length > 60) throw HttpError.badRequest('Location name is required (max 60 chars)');
+  if (!name || name.length > 60) throw HttpError.badRequest('Location name is required (max 60 chars)', { code: 'name_required', max: 60 });
   const s = await settingsService.getSettings();
   if (s.locations.some((l) => l.toLowerCase() === name.toLowerCase())) {
-    throw HttpError.conflict(`Location "${name}" already exists`);
+    throw HttpError.conflict(`Location "${name}" already exists`, { code: 'name_exists', value: name });
   }
   const saved = await settingsService.saveSettings({ locations: [...s.locations, name] });
   res.status(201).json({ success: true, data: { locations: saved.locations, defaultLocation: saved.defaultLocation } });
@@ -59,8 +59,8 @@ router.put('/locations/default', requirePermission('catalog', 'update'), asyncHa
 router.delete('/locations/:name', requirePermission('catalog', 'delete'), asyncHandler(async (req, res) => {
   const name = req.params.name;
   const s = await settingsService.getSettings();
-  if (!s.locations.includes(name)) throw HttpError.notFound(`Location "${name}" not found`);
-  if (s.locations.length <= 1) throw HttpError.badRequest('At least one location must remain');
+  if (!s.locations.includes(name)) throw HttpError.notFound(`Location "${name}" not found`, { code: 'name_missing', value: name });
+  if (s.locations.length <= 1) throw HttpError.badRequest('At least one location must remain', { code: 'list_last' });
   const saved = await settingsService.saveSettings({
     locations: s.locations.filter((l) => l !== name),
     defaultLocation: s.defaultLocation === name ? null : undefined,
@@ -93,10 +93,10 @@ router.post('/specs', requirePermission('catalog', 'create'), asyncHandler(async
   const { type, value } = req.body || {};
   const val = String(value || '').trim();
   if (!['cpu', 'ram', 'storage'].includes(type)) throw HttpError.badRequest('type must be cpu, ram or storage');
-  if (!val || val.length > 60) throw HttpError.badRequest('value is required (max 60 chars)');
+  if (!val || val.length > 60) throw HttpError.badRequest('value is required (max 60 chars)', { code: 'name_required', max: 60 });
   const s = await settingsService.getSettings();
   if (s.specOptions[type].some((v) => v.toLowerCase() === val.toLowerCase())) {
-    throw HttpError.conflict(`"${val}" already exists in the ${type.toUpperCase()} list`);
+    throw HttpError.conflict(`"${val}" already exists in the ${type.toUpperCase()} list`, { code: 'name_exists', value: val });
   }
   const saved = await settingsService.saveSettings({
     specOptions: { ...s.specOptions, [type]: [...s.specOptions[type], val] },
@@ -109,8 +109,8 @@ router.delete('/specs/:type/:value', requirePermission('catalog', 'delete'), asy
   const { type, value } = req.params;
   if (!['cpu', 'ram', 'storage'].includes(type)) throw HttpError.badRequest('type must be cpu, ram or storage');
   const s = await settingsService.getSettings();
-  if (!s.specOptions[type].includes(value)) throw HttpError.notFound(`"${value}" not found in ${type} list`);
-  if (s.specOptions[type].length <= 1) throw HttpError.badRequest('At least one entry must remain');
+  if (!s.specOptions[type].includes(value)) throw HttpError.notFound(`"${value}" not found in ${type} list`, { code: 'name_missing', value });
+  if (s.specOptions[type].length <= 1) throw HttpError.badRequest('At least one entry must remain', { code: 'list_last' });
   const saved = await settingsService.saveSettings({
     specOptions: { ...s.specOptions, [type]: s.specOptions[type].filter((v) => v !== value) },
   });
@@ -166,10 +166,10 @@ function listCrud(key, label, usedKey) {
     },
     async post(req, res) {
       const name = String((req.body || {}).name || '').trim();
-      if (!name || name.length > 60) throw HttpError.badRequest(`${label} name is required (max 60 chars)`);
+      if (!name || name.length > 60) throw HttpError.badRequest(`${label} name is required (max 60 chars)`, { code: 'name_required', max: 60 });
       const s = await settingsService.getSettings();
       if (s[key].some((d) => d.toLowerCase() === name.toLowerCase())) {
-        throw HttpError.conflict(`${label} "${name}" already exists`);
+        throw HttpError.conflict(`${label} "${name}" already exists`, { code: 'name_exists', value: name });
       }
       const saved = await settingsService.saveSettings({ [key]: [...s[key], name] });
       res.status(201).json({ success: true, data: saved[key] });
@@ -177,8 +177,8 @@ function listCrud(key, label, usedKey) {
     async del(req, res) {
       const name = req.params.name;
       const s = await settingsService.getSettings();
-      if (!s[key].includes(name)) throw HttpError.notFound(`${label} "${name}" not found`);
-      if (s[key].length <= 1) throw HttpError.badRequest(`At least one ${label.toLowerCase()} must remain`);
+      if (!s[key].includes(name)) throw HttpError.notFound(`${label} "${name}" not found`, { code: 'name_missing', value: name });
+      if (s[key].length <= 1) throw HttpError.badRequest(`At least one ${label.toLowerCase()} must remain`, { code: 'list_last' });
       const saved = await settingsService.saveSettings({ [key]: s[key].filter((d) => d !== name) });
       res.json({ success: true, data: saved[key] });
     },

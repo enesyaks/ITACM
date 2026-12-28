@@ -186,6 +186,70 @@ class ApiError extends Error {
   }
 }
 
+// Words a refusal can hold that have a name of their own on the screens.
+const SERVER_WORDS = {
+  field: { cost: 'providers.colCost', salvageValue: 'asset.f.salvage', noticeDays: 'ctr.f.noticePeriod', totalStock: 'srv.f.totalStock',
+    minimumStockAlertLevel: 'srv.f.minimumStock', expectedStock: 'srv.f.totalStock', impact: 'tk.impact', category: 'tk.category',
+    assignee: 'tk.assignee', serialNumber: 'asset.f.serial', assetTag: 'asset.f.assetTag', imei: 'asset.f.imei', brand: 'asset.f.brand', model: 'asset.f.model' },
+  status: { ticket: 'tk.status.', problem: 'pr.status.', change: 'ch.status.' },
+};
+
+/**
+ * A refusal in the reader's language. The server names it with `details.code`
+ * and sends the values; the sentence is `srv.<code>` in i18n.js. Without a code,
+ * or with one this page does not know, the server's own sentence is kept.
+ */
+function serverText(message, details) {
+  const key = 'srv.' + details?.code, text = t(key);
+  if (!details?.code || text === key) return message;
+  const word = (name) => (SERVER_WORDS.field[name] ? t(SERVER_WORDS.field[name]) : name);
+  return text.replace(/\{(\w+)\}/g, (_, name) => {
+    const value = details[name];
+    if (value == null) return '';
+    if (name === 'field') return word(value);
+    if (name === 'fields') return value.map(word).join(', ');
+    if (name === 'from' || name === 'to') return t(SERVER_WORDS.status[details.entity] + value);
+    return value;
+  }).replace(/\s*:\s*$/, '');
+}
+
+// English sentences already stored in histories and notifications, and the text
+// shown for each. {1}, {2} are the parts to keep; the stored line never changes.
+const STORED = [
+  [/^linked$/, 'linked'], [/^unlinked$/, 'unlinked'], [/^linked to problem$/, 'linked'], [/^unlinked from problem$/, 'unlinked'],
+  [/^assigned$/, 'assigned'], [/^unassigned$/, 'unassigned'],
+  [/^linked to (\S+)$/, 'linkedTo'], [/^(.+) linked to this ticket$/, 'linkedHere'], [/^unlinked from the other ticket$/, 'unlinked'],
+  [/^unlinked from (\S+)$/, 'unlinkedFrom'], [/^(\S+) unlinked$/, 'unlinkedFrom'], [/^followed (\S+)$/, 'followed'],
+  [/^Auto-closed after (\d+) day\(s\) resolved$/, 'autoClosed'], [/^closed as spam — bulk mail$/, 'spam'], [/^closed as spam — (.+)$/, 'spamWhy'],
+  [/^\w+ → closed · spam \(SLA cleared(?:, erasing a recorded .+)?\)$/, 'spam'], [/^(new|open|in_progress|pending|resolved|closed|cancelled) — with (\S+)$/, 'withTicket'],
+  [/^Approver assigned after organization update$/, 'approverFound'], [/^Assigned missing approval step · .+$/, 'approverFound'],
+  [/^Sent to (.+)$/, 'sentTo'], [/^(.+): request approvals are switched off$/, 'approvalsOff'],
+  [/^(.+) added to the blocked senders list$/, 'blocked'], [/^(\d\/5) · comment left$/, 'rated'],
+  [/^SLA breach mail sent to (.+)$/, 'slaSent'], [/^SLA breach mail not sent \(.+\) — would have gone to (.+)$/, 'slaNotSent'],
+  [/^SLA breach not escalated: nobody is assigned/, 'slaNobody'], [/^Requester replied — ticket stays closed$/, 'replyClosed'],
+  [/^A requester needs your approval\.$/, 'needsApproval'], [/^(.+) needs your approval\.$/, 'needsApprovalFrom'], [/^Decided by (.+)\.$/, 'decidedBy'],
+  [/^(.+) — approved$/, 'approved'], [/^(.+) — rejected$/, 'rejected'], [/^(\S+) · Awaiting approver$/, 'awaitingApprover'],
+];
+
+/** One stored line in the reader's language; anything else, such as what a person typed, comes back unchanged. */
+function storedText(line) {
+  const raw = String(line ?? '');
+  for (const [shape, key] of STORED) {
+    const m = shape.exec(raw);
+    if (m) return t('sto.' + key).replace(/\{(\d)\}/g, (_, n) => (key === 'withTicket' && n === '1' ? t('tk.status.' + m[1]) : m[n]));
+  }
+  // "Rule name: category → Network, priority → urgent, assigned"
+  const rule = /^(.*?): ((?:(?:category|impact|urgency|priority) → |assigned|no eligible assignment).*)$/.exec(raw);
+  if (!rule) return raw;
+  const changes = rule[2].split(', ').map((part) => {
+    const [, what, value] = /^(category|impact|urgency|priority) → (.+)$/.exec(part) || [];
+    if (what) return `${t('tk.' + what)} → ${what === 'category' ? value : t('tk.priority.' + value)}`;
+    const key = { assigned: 'assigned', 'assigned by workload': 'assigned', 'no eligible assignment': 'nobodyFree' }[part];
+    return key ? t('sto.' + key) : part;
+  });
+  return `${rule[1]}: ${changes.join(', ')}`;
+}
+
 // A burst of fresh connections can fail before an HTTP response exists.
 // Retry only portal lists and the read-only session check, once, with jitter. Never replay a write,
 // an HTTP error (including 429), or a request from a previous session.
@@ -240,6 +304,10 @@ async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {
     const key = json.details.code === 'upload_blocked' ? 'error.uploadBlocked' : 'error.scanUnavailable';
     throw new ApiError(res.status, t(key), json.details);
   }
+  const refused = { phone_invalid: 'error.phoneInvalid', phone_taken: 'error.phoneTaken', purchase_future: 'error.purchaseFuture', last_owner: 'error.lastOwner' }[json.details?.code];
+  if (refused) {
+    throw new ApiError(res.status, t(refused).replace('{value}', refused === 'error.lastOwner' ? t('role.Owner') : json.details.value || ''), json.details);
+  }
   if (res.status === 409 && json.details?.code === 'stale_edit') {
     throw new ApiError(409, t('error.staleEdit'), json.details);
   }
@@ -256,8 +324,13 @@ async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {
       : t('error.busy');
     throw new ApiError(429, message, json.details);
   }
+  // Files and rows can be refused one by one, inside a refusal or an accepted request.
+  for (const row of [json.details?.failures, json.data?.errors].flatMap((list) => (Array.isArray(list) ? list : []))) {
+    if (!row?.code) continue;
+    for (const name of ['reason', 'error']) if (row[name]) row[name] = serverText(row[name], row);
+  }
   if (!res.ok || json.success === false) {
-    throw new ApiError(res.status, json.error || ('HTTP ' + res.status), json.details);
+    throw new ApiError(res.status, serverText(json.error, json.details) || ('HTTP ' + res.status), json.details);
   }
   return json.data;
 }

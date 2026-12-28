@@ -1,0 +1,221 @@
+/** Card 020, waves C and C2: screen faults that can be checked without a browser. */
+process.env.TZ = 'Europe/Istanbul';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const text = require('../public/js/i18n');
+
+const LANGS = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'ru', 'ar', 'ja'];
+const root = path.join(__dirname, '../public');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+/** The few parts of a page that openModal and confirmModal touch. */
+function page() {
+  const nodes = new Map();
+  const element = (id) => ({
+    id, children: [], isConnected: false, innerHTML: '', className: '', style: {}, listeners: {},
+    classList: { add() {}, remove() {}, toggle() {} },
+    addEventListener(type, fn) { this.listeners[type] = fn; },
+    setAttribute() {}, removeAttribute() {}, focus() {}, closest: () => null,
+    parts: {},
+    querySelector(sel) { return (this.parts[sel] ||= element(sel)); },
+    querySelectorAll: () => [],
+    appendChild(child) { child.isConnected = true; child.parent = this; this.children.push(child); },
+    remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter((x) => x !== this); },
+    get firstElementChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children.at(-1) || null; },
+  });
+  const modals = element('#modal-root');
+  nodes.set('#modal-root', modals);
+  const body = element('body');
+  const document = {
+    body, documentElement: element('html'), activeElement: body, hidden: false,
+    querySelector: (sel) => { if (!nodes.has(sel)) nodes.set(sel, element(sel)); return nodes.get(sel); },
+    querySelectorAll: () => [], getElementById: () => null, createElement: element,
+    addEventListener() {}, removeEventListener() {},
+  };
+  const ctx = {
+    document, console, setTimeout: () => 0, setInterval: () => 0, clearTimeout() {}, navigator: {}, location: { hash: '' },
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => null, setItem() {} },
+    MutationObserver: class { observe() {} }, t: (k) => k, i18nLang: () => 'tr', Views: {}, Auth: {}, AppConfig: {},
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(read('js/ui.js'), ctx);
+  return { ctx, modals, run: (code) => vm.runInContext(code, ctx) };
+}
+
+test('G10: a window opened by a confirmed action stays open', async () => {
+  for (const stack of [false, true]) {
+    const { ctx, modals, run } = page();
+    ctx.stack = stack;
+    run("confirmModal('sure?', () => { result = openModal({ title: 'result', body: '', stack }); })");
+    const question = modals.lastElementChild;
+    await question.parts['#confirm-yes'].listeners.click();
+    assert.equal(question.isConnected, false);
+    assert.deepEqual(modals.children, [ctx.result]);
+  }
+});
+
+test('G14, G39: a dismissed question reports no, an accepted one does not', async () => {
+  const { ctx, modals, run } = page();
+  ctx.said = [];
+  run("confirmModal('sure?', () => said.push('yes'), { onCancel: () => said.push('no') }); closeModal();");
+  run("confirmModal('sure?', () => said.push('yes'), { onCancel: () => said.push('no') });");
+  await modals.lastElementChild.parts['#confirm-yes'].listeners.click();
+  assert.deepEqual(ctx.said, ['no', 'yes']);
+});
+
+test('G5, G6: no inline event handlers, which the content policy blocks', () => {
+  const files = fs.readdirSync(path.join(root, 'js'), { recursive: true }).filter((f) => f.endsWith('.js') && !f.startsWith('vendor'));
+  for (const f of files) {
+    assert.doesNotMatch(read('js/' + f), /<[a-z][^<>]*\son[a-z]+="/, f);
+  }
+});
+
+test('G9: the stock count screen does not hide the shared badge()', () => {
+  assert.doesNotMatch(read('js/views/lines-import.js'), /function badge\(/);
+});
+
+test('G25: the approvals message names the real place in every language', () => {
+  for (const lang of LANGS) {
+    const { ctx, run } = page();
+    ctx.t = (k) => text(k, lang);
+    const message = run('approvalsOffText()');
+    for (const key of ['nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals']) {
+      assert.ok(message.includes(text(key, lang)), `${lang} ${key}`);
+    }
+    assert.ok(!message.includes('{path}'), lang);
+  }
+});
+
+test('G27, G28: service desk times are local, not UTC', () => {
+  const { ctx, run } = page();
+  vm.runInContext(read('js/views/tickets.js'), ctx);
+  vm.runInContext(read('js/views/changes.js'), ctx);
+  assert.equal(run("deskTime('2026-12-27T23:27:00.000Z')"), '28.12.2026 02:27');
+  assert.equal(run("chDt('2026-12-27T23:27:00.000Z')"), '28.12.2026 02:27');
+  for (const f of ['tickets', 'problems', 'changes', 'kb']) {
+    assert.doesNotMatch(read(`js/views/${f}.js`), /String\([^)]*At[^)]*\)(\.replace\('T', ' '\))?\.slice\(0, 1[06]\)/, f);
+  }
+});
+
+test('G29: a refused change status is explained in the reader’s language', () => {
+  const { ctx, run } = page();
+  ctx.t = (k) => text(k, 'tr');
+  vm.runInContext(read('js/views/changes.js'), ctx);
+  const say = (message) => { ctx.err = { message }; return run("chRefusal(err, 'draft', 'completed')"); };
+  assert.equal(say('Cannot move a change from "draft" to "completed"'), 'Değişiklik “Taslak” durumundan “Tamamlandı” durumuna geçirilemez.');
+  assert.match(say('Only standard changes can be scheduled without approval'), /onaysız planlanabilir/);
+  assert.match(say('Use the approve/reject action for approval decisions'), /Onayla ya da Reddet/);
+  assert.equal(say('anything else'), 'anything else');
+});
+
+/* ---- Wave D ---- */
+const scripts = () => ['js', 'js/views'].flatMap((dir) => fs.readdirSync(path.join(root, dir))
+  .filter((f) => f.endsWith('.js')).map((f) => `${dir}/${f}`));
+
+test('no browser dialog is left: every question uses the app window (G68, G69)', () => {
+  for (const file of scripts()) {
+    const code = read(file).replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '');
+    assert.doesNotMatch(code, /(?<![\w$.])(?:window\.)?(?:confirm|prompt|alert)\(/, file);
+  }
+});
+
+test('askConfirm answers yes or no, and only after its own window is gone (G68)', async () => {
+  const code = read('js/ui.js');
+  const at = code.indexOf('function askConfirm(');
+  const source = code.slice(at, code.indexOf('\n}\n', at) + 2);
+  let call;
+  const ctx = { setTimeout, confirmModal: (message, onOk, opts) => { call = { message, onOk, opts }; } };
+  vm.runInNewContext(`${source}\nthis.ask = askConfirm;`, ctx);
+  let settled = false;
+  const yes = ctx.ask('Delete?', { danger: true }).then((v) => { settled = true; return v; });
+  assert.equal(call.opts.stack, true);
+  call.onOk();
+  await Promise.resolve();
+  assert.equal(settled, false, 'the window closes first');
+  assert.equal(await yes, true);
+  const no = ctx.ask('Delete?');
+  call.opts.onCancel();
+  assert.equal(await no, false);
+});
+
+test('dark theme: no fixed white surface and no unreadable pair in app.css (G40, G56, G65-G67, 011)', () => {
+  const css = read('css/app.css');
+  // Paper, logos and the drawings of the first-run guide stay white in both themes.
+  const paper = /login|logo|\.ob-(mock|help|kpi|tr|mod-map|topo)|receipt|preview-paper|asset-label|doc-|dv-qr|iam-shot|onb-dot|toast|\.dv-(life|note)|audit-fact\.tone|af-u-clash/;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const name = selector.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+    if (!paper.test(name)) assert.doesNotMatch(body, /background(-color)?:\s*#fff(fff)?\s*(;|$)/, name);
+    if (/background:\s*var\(--primary-container\)/.test(body)) assert.doesNotMatch(body, /(^|[;\s])color:\s*var\(--primary\)/, name);
+  }
+  assert.match(css, /\.toast-error \{ background: var\(--danger-fill\)/);
+  assert.doesNotMatch(read('css/workspace.css'), /\.btn-danger\)?\s*\{\s*color:\s*white/);
+});
+
+test('a solved ticket keeps its reply box in the portal, a closed one does not (S1)', () => {
+  const code = read('js/views/my-tickets.js');
+  assert.match(code, /const canReply = open \|\| tk\.status === 'resolved';/);
+  assert.match(code, /\$\{canReply \? `\$\{open \? '' : `<p class="cell-sub" id="mtk-reopen-note">/);
+  assert.match(code, /foot: `\$\{canReply \?/);
+});
+
+test('a past start date is asked about before it is sent (S4)', async () => {
+  const code = read('js/views/onboarding.js');
+  const cut = (name) => { const at = code.indexOf(`function ${name}(`); return code.slice(at, code.indexOf('\n}\n', at) + 2); };
+  const asked = [];
+  const ctx = { t: (k) => k, fmtDate: (d) => d, askConfirm: async (m) => { asked.push(m); return false; } };
+  vm.runInNewContext(`${cut('todayISO')}\nasync ${cut('askPastStart')}\nthis.ask = askPastStart; this.today = todayISO;`, ctx);
+  assert.equal(await ctx.ask(ctx.today()), true);
+  assert.equal(await ctx.ask('2999-01-01'), true);
+  assert.equal(asked.length, 0);
+  assert.equal(await ctx.ask('2020-01-01'), false);
+  assert.equal(asked.length, 1);
+  for (const file of ['js/views/onboarding.js', 'js/views/hr.js']) {
+    const text = read(file);
+    assert.ok(text.lastIndexOf('await askPastStart(') < text.indexOf(file.includes('hr.js') ? "'/hr/onboard-requests'" : "'/onboardings', { method: 'POST'"), file);
+  }
+});
+
+test('the new texts exist in all twelve languages', () => {
+  for (const key of ['mtk.replyReopens', 'onb.pastStart', 'ch.approveAsk', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
+    'mail.kind.access', 'mail.kind.backup', 'mail.kind.onboarding', 'mail.kind.reports', 'mail.kind.test']) {
+    for (const lang of LANGS) assert.notEqual(text(key, lang), key, `${key} ${lang}`);
+  }
+  for (const lang of LANGS) {
+    assert.match(text('onb.pastStart', lang), /\{date\}/);
+    assert.match(text('mail.recipients', lang), /\{n\}/);
+  }
+});
+
+test('the reporting chart scrolls to the card it is drawn with (G63)', () => {
+  const code = read('js/views/org.js');
+  assert.match(code, /class="org-tree-wrap"/);
+  assert.match(code, /const chart = el\.querySelector\('\.org-tree-wrap'\)/);
+});
+
+test('refusals fetched without api() are shown in the reader\u2019s language too (server texts)', () => {
+  for (const file of scripts()) {
+    if (/ack\.js|activate\.js|js\/api\.js/.test(file)) continue; // stand-alone pages, and api() itself
+    assert.doesNotMatch(read(file), /new Error\([^\n]*(?:json|\bj|\)\))\.error\s*(?:\|\||\))/, file);
+  }
+});
+
+test('a mail failure is explained first, the technical cause follows', () => {
+  const code = read('js/ui.js');
+  const at = code.indexOf('function mailNotSentText(');
+  const ctx = { t: (key) => key };
+  vm.runInNewContext(`${code.slice(at, code.indexOf('\n}\n', at) + 2)}\nthis.why = mailNotSentText;`, ctx);
+  assert.equal(ctx.why({ emailStatus: 'failed', emailError: 'ECONNREFUSED' }), 'emp.grantEmailFailed (ECONNREFUSED)');
+  assert.equal(ctx.why({ emailStatus: 'skipped' }), 'emp.grantSmtpOff');
+  for (const file of ['js/views/users.js', 'js/views/employees.js']) assert.match(read(file), /mailNotSentText\(r\)/, file);
+});
+
+test('approving a change asks first', () => {
+  const code = read('js/views/changes.js');
+  assert.match(code, /'#ch-approve', ov\)\?\.addEventListener\('click', async \(\) => \{[\s\S]*?await askConfirm\([\s\S]*?if \(yes\) decide\('approve'\)/);
+});

@@ -24,7 +24,7 @@ async function listKeys() {
 
 async function createKey({ name, role = 'Helpdesk', scopes = ['*'] }, actor) {
   const nm = String(name || '').trim().slice(0, 80);
-  if (!nm) throw HttpError.badRequest('name is required');
+  if (!nm) throw HttpError.badRequest('name is required', { code: 'name_required', max: 80 });
   if (!ROLES.includes(role)) throw HttpError.badRequest('Invalid role');
   // Portal is a self-service *human* login confined to /api/me by middleware.
   // A service key must never carry it — see verifyRawKey for the read-side guard.
@@ -32,7 +32,7 @@ async function createKey({ name, role = 'Helpdesk', scopes = ['*'] }, actor) {
     throw HttpError.badRequest('Portal is a self-service login role and cannot back an API key');
   }
   if ((role === 'Owner' || role === 'Admin') && actor?.role !== 'Owner') {
-    throw HttpError.forbidden('Only Owner can create Owner/Admin-scoped API keys');
+    throw HttpError.forbidden('Only Owner can create Owner/Admin-scoped API keys', { code: 'owner_only' });
   }
   // The key acts with its own role, so a creator held back by a permission group
   // must not be able to mint one that reaches further than they do.

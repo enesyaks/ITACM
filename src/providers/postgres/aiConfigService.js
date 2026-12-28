@@ -114,7 +114,7 @@ async function saveAiConfig(body = {}) {
     if (typed && typed !== MASK) nextKey = typed.slice(0, 500);
   }
   if (cur.apiKeyCorrupt && (!body.apiKey || body.apiKey === MASK)) {
-    throw HttpError.badRequest('AI API key could not be read — enter it again and Save');
+    throw HttpError.badRequest('AI API key could not be read — enter it again and Save', { code: 'ai_key_again' });
   }
 
   const payload = {
@@ -147,7 +147,7 @@ async function resolveRuntimeConfig(overrides = {}) {
     local: overrides.local != null ? !!overrides.local : (cfg.local != null ? cfg.local : !!defaults.local),
   };
   if (!merged.enabled) {
-    throw HttpError.badRequest('AI assistant is disabled — enable it under Integrations → AI');
+    throw HttpError.badRequest('AI assistant is disabled — enable it under Integrations → AI', { code: 'ai_off' });
   }
   return merged;
 }

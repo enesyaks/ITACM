@@ -567,7 +567,7 @@ Views.org = async function (el) {
   /* ------------------------------- Wiring ------------------------------- */
   function wire(tree) {
     el.querySelectorAll('[data-confirm-acting]').forEach(btn=>btn.onclick=async()=>{
-      if (!window.confirm(T('Keep current assignments and end acting status?', 'Mevcut atamalar kalıcı yapılıp vekâlet sonlandırılsın mı?'))) return;
+      if (!await askConfirm(T('Keep current assignments and end acting status?', 'Mevcut atamalar kalıcı yapılıp vekâlet sonlandırılsın mı?'))) return;
       btn.disabled=true;
       try {
         await api('/org/acting/'+encodeURIComponent(btn.dataset.confirmActing)+'/confirm',{method:'POST',body:{}});
@@ -661,9 +661,22 @@ Views.org = async function (el) {
 
     // HTML reporting tree (people mode): ± folds a branch; clicking a card
     // sets that person's manager — reorganise the org straight from the chart.
+    const chart = el.querySelector('.org-tree-wrap');
+    if (chart) {
+      const box = chart.getBoundingClientRect();
+      // After a branch is opened its own card stays put; otherwise start on the top person.
+      const held = view.held && [...chart.querySelectorAll('.orgn')].find((c) => c.dataset.person === view.held.id);
+      const card = held || chart.querySelector('.orgn');
+      if (card) {
+        const at = card.getBoundingClientRect();
+        chart.scrollLeft += held ? at.left - view.held.left : at.left + at.width / 2 - box.left - box.width / 2;
+      }
+      view.held = null;
+    }
     el.querySelectorAll('.orgn-toggle').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = b.dataset.toggle;
+      view.held = { id, left: b.closest('.orgn').getBoundingClientRect().left };
       if (view.collapsed.has(id)) view.collapsed.delete(id); else view.collapsed.add(id);
       if (lastTree) render(lastTree);
     }));

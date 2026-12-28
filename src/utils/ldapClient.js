@@ -73,13 +73,13 @@ function attr(entry, name) {
 
 function assertUrl(url) {
   const raw = String(url || '').trim();
-  if (!raw) throw HttpError.badRequest('A directory URL is required (ldap:// or ldaps://)');
+  if (!raw) throw HttpError.badRequest('A directory URL is required (ldap:// or ldaps://)', { code: 'server_required' });
   let parsed;
-  try { parsed = new URL(raw); } catch { throw HttpError.badRequest('The directory URL is not a valid URL'); }
+  try { parsed = new URL(raw); } catch { throw HttpError.badRequest('The directory URL is not a valid URL', { code: 'ldap_url_invalid' }); }
   if (!['ldap:', 'ldaps:'].includes(parsed.protocol)) {
-    throw HttpError.badRequest('The directory URL must start with ldap:// or ldaps://');
+    throw HttpError.badRequest('The directory URL must start with ldap:// or ldaps://', { code: 'ldap_url_invalid' });
   }
-  if (parsed.port && !/^\d+$/.test(parsed.port)) throw HttpError.badRequest('Invalid directory port');
+  if (parsed.port && !/^\d+$/.test(parsed.port)) throw HttpError.badRequest('Invalid directory port', { code: 'ldap_url_invalid' });
   // Credentials in the URL would be stored and echoed back in cleartext — the
   // bind password has its own encrypted field precisely so it never sits here.
   if (parsed.username || parsed.password) {
@@ -157,7 +157,18 @@ function describeError(err) {
   return msg;
 }
 
+/** The same failure as a refusal the screen can translate; an unknown one keeps its message. */
+function refusal(err) {
+  const message = describeError(err);
+  const code = [
+    [/^(Invalid credentials|The bind account (does not|password has|is disabled))/, 'ldap_credentials'],
+    [/^(Base DN not found|Malformed DN)/, 'ldap_base'], [/^The bind account is not allowed/, 'ldap_no_access'],
+    [/^(Connection refused|Host not found|Timed out)/, 'server_unreachable'], [/^TLS certificate/, 'tls_certificate'],
+  ].find(([known]) => known.test(message));
+  return HttpError.badRequest(message, code && { code: code[1] });
+}
+
 module.exports = {
   connect, search, close,
-  escapeFilter, renderFilter, normalizeGuid, attr, assertUrl, describeError,
+  escapeFilter, renderFilter, normalizeGuid, attr, assertUrl, describeError, refusal,
 };

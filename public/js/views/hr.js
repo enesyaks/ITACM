@@ -94,7 +94,7 @@ Views.hr = async function (el) {
       + '<div id="hr-on-err" class="form-error hidden" style="margin:0 0 14px"></div>'
       + '<section><div class="hr-sec"><span class="ms">badge</span>' + esc(t('hr.secPerson')) + '</div>'
       + '<div class="grid grid-2 hr-fields">'
-      + '<div class="form-field" style="grid-column:1/-1"><label for="hr-on-name">' + esc(t('hr.fullName')) + ' <span class="hr-req">*</span></label><input id="hr-on-name" autocomplete="name"></div>'
+      + '<div class="form-field" style="grid-column:1/-1"><label for="hr-on-name">' + esc(t('hr.fullName')) + ' <span class="hr-req">*</span></label><input id="hr-on-name" required maxlength="200" autocomplete="name"></div>'
       + '<div class="form-field"><label for="hr-on-private">' + esc(t('hr.personalEmail')) + ' <span class="hr-req">*</span></label>'
       + '<input id="hr-on-private" type="email" placeholder="name@example.com" maxlength="200" required autocomplete="off" aria-describedby="hr-private-hint">'
       + '<span class="hr-hint" id="hr-private-hint">' + esc(t('hr.personalHint')) + '</span></div>'
@@ -104,7 +104,7 @@ Views.hr = async function (el) {
       + (AppConfig.departments || []).map((d) => '<option value="' + esc(d) + '">' + esc(d) + '</option>').join('')
       + '</select>' + (AppConfig.departments?.length ? '' : '<div class="cell-sub">' + esc(t('dept.empty')) + '</div>') + '</div>'
       + '<div class="form-field"><label for="hr-on-title">' + esc(t('hr.title')) + '</label><input id="hr-on-title"></div>'
-      + '<div class="form-field"><label for="hr-on-date">' + esc(t('hr.startDate')) + ' <span class="hr-req">*</span></label><input id="hr-on-date" type="date" value="' + esc(today) + '"></div>'
+      + '<div class="form-field"><label for="hr-on-date">' + esc(t('hr.startDate')) + ' <span class="hr-req">*</span></label><input id="hr-on-date" type="date" required value="' + esc(today) + '"></div>'
       // Only when there is a choice to make. One entity needs no question asked,
       // and the request falls back to it on the server either way.
       + (Companies.isMulti()
@@ -243,8 +243,8 @@ Views.hr = async function (el) {
         <button class="btn btn-primary btn-sm" data-review="approved" data-id="${esc(a.id)}">${esc(t('hr.approve'))}</button>
       </div>`).join('')}</section>`);
     el.querySelectorAll('[data-review]').forEach(btn => btn.onclick = async () => {
-      const note=btn.dataset.review==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
-      if(btn.dataset.review==='rejected'&&!note)return;
+      const note = btn.dataset.review === 'rejected' ? await askReason() : '';
+      if (note === null) return;
       const line = btn.closest('.hr-verdict');
       line.querySelectorAll('button').forEach(b => b.disabled = true);
       try {
@@ -425,7 +425,17 @@ Views.hr = async function (el) {
       const work = el.querySelector('#hr-on-email');
       personal.setCustomValidity(personal.value && personal.value.trim().toLowerCase() === work.value.trim().toLowerCase()
         ? t('hr.emailDistinct') : '');
-      if (!personal.reportValidity() || !work.reportValidity()) return;
+      const name = el.querySelector('#hr-on-name');
+      const start = el.querySelector('#hr-on-date');
+      name.setCustomValidity(name.value && !name.value.trim() ? t('ob.err.required').replace('{field}', t('hr.fullName')) : '');
+      // Mark every field that needs attention, and lead to the first one.
+      const wrong = [name, personal, work, start].filter((field) => {
+        const bad = !field.checkValidity();
+        if (bad) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid');
+        field.oninput = () => { field.setCustomValidity(''); field.removeAttribute('aria-invalid'); };
+        return bad;
+      });
+      if (wrong.length) { wrong[0].reportValidity(); return; }
       const items = [];
       el.querySelectorAll('input[data-cat]:checked').forEach((cb) => {
         const qtyEl = cb.closest('.hr-tile').querySelector('input[data-qty]');
@@ -437,6 +447,7 @@ Views.hr = async function (el) {
         err.scrollIntoView({ block: 'nearest' });
         return;
       }
+      if (!await askPastStart(start.value)) return;
       onSubmit.disabled = true;
       const onLabel = onSubmit.innerHTML;
       onSubmit.innerHTML = '<span class="btn-spin"></span>' + esc(t('common.sending'));

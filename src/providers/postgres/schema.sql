@@ -1301,7 +1301,7 @@ CREATE OR REPLACE FUNCTION retire_verification() RETURNS trigger LANGUAGE plpgsq
 BEGIN
  IF TG_OP='UPDATE' AND OLD.current_employee_id IS NOT DISTINCT FROM NEW.current_employee_id THEN RETURN NEW; END IF;
  UPDATE verification_items SET result='returned', answered=now()
- WHERE kind=TG_TABLE_NAME AND item_id=OLD.id AND result IS NULL;
+ WHERE kind IN (TG_TABLE_NAME,TG_TABLE_NAME||'_manager') AND item_id=OLD.id AND result IS NULL;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;

@@ -24,7 +24,7 @@
           <td><span class="ms" style="vertical-align:-4px;font-size:18px">${catIcon(a.category)}</span> ${esc(a.category || '—')}</td>
           <td>${esc([a.brand, a.model].filter(Boolean).join(' ') || '—')}</td>
           <td class="mono">${esc(a.serialNumber || '—')}</td>
-          <td>${esc(a.status || '—')}</td>
+          <td>${esc(statusLabel(a.status) || '—')}</td>
           <td>${a.warrantyEndDate ? esc(fmtDate(a.warrantyEndDate)) : '—'}</td>
         </tr>`).join('')
       : `<tr><td colspan="6" class="table-empty">${esc(t('myz.none'))}</td></tr>`;
@@ -63,7 +63,7 @@
           <td class="mono">${esc(m.phoneNumber || '—')}${Verification.receiptBadge(states,m.id)}</td>
           <td>${esc(m.operator || '—')}</td>
           <td>${esc(m.plan || '—')}</td>
-          <td>${esc(m.status || '—')}</td>
+          <td>${esc(statusLabel(m.status) || '—')}</td>
         </tr>`).join('')
       : `<tr><td colspan="4" class="table-empty">${esc(t('myz.none'))}</td></tr>`;
     return `<div tabindex="-1" id="myz.lines" class="card">

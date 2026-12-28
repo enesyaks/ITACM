@@ -175,6 +175,15 @@ router.get('/', asyncHandler(async (req, res) => {
   res.json({ success: true, data: await redactCosts(req.user, 'asset', list) });
 }));
 
+/** GET /api/assets/summary?categories= — totals for the cards above the hardware list. İzin: as the list */
+router.get('/summary', asyncHandler(async (req, res) => {
+  const caps = await assetCaps(req.user);
+  if (!caps.canList) throw HttpError.forbidden('Access denied: insufficient permissions for asset:read');
+  res.json({ success: true, data: await assetService.assetSummary({
+    categories: req.query.categories, status: caps.forcedStatuses?.join(','),
+  }) });
+}));
+
 /** GET /api/assets/next-tag — preview of the next auto-assigned tag. İzin: asset:create */
 router.get('/next-tag', requireAnyPermission([['asset', 'create']]), asyncHandler(async (req, res) => {
   res.json({ success: true, data: { nextTag: await assetService.nextAssetTag() } });

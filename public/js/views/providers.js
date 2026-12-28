@@ -594,7 +594,7 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
       b.addEventListener('click', async () => {
         const c = contracts.find((x) => x.id === b.dataset.delContract);
         if (!c) return;
-        if (!confirm(`Delete contract “${c.title}”?`)) return;
+        if (!await askConfirm(t('con.deleteConfirm').replace('{name}', () => c.title), { okText: t('common.delete'), danger: true })) return;
         try {
           await api(`/contracts/${c.id}`, { method: 'DELETE' });
           toast('Contract deleted', 'success');

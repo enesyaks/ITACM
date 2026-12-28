@@ -30,7 +30,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   // placeholders — no local copy of the list to drift out of sync.
   const tpls = emailTemplates || {};
   const tplKeys = Object.keys(tpls);
-  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
+  const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',equipment_manager:'teamCheck',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
   const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (tpls[k] && tpls[k].label) || k;
   const tplPhOf = (k) => (tpls[k] && tpls[k].placeholders) || [];
   const emptyTpl = { subject: '', bodyHtml: '', bodyText: '', isCustom: false };
@@ -89,7 +89,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
     <div class="settings-shell">
 
       <section class="card card-pad int-pane" data-int="ai" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">auto_awesome</span> AI Assistant</h3>
+        <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">auto_awesome</span> ${esc(t('ai.title'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
           Multi-provider ask-and-get assistant (Ollama local-first, then DeepSeek / OpenAI / Anthropic / Groq…).
           Tools are read-only and respect IAM. Open with the sparkles button or <kbd>Cmd/Ctrl+J</kbd>.
@@ -126,7 +126,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="smtp" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">SMTP &amp; alert digest</h3>
+        <h3 style="margin:0 0 8px">${esc(t('int.h.smtp'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${t('int.smtp.hint')}</p>
         ${smtp.passCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">${esc(t('int.smtp.passCorrupt'))}</p>` : ''}
         <div class="form-grid">
@@ -318,7 +318,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
         </div>
 
         ${ldapCfg.lastRun ? `<p class="cell-sub" style="margin:10px 0 0">${esc(t('int.ldap.lastRun'))}:
-          ${esc(String(ldapCfg.lastRun.startedAt).replace('T', ' ').slice(0, 16))} ·
+          ${esc(deskTime(ldapCfg.lastRun.startedAt))} ·
           ${esc(t('int.ldap.created'))} ${esc(String(ldapCfg.lastRun.created))} ·
           ${esc(t('int.ldap.updated'))} ${esc(String(ldapCfg.lastRun.updated))} ·
           ${esc(t('int.ldap.deactivated'))} ${esc(String(ldapCfg.lastRun.deactivated))}
@@ -348,7 +348,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           <summary style="cursor:pointer;font-size:13px;color:var(--on-surface-variant,#555)">${esc(t('int.mo.appSettings'))}</summary>
           <div class="form-grid" style="margin-top:10px">
             <div class="form-field full"><label>${esc(t('int.mo.redirectUri'))}</label>
-              <input value="${esc(moApps.redirectUri || '')}" readonly onclick="this.select()" style="font-family:ui-monospace,monospace;font-size:12px">
+              <input value="${esc(moApps.redirectUri || '')}" readonly id="int-mo-redirect" style="font-family:ui-monospace,monospace;font-size:12px">
               <span class="ob-hint">${esc(t('int.mo.redirectHint'))}</span></div>
             <div class="form-field full"><strong>Microsoft</strong></div>
             <div class="form-field"><label>Client ID</label><input id="int-mo-ms-client" value="${esc((moApps.microsoft || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
@@ -453,7 +453,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="apikeys" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">API keys</h3>
+        <h3 style="margin:0 0 8px">${esc(t('int.h.apikeys'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">Use <code>Authorization: Bearer itacm_…</code> or <code>X-Api-Key</code> for HR / discovery sync.</p>
         ${canManage ? `<div class="form-grid" style="margin-bottom:12px">
           <div class="form-field"><label>Name</label><input id="int-key-name" placeholder="HR sync"></div>
@@ -503,7 +503,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="customfields" style="margin-bottom:16px">
-        <h3 style="margin:0 0 8px">Custom fields</h3>
+        <h3 style="margin:0 0 8px">${esc(t('hw.d.secCustom'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
           Fields you add here appear on the matching create/edit forms:
           <strong>asset</strong> → Hardware / Network device form,
@@ -584,8 +584,8 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       </section>
 
       <section class="card card-pad int-pane" data-int="sync">
-        <h3 style="margin:0 0 8px">Sync connectors (API)</h3>
-        <pre class="mono" style="white-space:pre-wrap;font-size:12px;background:#f6f5fa;padding:12px;border-radius:10px;overflow:auto">POST /api/integrations/sync/employees
+        <h3 style="margin:0 0 8px">${esc(t('int.h.sync'))}</h3>
+        <pre class="mono" style="white-space:pre-wrap;font-size:12px;background:var(--surface-low);padding:12px;border-radius:10px;overflow:auto">POST /api/integrations/sync/employees
 { "items": [{ "email":"a@x.com", "fullName":"Ada", "department":"IT" }] }
 
 POST /api/integrations/sync/assets
@@ -928,7 +928,7 @@ GET /api/integrations/licenses/:id/sam
   $('#int-ai-clear', el)?.addEventListener('click', () => {
     confirmModal('Clear AI provider settings (API key + model)?', async () => {
       await api('/ai/config', { method: 'DELETE' });
-      toast('AI settings cleared', 'success');
+      toast(t('int.t.aiCleared'), 'success');
       if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
       Views.integrations(el);
     });
@@ -1164,6 +1164,7 @@ GET /api/integrations/licenses/:id/sam
     try { await api('/integrations/mail-oauth/disconnect', { method: 'POST' }); toast(t('int.mo.disconnected'), 'success'); Views.integrations(el); }
     catch (err) { toast(err.message, 'error'); }
   });
+  $('#int-mo-redirect', el)?.addEventListener('click', (e) => e.target.select());
   $('#int-mo-apps-save', el)?.addEventListener('click', async () => {
     const btn = $('#int-mo-apps-save', el); btn.disabled = true;
     try {
@@ -1371,11 +1372,18 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('SMTP settings saved', 'success');
+      toast(t('int.t.smtpSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
 
+  const topicKeys = { ticket: 'mail.kind.ticket', reply: 'notif.k.ticket_reply', resolution: 'mail.kind.resolution',
+    approval: 'notif.k.approval', sla: 'notif.k.sla', hr: 'notif.k.hr_request', handover: 'notif.k.handover',
+    handover_completed: 'notif.k.handover', handover_document: 'notif.k.handover', security: 'notif.k.security',
+    operations: 'notif.k.operations', access: 'mail.kind.access', backup: 'mail.kind.backup',
+    onboarding: 'mail.kind.onboarding', reports: 'mail.kind.reports', test: 'mail.kind.test' };
+  const mailTopic = (k) => Object.hasOwn(topicKeys, k) ? t(topicKeys[k])
+    : Object.hasOwn(verificationLabels, k) ? tplLabel(k) : k.replaceAll('_', ' ');
   $('#int-outbox',el)?.addEventListener('click',()=>{
     openModal({wide:true,title:t('live.mail'),body:`<div class="vf-actions">
       <select id="out-state" aria-label="${esc(t('common.status'))}">${['all','queued','sent','failed'].map(v=>`<option value="${v}">${esc(t(v==='all'?'ops.all':'live.'+v))}</option>`).join('')}</select>
@@ -1389,7 +1397,7 @@ GET /api/integrations/licenses/:id/sam
           const list=await api('/me/mail-history');
           if(!ov.isConnected||request!==seq)return;
           box.innerHTML=list.filter(x=>filter.value==='all'||x.state===filter.value).map((x)=>`<div class="vf-row">
-            <div><strong>${esc(x.topic.replaceAll('_',' '))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · #${esc((x.recipient||x.id).slice(0,8))}</small>
+            <div><strong>${esc(mailTopic(x.topic))}</strong><small>${esc(fmtDateTime(x.at))} · ${esc(t('live.attempts'))} ${x.attempts} · ${esc(t('mail.recipients').replace('{n}',x.recipients))} · #${esc((x.recipient||x.id).slice(0,8))}</small>
             ${x.error?`<small>${esc(x.error)}</small>`:''}</div>
             <div><span class="pill pill-${x.state==='sent'?'emerald':x.state==='failed'?'rose':'amber'}">${esc(t('live.'+x.state))}</span>
             ${x.retry?`<button class="btn btn-outline btn-sm" data-retry="${x.id}" data-recipient="${x.recipient||''}" data-topic="${esc(x.topic)}">${esc(t('ops.retry'))}</button>`:''}</div></div>`).join('')||`<p>${esc(t('common.noResults'))}</p>`;
@@ -1437,7 +1445,7 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('Test email sent — check inbox', 'success');
+      toast(t('int.t.testSent'), 'success');
     } catch (err) { toast(err.message, 'error'); }
     finally { btn.disabled = false; }
   });
@@ -1454,7 +1462,7 @@ GET /api/integrations/licenses/:id/sam
       'Clear SMTP host/credentials and all notification recipients / toggles?',
       async () => {
         await api('/integrations/notifications', { method: 'DELETE' });
-        toast('SMTP & notification settings cleared', 'success');
+        toast(t('int.t.smtpCleared'), 'success');
         Views.integrations(el);
       }
     );
@@ -1468,11 +1476,7 @@ GET /api/integrations/licenses/:id/sam
       const res = await fetch('/api/migrations/export', {
         headers: Auth.token ? { Authorization: 'Bearer ' + Auth.token } : {},
       });
-      if (!res.ok) {
-        let msg = 'Export failed';
-        try { const j = await res.json(); msg = j.error || msg; } catch { /* ignore */ }
-        throw new Error(msg);
-      }
+      if (!res.ok) throw new Error(await refusalText(res));
       const blob = await res.blob();
       const cd = res.headers.get('Content-Disposition') || '';
       const m = /filename="?([^";]+)"?/i.exec(cd);
@@ -1650,7 +1654,7 @@ GET /api/integrations/licenses/:id/sam
         <iframe id="tpl-prev-frame" title="HTML preview" sandbox
           style="width:100%;height:360px;border:1px solid var(--border,#e8e6f0);border-radius:8px;background:#fff"></iframe>
         <pre id="tpl-prev-textpane" class="mono" hidden
-          style="white-space:pre-wrap;font-size:12px;background:#f6f5fa;padding:12px;border-radius:8px;max-height:360px;overflow:auto;margin:0">${esc(bodyText)}</pre>`,
+          style="white-space:pre-wrap;font-size:12px;background:var(--surface-low);padding:12px;border-radius:8px;max-height:360px;overflow:auto;margin:0">${esc(bodyText)}</pre>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close') || 'Close')}</button>`,
       onMount(overlay) {
         const frame = $('#tpl-prev-frame', overlay);
@@ -1684,7 +1688,7 @@ GET /api/integrations/licenses/:id/sam
           },
         },
       });
-      toast('Email template saved', 'success');
+      toast(t('int.t.tplSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1696,7 +1700,7 @@ GET /api/integrations/licenses/:id/sam
         method: 'PUT',
         body: { reset: [key] },
       });
-      toast('Template reset to default', 'success');
+      toast(t('int.t.tplReset'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1711,7 +1715,7 @@ GET /api/integrations/licenses/:id/sam
       openModal({
         title: 'API key created',
         body: `<p>Copy now — it will not be shown again:</p>
-               <pre class="mono" style="word-break:break-all;padding:12px;background:#f6f5fa;border-radius:8px">${esc(data.apiKey)}</pre>`,
+               <pre class="mono" style="word-break:break-all;padding:12px;background:var(--surface-low);border-radius:8px">${esc(data.apiKey)}</pre>`,
         foot: '<button class="btn btn-primary" data-close>Done</button>',
       });
       Views.integrations(el);
@@ -1722,7 +1726,7 @@ GET /api/integrations/licenses/:id/sam
     btn.addEventListener('click', () => {
       confirmModal('Revoke this API key? It will stop working immediately.', async () => {
         await api('/integrations/api-keys/' + btn.dataset.keyRevoke, { method: 'DELETE' });
-        toast('Key revoked', 'success');
+        toast(t('int.t.keyRevoked'), 'success');
         Views.integrations(el);
       });
     });
@@ -1752,7 +1756,7 @@ GET /api/integrations/licenses/:id/sam
         active: $('[data-h=active]', row).checked,
       })).filter((w) => w.url);
       await api('/integrations/webhooks', { method: 'PUT', body: { webhooks } });
-      toast('Webhooks saved', 'success');
+      toast(t('int.t.hooksSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1774,7 +1778,7 @@ GET /api/integrations/licenses/:id/sam
           options: fieldType === 'select' ? optionsRaw : [],
         },
       });
-      toast('Field saved — it will show on the matching form', 'success');
+      toast(t('int.t.fieldSaved'), 'success');
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
   });
@@ -1792,7 +1796,7 @@ GET /api/integrations/licenses/:id/sam
       const [entity, key] = btn.dataset.cfDel.split(':');
       confirmModal(`Delete custom field “${key}”? Stored values for this field will be removed.`, async () => {
         await api(`/integrations/custom-fields/${entity}/${key}`, { method: 'DELETE' });
-        toast('Deleted', 'success');
+        toast(t('usr.act.deleted'), 'success');
         Views.integrations(el);
       });
     });

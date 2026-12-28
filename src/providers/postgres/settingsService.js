@@ -14,7 +14,7 @@ function normalizeCurrency(raw) {
   if (raw == null || raw === '') return null;
   const c = String(raw).trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(c)) {
-    throw HttpError.badRequest('currency must be a 3-letter ISO code (e.g. TRY, USD, EUR)');
+    throw HttpError.badRequest('currency must be a 3-letter ISO code (e.g. TRY, USD, EUR)', { code: 'currency_invalid' });
   }
   return c;
 }
@@ -30,7 +30,7 @@ function normalizeAssetTagPrefix(raw, { allowEmpty = false } = {}) {
   }
   const p = String(raw).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (p.length < 1 || p.length > 12) {
-    throw HttpError.badRequest('assetTagPrefix must be 1–12 letters or digits (e.g. IT, ACME)');
+    throw HttpError.badRequest('assetTagPrefix must be 1–12 letters or digits (e.g. IT, ACME)', { code: 'tag_prefix_invalid' });
   }
   return p;
 }
@@ -91,7 +91,7 @@ function sanitizeTemplate(tpl, { requireName = false } = {}) {
     }
     out.design = d;
   }
-  if (requireName && !out.name) throw HttpError.badRequest('Template name is required');
+  if (requireName && !out.name) throw HttpError.badRequest('Template name is required', { code: 'name_required', max: 60 });
   return out;
 }
 
@@ -200,9 +200,9 @@ async function completeSetup(setupToken, fields, adminFn) {
     companyName, companyLogo, companyAddress, language, handoverTemplates, defaultTemplateId,
     assetTagPrefix,
   } = fields || {};
-  if (!companyName) throw HttpError.badRequest('companyName is required');
+  if (!companyName) throw HttpError.badRequest('companyName is required', { code: 'company_name_required', max: 80 });
   if (companyAddress !== undefined && companyAddress !== null && String(companyAddress).length > 200) {
-    throw HttpError.badRequest('companyAddress too long (max 200 chars)');
+    throw HttpError.badRequest('companyAddress too long (max 200 chars)', { code: 'address_long', max: 200 });
   }
   const addressClean = String(companyAddress ?? '').trim().slice(0, 200);
   const tagPrefixClean = normalizeAssetTagPrefix(
@@ -402,10 +402,10 @@ async function saveSettings({
     ? normalizeAssetTagPrefix(assetTagPrefix)
     : undefined;
   if (companyName !== undefined && (!companyName || companyName.length > 80)) {
-    throw HttpError.badRequest('companyName is required (max 80 chars)');
+    throw HttpError.badRequest('companyName is required (max 80 chars)', { code: 'company_name_required', max: 80 });
   }
   if (companyAddress !== undefined && companyAddress !== null && String(companyAddress).length > 200) {
-    throw HttpError.badRequest('companyAddress too long (max 200 chars)');
+    throw HttpError.badRequest('companyAddress too long (max 200 chars)', { code: 'address_long', max: 200 });
   }
   if (handoverTerms !== undefined && handoverTerms !== null && handoverTerms.length > 8000) {
     throw HttpError.badRequest('handoverTerms too long (max 8000 chars)');

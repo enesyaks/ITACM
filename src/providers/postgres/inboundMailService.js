@@ -216,7 +216,11 @@ async function saveConfig(input = {}) {
   // Password auth needs a host; OAuth2 defaults the host to the provider's, so a
   // host is optional there and validated fields are the tenant/client instead.
   if (input.enabled && authMethod === 'password' && !host) {
-    throw HttpError.badRequest('IMAP host is required to enable email-to-ticket');
+    throw HttpError.badRequest('IMAP host is required to enable email-to-ticket', { code: 'server_required' });
+  }
+  // An empty form with nothing stored is a mistake; emptying a stored one turns it off.
+  if (authMethod === 'password' && !host && !cur.host && !cur.enabled && (cur.authMethod || 'password') === 'password') {
+    throw HttpError.badRequest('IMAP host is required', { code: 'server_required' });
   }
   if (host) await assertImapHostSafe(host);
   // Keep the existing secrets when their field is left blank/masked.
@@ -227,7 +231,7 @@ async function saveConfig(input = {}) {
     const tenant = String(input.oauthTenant || '').trim();
     const clientId = String(input.oauthClientId || '').trim();
     if (!tenant || !clientId || !nextOauthSecret) {
-      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret');
+      throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret', { code: 'oauth_fields' });
     }
   }
   const stored = {
@@ -358,11 +362,11 @@ async function resolveProbeConfig(overrides = {}) {
     };
     if (cfg.host) await assertImapHostSafe(cfg.host);
     if (!cfg.oauthTenant || !cfg.oauthClientId || !cfg.oauthClientSecret) {
-      throw HttpError.badRequest('Save the Microsoft OAuth2 tenant, client ID and secret before testing');
+      throw HttpError.badRequest('Save the Microsoft OAuth2 tenant, client ID and secret before testing', { code: 'oauth_fields' });
     }
   } else {
     const host = o.host != null ? String(o.host).trim() : stored.host;
-    if (!host) throw HttpError.badRequest('Enter IMAP host first');
+    if (!host) throw HttpError.badRequest('Enter IMAP host first', { code: 'server_required' });
     await assertImapHostSafe(host);
     // The stored (decrypted) password is reused ONLY when the destination is
     // unchanged. Point the test at a different host or account and you must supply
@@ -372,7 +376,7 @@ async function resolveProbeConfig(overrides = {}) {
     let pass;
     if (!isBlankOrMasked(o.pass)) pass = String(o.pass);
     else if (sameTarget) pass = stored.pass;
-    else throw HttpError.badRequest('Enter the IMAP password to test a different host or account');
+    else throw HttpError.badRequest('Enter the IMAP password to test a different host or account', { code: 'secret_again' });
     cfg = {
       authMethod, host, user, folder, pass,
       port: clampPort(o.port != null ? o.port : stored.port),
@@ -425,7 +429,7 @@ async function listFolders(overrides = {}) {
       console.warn('[inbound-mail] folder list failed:', err.message, '|', probeTarget(cfg),
         err.responseText ? `| server said: ${err.responseText}` : '');
     }
-    throw HttpError.badRequest('Could not read the mailbox folder list');
+    throw HttpError.badRequest('Could not read the mailbox folder list', { code: 'imap_failed' });
   }
 }
 
@@ -456,7 +460,7 @@ async function testConnection(overrides = {}) {
       console.warn('[inbound-mail] test failed:', err.message, '|', probeTarget(cfg),
         err.responseText ? `| server said: ${err.responseText}` : '');
     }
-    throw HttpError.badRequest('IMAP connection failed');
+    throw HttpError.badRequest('IMAP connection failed', { code: 'imap_failed' });
   }
 }
 
@@ -856,7 +860,7 @@ async function release(messageId) {
     || (cfg.authMethod === 'oauth2_ms' && cfg.user)
     || (cfg.authMethod === 'password' && cfg.host && cfg.user)
   );
-  if (!configured) throw HttpError.badRequest('Email-to-ticket is not configured');
+  if (!configured) throw HttpError.badRequest('Email-to-ticket is not configured', { code: 'server_required' });
   await assertImapHostSafe(cfg.host);
   const { simpleParser } = require('mailparser');
   const client = await buildImapClient(cfg);

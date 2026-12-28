@@ -335,12 +335,19 @@ async function checkAnyPermission(user, checks) {
 // ====================================================================
 
 /**
+ * Members of a group. An account without a group works with the rights of its
+ * role, so it is counted under the system group that carries the role's name.
+ */
+const MEMBER_OF = `(u.permission_group_id = pg.id
+  OR (u.permission_group_id IS NULL AND pg.is_system AND pg.name = u.role))`;
+
+/**
  * Tüm izin gruplarını listele (sistem + özel).
  */
 async function listPermissionGroups() {
   const { rows } = await query(
     `SELECT pg.id, pg.name, pg.description, pg.is_system, pg.created_at,
-            (SELECT COUNT(*) FROM users u WHERE u.permission_group_id = pg.id) AS user_count
+            (SELECT COUNT(*) FROM users u WHERE ${MEMBER_OF}) AS user_count
      FROM permission_groups pg
      ORDER BY pg.is_system DESC, pg.name ASC`
   );
@@ -365,9 +372,10 @@ async function getPermissionGroup(groupId) {
   );
 
   const { rows: users } = await query(
-    `SELECT id AS uid, username, email, role
-     FROM users WHERE permission_group_id = $1
-     ORDER BY username`,
+    `SELECT u.id AS uid, u.username, u.email, u.role
+     FROM users u JOIN permission_groups pg ON pg.id = $1
+     WHERE ${MEMBER_OF}
+     ORDER BY u.username`,
     [groupId]
   );
 
@@ -379,8 +387,8 @@ async function getPermissionGroup(groupId) {
  */
 async function createPermissionGroup({ name, description }, actor) {
   const nm = String(name || '').trim().slice(0, 80);
-  if (!nm) throw HttpError.badRequest('Group name is required (max 80 chars)');
-  if (nm.length < 2) throw HttpError.badRequest('Group name must be at least 2 characters');
+  if (!nm) throw HttpError.badRequest('Group name is required (max 80 chars)', { code: 'name_required', max: 80 });
+  if (nm.length < 2) throw HttpError.badRequest('Group name must be at least 2 characters', { code: 'name_short', min: 2 });
 
   const desc = String(description || '').trim().slice(0, 500);
 
@@ -393,7 +401,7 @@ async function createPermissionGroup({ name, description }, actor) {
     );
     return rows[0];
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`Permission group "${nm}" already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`Permission group "${nm}" already exists`, { code: 'name_exists', value: nm });
     throw err;
   }
 }
@@ -406,7 +414,7 @@ async function updatePermissionGroup(groupId, { name, description }, actor) {
   if (!existing) throw HttpError.notFound('Permission group not found');
 
   if (existing.is_system && name && name !== existing.name) {
-    throw HttpError.badRequest('Cannot rename system permission groups');
+    throw HttpError.badRequest('Cannot rename system permission groups', { code: 'group_system' });
   }
 
   const nm = name ? String(name).trim().slice(0, 80) : existing.name;
@@ -428,7 +436,7 @@ async function updatePermissionGroup(groupId, { name, description }, actor) {
  */
 async function deletePermissionGroup(groupId, actor) {
   if (isSystemGroup(groupId)) {
-    throw HttpError.badRequest('Cannot delete system permission groups');
+    throw HttpError.badRequest('Cannot delete system permission groups', { code: 'group_system' });
   }
 
   // Deleting a group hands its members the defaults of their role, so it lifts

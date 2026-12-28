@@ -20,7 +20,8 @@
     "receiptReminder": "Receipt confirmation reminder",
     "licenses": "License verification",
     "teamInfo": "Check whether your team members use their assigned licenses.",
-    "myInfo": "Check which assigned licenses you still need."
+    "myInfo": "Check which assigned licenses you still need.",
+    "teamCheck": "Check the devices and mobile lines of your team members. Mark any that are missing, damaged or not in your team."
   },
   "tr": {
     "hello": "Merhaba",
@@ -43,7 +44,8 @@
     "receiptReminder": "Teslim onayı hatırlatması",
     "licenses": "Lisans doğrulama",
     "teamInfo": "Ekibinizdeki çalışanların kendilerine atanan lisansları kullanıp kullanmadığını doğrulayın.",
-    "myInfo": "Size atanan lisanslardan hangilerine hâlâ ihtiyaç duyduğunuzu belirtin."
+    "myInfo": "Size atanan lisanslardan hangilerine hâlâ ihtiyaç duyduğunuzu belirtin.",
+    "teamCheck": "Ekibinizdeki çalışanların cihaz ve hatlarını kontrol edin. Kayıp, hasarlı veya ekibinizde olmayanları belirtin."
   },
   "de": {
     "hello": "Hallo",
@@ -66,7 +68,8 @@
     "receiptReminder": "Erinnerung zur Empfangsbestätigung",
     "licenses": "Lizenzprüfung",
     "teamInfo": "Prüfen Sie, ob Ihr Team zugewiesene Lizenzen nutzt.",
-    "myInfo": "Prüfen Sie, welche Lizenzen Sie noch benötigen."
+    "myInfo": "Prüfen Sie, welche Lizenzen Sie noch benötigen.",
+    "teamCheck": "Prüfen Sie die Geräte und Mobilfunkanschlüsse Ihres Teams. Melden Sie, was fehlt, beschädigt ist oder nicht zu Ihrem Team gehört."
   },
   "fr": {
     "hello": "Bonjour",
@@ -89,7 +92,8 @@
     "receiptReminder": "Rappel de réception",
     "licenses": "Vérification des licences",
     "teamInfo": "Vérifiez si votre équipe utilise ses licences.",
-    "myInfo": "Indiquez les licences encore nécessaires."
+    "myInfo": "Indiquez les licences encore nécessaires.",
+    "teamCheck": "Vérifiez le matériel et les lignes mobiles de votre équipe. Signalez ce qui manque, est endommagé ou ne relève pas de votre équipe."
   },
   "es": {
     "hello": "Hola",
@@ -112,7 +116,8 @@
     "receiptReminder": "Recordatorio de recepción",
     "licenses": "Verificación de licencias",
     "teamInfo": "Confirme si su equipo usa las licencias asignadas.",
-    "myInfo": "Indique qué licencias aún necesita."
+    "myInfo": "Indique qué licencias aún necesita.",
+    "teamCheck": "Revise los dispositivos y líneas móviles de su equipo. Indique lo que falta, está dañado o no pertenece a su equipo."
   },
   "it": {
     "hello": "Ciao",
@@ -135,7 +140,8 @@
     "receiptReminder": "Promemoria di ricezione",
     "licenses": "Verifica licenze",
     "teamInfo": "Verifica se il team usa le licenze assegnate.",
-    "myInfo": "Indica quali licenze ti servono ancora."
+    "myInfo": "Indica quali licenze ti servono ancora.",
+    "teamCheck": "Verifica i dispositivi e le linee mobili del tuo team. Segnala ciò che manca, è danneggiato o non appartiene al team."
   },
   "pt": {
     "hello": "Olá",
@@ -158,7 +164,8 @@
     "receiptReminder": "Lembrete de recebimento",
     "licenses": "Verificação de licenças",
     "teamInfo": "Confirme se a equipe usa as licenças atribuídas.",
-    "myInfo": "Informe quais licenças ainda precisa."
+    "myInfo": "Informe quais licenças ainda precisa.",
+    "teamCheck": "Confira os equipamentos e linhas móveis da sua equipe. Informe o que está ausente, danificado ou não é da sua equipe."
   },
   "nl": {
     "hello": "Hallo",
@@ -181,7 +188,8 @@
     "receiptReminder": "Herinnering ontvangstbevestiging",
     "licenses": "Licentiecontrole",
     "teamInfo": "Controleer of uw team de licenties gebruikt.",
-    "myInfo": "Geef aan welke licenties u nog nodig hebt."
+    "myInfo": "Geef aan welke licenties u nog nodig hebt.",
+    "teamCheck": "Controleer de apparaten en mobiele lijnen van uw team. Meld wat ontbreekt, beschadigd is of niet bij uw team hoort."
   },
   "pl": {
     "hello": "Dzień dobry",
@@ -204,7 +212,8 @@
     "receiptReminder": "Przypomnienie o odbiorze",
     "licenses": "Weryfikacja licencji",
     "teamInfo": "Sprawdź, czy zespół używa przypisanych licencji.",
-    "myInfo": "Wskaż nadal potrzebne licencje."
+    "myInfo": "Wskaż nadal potrzebne licencje.",
+    "teamCheck": "Sprawdź sprzęt i numery komórkowe swojego zespołu. Zgłoś braki, uszkodzenia oraz pozycje spoza zespołu."
   },
   "ru": {
     "hello": "Здравствуйте",
@@ -227,7 +236,8 @@
     "receiptReminder": "Напоминание о получении",
     "licenses": "Проверка лицензий",
     "teamInfo": "Проверьте, использует ли команда назначенные лицензии.",
-    "myInfo": "Укажите, какие лицензии вам ещё нужны."
+    "myInfo": "Укажите, какие лицензии вам ещё нужны.",
+    "teamCheck": "Проверьте устройства и мобильные номера вашей команды. Укажите пропажи, повреждения и то, что не относится к вашей команде."
   },
   "ar": {
     "hello": "مرحبًا",
@@ -250,7 +260,8 @@
     "receiptReminder": "تذكير بتأكيد الاستلام",
     "licenses": "التحقق من التراخيص",
     "teamInfo": "تحقق من استخدام فريقك للتراخيص المعينة.",
-    "myInfo": "حدد التراخيص التي ما زلت تحتاج إليها."
+    "myInfo": "حدد التراخيص التي ما زلت تحتاج إليها.",
+    "teamCheck": "تحقق من أجهزة فريقك وخطوطه وأبلغ عن أي مفقود أو تالف أو ما لا يخص فريقك."
   },
   "ja": {
     "hello": "こんにちは",
@@ -273,6 +284,7 @@
     "receiptReminder": "受領確認のお願い",
     "licenses": "ライセンス確認",
     "teamInfo": "チームが割り当てられたライセンスを利用しているか確認してください。",
-    "myInfo": "引き続き必要なライセンスを確認してください。"
+    "myInfo": "引き続き必要なライセンスを確認してください。",
+    "teamCheck": "チームの機器と携帯回線を確認し、紛失、破損、チーム外のものを報告してください。"
   }
 }

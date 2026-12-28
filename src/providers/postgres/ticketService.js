@@ -1639,7 +1639,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
       if (patch.status !== cur.status) {
         const allowed = workflow.transitions[cur.status] || [];
         if (!allowed.includes(patch.status)) {
-          throw HttpError.badRequest(`Cannot move a ticket from "${cur.status}" to "${patch.status}"`);
+          throw HttpError.badRequest(`Cannot move a ticket from "${cur.status}" to "${patch.status}"`, { code: 'status_move', entity: 'ticket', from: cur.status, to: patch.status });
         }
         // Before a ticket can be resolved or closed it must be classified and
         // owned: impact, category and an assignee are all required (cancelling

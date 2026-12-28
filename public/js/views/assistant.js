@@ -885,14 +885,7 @@
         window.dispatchEvent(new Event('itacm:logout'));
         throw new Error('Session expired');
       }
-      if (!res.ok) {
-        let msg = 'AI request failed';
-        try {
-          const j = await res.json();
-          msg = j.error || msg;
-        } catch { /* ignore */ }
-        throw new Error(msg);
-      }
+      if (!res.ok) throw new Error(await refusalText(res));
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -952,7 +945,7 @@
         }
         if (event === 'error') {
           clearTyping();
-          bubble.innerHTML = `<span class="ai-err"><span class="ms ms-sm">error_outline</span> ${esc(data.error || t('ai.error'))}</span>`;
+          bubble.innerHTML = `<span class="ai-err"><span class="ms ms-sm">error_outline</span> ${esc(serverText(data.error, data.details) || t('ai.error'))}</span>`;
         }
         scrollThread();
       };

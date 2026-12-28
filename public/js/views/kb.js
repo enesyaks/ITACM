@@ -56,7 +56,7 @@ Views.kb = async function (el) {
       <td><div class="cell-title">${esc(a.title)}</div>${a.category ? `<div class="cell-sub">${esc(a.category)}</div>` : ''}</td>
       <td>${a.published ? '<span class="pill pill-emerald">' + esc(t('kb.published')) + '</span>' : '<span class="pill pill-slate">' + esc(t('kb.draft')) + '</span>'}</td>
       <td class="cell-sub">${esc(String(a.views || 0))}</td>
-      <td class="cell-sub tk-date">${esc(String(a.updatedAt || '').slice(0, 10))}</td>
+      <td class="cell-sub tk-date">${esc(deskTime(a.updatedAt,false))}</td>
     </tr>`;
 
   /* On a phone the four-column table stacks into a label/value dump that buries
@@ -148,17 +148,18 @@ Views.kb = async function (el) {
       onMount(ov) {
         $('#kb-e-save', ov).addEventListener('click', async () => {
           const body = { title: $('#kb-e-title', ov).value.trim(), category: $('#kb-e-cat', ov).value.trim(), body: $('#kb-e-body', ov).value.trim(), published: $('#kb-e-pub', ov).checked };
+          if (!body.title) return toast(t('common.titleRequired'), 'error');
           try {
             if (a) await api('/kb/' + encodeURIComponent(a.id), { method: 'PATCH', body });
             else await api('/kb', { method: 'POST', body });
-            closeModal(); toast(t('tk.saved'), 'success'); refresh();
+            closeModal(); toast(t('kb.saved'), 'success'); refresh();
           } catch (err) { toast(err.message, 'error'); }
         });
         $('#kb-e-del', ov)?.addEventListener('click', async () => {
           confirmModal(t('kb.deleteConfirm'), async () => {
             await api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' });
             closeModal();
-            toast(t('tk.saved'),'success');
+            toast(t('kb.deleted'),'success');
             refresh();
           });
         });

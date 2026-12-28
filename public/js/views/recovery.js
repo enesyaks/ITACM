@@ -70,7 +70,7 @@ function mountRecovery(host,owner,size,date){
             try{
               const response=await fetch('/api/storage/backup/package',{method:'POST',headers:{
                 Authorization:'Bearer '+Auth.token,'Content-Type':'application/json'},body:JSON.stringify({name,digest,revision})});
-              if(!response.ok)throw new Error((await response.json().catch(()=>({}))).error);
+              if(!response.ok)throw new Error(await refusalText(response));
               const url=URL.createObjectURL(await response.blob());
               const a=document.createElement('a');a.href=url;a.download=name.replace('.sql.gz','.tar.gz');
               document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);

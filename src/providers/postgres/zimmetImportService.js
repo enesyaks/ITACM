@@ -94,19 +94,20 @@ const OCR_TRUST_MIN = 75;
  * removed, a damaged one needs re-exporting, and no amount of OCR configuration
  * helps either.
  */
-function readFailReason(err) {
+/** Why a file could not be read: the sentence, and a code the screen translates. */
+function readFailure(err) {
   const name = (err && err.name) || '';
   const msg = String((err && err.message) || '').replace(/\s+/g, ' ').trim();
   // pdf-lib refuses an encrypted document outright; pdfjs raises its own
   // exception for one that also carries a user password. Both mean the same
   // thing to whoever is holding the file.
   if (name === 'PasswordException' || /is encrypted/i.test(msg)) {
-    return 'This PDF is password-protected — remove the protection and upload it again';
+    return { reason: 'This PDF is password-protected — remove the protection and upload it again', code: 'pdf_locked' };
   }
   if (name === 'InvalidPDFException') {
-    return 'This file is not a readable PDF — it may be damaged; try re-exporting it';
+    return { reason: 'This file is not a readable PDF — it may be damaged; try re-exporting it', code: 'pdf_damaged' };
   }
-  return msg ? `Could not read PDF: ${msg.slice(0, 160)}` : 'Could not read PDF';
+  return { reason: msg ? `Could not read PDF: ${msg.slice(0, 160)}` : 'Could not read PDF', code: 'pdf_damaged' };
 }
 
 function capByOcr(match, ocrConfidence) {
@@ -125,11 +126,11 @@ function pickName(formText, emps) {
  * @param {object} user
  */
 async function analyze(files, user) {
-  if (!files || !files.length) throw HttpError.badRequest('No PDF files provided');
-  if (files.length > MAX_FILES) throw HttpError.badRequest(`Too many files (max ${MAX_FILES})`);
+  if (!files || !files.length) throw HttpError.badRequest('No PDF files provided', { code: 'files_none' });
+  if (files.length > MAX_FILES) throw HttpError.badRequest(`Too many files (max ${MAX_FILES})`, { code: 'files_many', max: MAX_FILES });
   const total = files.reduce((sum, f) => sum + f.buffer.length, 0);
   if (total > MAX_TOTAL_BYTES) {
-    throw HttpError.badRequest(`Upload is too large (max ${Math.round(MAX_TOTAL_BYTES / 1024 / 1024)}MB per batch)`);
+    throw HttpError.badRequest(`Upload is too large (max ${Math.round(MAX_TOTAL_BYTES / 1024 / 1024)}MB per batch)`, { code: 'upload_large', max: Math.round(MAX_TOTAL_BYTES / 1024 / 1024) });
   }
   const { list: emps, departments } = await roster(user);
 
@@ -159,11 +160,11 @@ async function analyze(files, user) {
     catch (e) {
       // This is the FIRST reader to touch the file and the one most uploads
       // fail at, so it needs the same named reasons as the text pass below.
-      failures.push({ filename: f.filename, reason: readFailReason(e) });
+      failures.push({ filename: f.filename, ...readFailure(e) });
       continue;
     }
     if (pages > MAX_PAGES_PER_FILE) {
-      failures.push({ filename: f.filename, reason: `Too many pages (${pages}, max ${MAX_PAGES_PER_FILE})` });
+      failures.push({ filename: f.filename, reason: `Too many pages (${pages}, max ${MAX_PAGES_PER_FILE})`, code: 'pdf_pages', max: MAX_PAGES_PER_FILE });
       continue;
     }
 
@@ -173,7 +174,7 @@ async function analyze(files, user) {
       // Name the reason. "Could not read PDF" sent people looking at OCR
       // settings for a file that was simply password-protected — the two need
       // opposite fixes, and only the reader knows which it was.
-      failures.push({ filename: f.filename, reason: readFailReason(e) });
+      failures.push({ filename: f.filename, ...readFailure(e) });
       continue;
     }
     let texts = info.pages.map((p) => p.text);
@@ -195,10 +196,10 @@ async function analyze(files, user) {
         if (r.truncated) ocrTruncated = true;
         readable = texts.some((t) => t.length > 8);
         viaOcr = readable;
-        if (!readable) failures.push({ filename: f.filename, reason: 'OCR found no text on this scan' });
+        if (!readable) failures.push({ filename: f.filename, reason: 'OCR found no text on this scan', code: 'pdf_no_text' });
       } catch (e) {
         // A failed scan is not a failed batch — the reviewer assigns it by hand.
-        failures.push({ filename: f.filename, reason: `OCR failed: ${e.message}` });
+        failures.push({ filename: f.filename, reason: `OCR failed: ${e.message}`, code: 'pdf_no_text' });
       }
     } else if (!info.hasText && ocrStatus.available) {
       ocrTruncated = true; // budget already spent on earlier files
@@ -206,7 +207,7 @@ async function analyze(files, user) {
 
     const forms = detectForms(texts);
     if (staged.length + forms.length > MAX_FORMS) {
-      throw HttpError.badRequest(`Too many forms in this batch (max ${MAX_FORMS}) — split the upload`);
+      throw HttpError.badRequest(`Too many forms in this batch (max ${MAX_FORMS}) — split the upload`, { code: 'zimmet_forms_many', max: MAX_FORMS });
     }
     const buffers = await splitForms(f.buffer, forms);
     forms.forEach((form, i) => {
@@ -230,7 +231,7 @@ async function analyze(files, user) {
     // Also to the log: the reviewer sees this once, but "why did the import
     // refuse my file" is asked later, by someone reading logs.
     for (const f of failures) console.warn('[zimmet] rejected', f.filename, '-', f.reason);
-    throw HttpError.badRequest('No readable forms found in the upload', { failures });
+    throw HttpError.badRequest('No readable forms found in the upload', { code: 'zimmet_no_forms', failures });
   }
 
   // One transaction: a half-written batch would show the reviewer fewer forms
@@ -336,7 +337,7 @@ async function commit(batchId, assignments, user) {
     "UPDATE zimmet_import_batches SET status = 'committed' WHERE id = $1 AND status = 'pending' RETURNING id",
     [batchId]
   );
-  if (!claimed) throw HttpError.conflict('This batch was already processed');
+  if (!claimed) throw HttpError.conflict('This batch was already processed', { code: 'zimmet_done' });
 
   const { departments } = await roster(user);
   const override = new Map((assignments || [])

@@ -208,7 +208,7 @@ function entraPanel(root, initial) {
       if (['link', 'review', 'ignore', 'restore', 'unlink'].includes(key)) {
         const p = ['link', 'ignore'].includes(key) ? issues[i] : people[i];
         if (
-          !confirm(
+          !await askConfirm(
             button.textContent.replace(button.querySelector('.ms').textContent, '').trim() +
               ' · ' +
               p.email +
@@ -238,7 +238,7 @@ function entraPanel(root, initial) {
       }
       if (
         key === 'sync' &&
-        !confirm(t('int.ldap.syncNow') + '?  +' + last.created + ' / −' + last.disabled)
+        !await askConfirm(t('int.ldap.syncNow') + '?  +' + last.created + ' / −' + last.disabled)
       ) {
         message('');
         return;

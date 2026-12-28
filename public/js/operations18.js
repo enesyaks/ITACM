@@ -37,7 +37,7 @@ function openSaleForm(x,info,done){
         if(f.inert||btn.disabled)return;
         const {saleMode,price,currency,...sale}=Object.fromEntries(new FormData(f));
         if(!sale.buyer.trim())return toast(t('hw.saleBuyer'),'error');
-        if(saleMode==='direct'&&!confirm(`${t('v18.direct')} · ${x.assetTag} → ${sale.buyer} · ${price} ${currency}?`))return;
+        if(saleMode==='direct'&&!await askConfirm(`${x.assetTag} → ${sale.buyer} · ${fmtMoney(price,currency)}`,{title:t('v18.direct'),okText:t('v18.direct')}))return;
         btn.disabled=f.inert=true;
         try{
           const r=await api('/assets/'+x.id,{method:'PUT',body:{status:'Sold',saleMode,saleSnapshot:{status:info.status,holder:info.holder},sale:{...sale,price:`${Number(price).toFixed(2)} ${currency}`}}});
@@ -56,7 +56,7 @@ async function account18(host){
       <div data-push></div>${sessions.map(r=>`<div class="line18"><div><b>${esc(r.ip||'—')}</b> · ${esc(fmtDateTime(r.timestamp))}
         <small>${esc(r.agent||'—')}</small></div>${r.current?`<span class="pill pill-emerald">${ui18('current')}</span>`:`<button class="btn btn-outline" data-end="${esc(r.id)}">${ui18('end')}</button>`}</div>`).join('')}`;
     host.querySelectorAll('[data-end]').forEach(b=>b.onclick=async()=>{
-      if(!confirm(t('v18.end')+'?'))return;
+      if(!await askConfirm(b.parentElement.querySelector('b').textContent,{title:t('v18.end'),okText:t('v18.end'),danger:true}))return;
       b.disabled=true;
       try{await api(path,{method:'POST',body:{action:'revoke',id:b.dataset.end}});await account18(host);}
       catch(e){toast(e.message,'error');b.disabled=false;}
@@ -112,7 +112,7 @@ function schedules18(el){
   };
   section.onclick=async e=>{
     const id=e.target.dataset.del;
-    if(id&&confirm(t('common.delete')+'?'))try{await api(path+'/'+id,{method:'DELETE'});await load();}catch(err){toast(err.message,'error');}
+    if(id&&await askConfirm(t('common.delete')+'?',{okText:t('common.delete'),danger:true}))try{await api(path+'/'+id,{method:'DELETE'});await load();}catch(err){toast(err.message,'error');}
   };
 }
 function workload18(el){

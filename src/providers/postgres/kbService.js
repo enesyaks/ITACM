@@ -48,7 +48,7 @@ async function getArticle(id, { publishedOnly = false, countView = false } = {})
 
 async function createArticle(body, authorName) {
   const title = String((body && body.title) || '').trim().slice(0, 300);
-  if (!title) throw HttpError.badRequest('A title is required');
+  if (!title) throw HttpError.badRequest('A title is required', { code: 'title_required' });
   const { rows } = await query(
     `INSERT INTO kb_articles (title, body, category, published, author_name)
      VALUES ($1,$2,$3,$4,$5) RETURNING id`,
@@ -65,7 +65,7 @@ async function updateArticle(id, body) {
   const sets = [];
   const vals = [];
   const set = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
-  if (body.title !== undefined) { const tt = String(body.title).trim().slice(0, 300); if (!tt) throw HttpError.badRequest('A title is required'); set('title', tt); }
+  if (body.title !== undefined) { const tt = String(body.title).trim().slice(0, 300); if (!tt) throw HttpError.badRequest('A title is required', { code: 'title_required' }); set('title', tt); }
   if (body.body !== undefined) set('body', body.body ? String(body.body).trim().slice(0, 40000) : null);
   if (body.category !== undefined) set('category', body.category ? String(body.category).trim().slice(0, 120) : null);
   if (body.published !== undefined) set('published', !!body.published);

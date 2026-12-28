@@ -57,7 +57,7 @@ async function listEmployees({ status, department, search, companyId, sort, orde
     } else {
       const real = ids.filter((id) => isUuid(id));
       if (!real.length) {
-        return { items: [], total: 0, summary: { withAssets: 0, inactive: 0, active: 0 } };
+        return { items: [], total: 0, summary: { withAssets: 0, inactive: 0, inactiveWithAssets: 0, active: 0 } };
       }
       params.push(real);
       where.push(`company_id = ANY($${params.length}::uuid[])`);
@@ -92,7 +92,8 @@ async function listEmployees({ status, department, search, companyId, sort, orde
   const summaryRes = await query(
     `SELECT
        COUNT(*) FILTER (WHERE active_asset_count > 0)::int AS with_assets,
-       COUNT(*) FILTER (WHERE status = 'Inactive')::int AS inactive
+       COUNT(*) FILTER (WHERE status = 'Inactive')::int AS inactive,
+       COUNT(*) FILTER (WHERE status = 'Inactive' AND active_asset_count > 0)::int AS inactive_with_assets
      FROM employees ${whereSql}`,
     params.slice(0, params.length - 2)
   );
@@ -104,6 +105,7 @@ async function listEmployees({ status, department, search, companyId, sort, orde
     summary: {
       withAssets: summary.with_assets,
       inactive: summary.inactive,
+      inactiveWithAssets: summary.inactive_with_assets,
       active: totalRes.rows[0].n - summary.inactive,
     },
   };
@@ -165,7 +167,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
   if (!fullName || !email) throw HttpError.badRequest('fullName and email are required');
   if (!STATUSES.includes(status)) throw HttpError.badRequest('status must be Active or Inactive');
   const normEmail = String(email).trim().toLowerCase();
-  if (!EMAIL_RE.test(normEmail)) throw HttpError.badRequest(`Invalid email "${email}"`);
+  if (!EMAIL_RE.test(normEmail)) throw HttpError.badRequest(`Invalid email "${email}"`, { code: 'email_invalid', value: email });
   let start = null;
   if (startDate != null && startDate !== '') {
     start = String(startDate).slice(0, 10);
@@ -196,7 +198,7 @@ async function createEmployee({ fullName, email, department, title, status = 'Ac
     );
     return mapRow(rows[0]);
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`An employee with email ${email} already exists`, { code: 'employee_exists', value: email });
     throw err;
   }
 }
@@ -296,7 +298,7 @@ async function updateEmployee(id, body) {
   if (data.email !== undefined) {
     data.email = String(data.email).trim().toLowerCase();
     if (!EMAIL_RE.test(data.email)) {
-      throw HttpError.badRequest(`Invalid email "${data.email}"`);
+      throw HttpError.badRequest(`Invalid email "${data.email}"`, { code: 'email_invalid', value: data.email });
     }
   }
   if (data.start_date !== undefined) {

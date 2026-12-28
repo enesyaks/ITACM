@@ -79,7 +79,12 @@
 #sound-request strong {flex:1 1 220px;}
 #sound-request>.ms {color:var(--primary);}
 .history-receipt .mono {min-width:0;white-space:normal;}
-@media(max-width:580px){#sound-request {margin:8px 12px 0;padding:12px;}#sound-request button {flex:1 1 auto;min-height:42px;}}
+#sound-request .btn {justify-content:center;}
+@media(max-width:580px){
+  #sound-request {margin:8px 12px 0;padding:6px 10px;gap:6px;font-size:13px;}
+  #sound-request strong {flex:1 1 130px;font-weight:600;line-height:1.3;}
+  #sound-request .btn {min-height:40px;padding:6px 10px;font-size:12.5px;}
+}
 
 /* License campaigns and individual reviews */
 .seat-center { display:grid; gap:16px; min-width:0; }
@@ -131,3 +136,14 @@
 @media(max-width:600px) {
   .seat-preview span { width:100%; justify-content:space-between; }
 }
+
+/* Devices and lines without a reviewer, listed before launch */
+.vf-unrouted { margin-top:10px; border:1px solid var(--outline-variant); border-radius:14px; padding:12px 14px; font-size:13px; color:var(--on-surface); }
+.vf-unrouted summary { cursor:pointer; font-weight:700; }
+.vf-unrouted ul { list-style:none; margin:10px 0 0; padding:0; max-height:200px; overflow:auto; }
+.vf-unrouted li { display:flex; gap:8px; padding:8px 0; border-top:1px solid var(--outline-variant); overflow-wrap:anywhere; }
+.vf-unrouted li>span:last-child { min-width:0; }
+.vf-unrouted small { display:block; color:var(--on-surface-variant); }
+.vf small .ms,.seat-caption .ms { font-size:16px; vertical-align:-3px; }
+.seat-check strong .ms { font-size:19px; vertical-align:-4px; }
+@media(max-width:600px) { .vf-team { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); } }

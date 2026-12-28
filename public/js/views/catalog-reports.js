@@ -289,7 +289,7 @@ Views.catalog = async function (el) {
     $('#cat-import', el)?.addEventListener('click', async () => {
       try {
         const r = await api('/catalog/import', { method: 'POST' });
-        toast(`${r.imported} brand/model entries imported from inventory`, 'success');
+        toast(t('cat.imported').replace('{n}', r.imported), 'success');
         Views.catalog(el);
       } catch (err) { toast(err.message, 'error'); }
     });
@@ -495,35 +495,35 @@ Views.catalog = async function (el) {
 
   if (canCreate) {
     $('#dept-add', el).addEventListener('click', () => formModal({
-      title: 'Add department',
-      fields: [{ name: 'name', label: 'Department name *', required: true, full: true, placeholder: 'e.g. Muhasebe' }],
-      submitLabel: 'Add department',
+      title: 'ws.newDept',
+      fields: [{ name: 'name', label: 'cat.fDeptName', required: true, full: true, placeholder: t('common.eg').replace('{x}', 'IT') }],
+      submitLabel: 'ws.newDept',
       async onSubmit(d2) {
         const r = await api('/catalog/departments', { method: 'POST', body: { name: d2.name } });
         AppConfig.departments = r;
-        toast(`Department "${d2.name}" added`, 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
     $('#pcat-add', el)?.addEventListener('click', () => formModal({
-      title: 'Add provider category',
-      fields: [{ name: 'name', label: 'Category *', required: true, full: true, placeholder: 'e.g. Colocation' }],
-      submitLabel: 'Add category',
+      title: 'cat.addProviderCat',
+      fields: [{ name: 'name', label: 'cat.fCategoryReq', required: true, full: true, placeholder: t('common.eg').replace('{x}', 'Colocation') }],
+      submitLabel: 'tk.catAdd',
       async onSubmit(d2) {
         const r = await api('/catalog/provider-categories', { method: 'POST', body: { name: d2.name } });
         AppConfig.providerCategories = r;
-        toast(`Provider category "${d2.name}" added`, 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
     $('#ccat-add', el)?.addEventListener('click', () => formModal({
-      title: 'Add contract category',
-      fields: [{ name: 'name', label: 'Category *', required: true, full: true, placeholder: 'e.g. Training' }],
-      submitLabel: 'Add category',
+      title: 'cat.addContractCat',
+      fields: [{ name: 'name', label: 'cat.fCategoryReq', required: true, full: true, placeholder: t('common.eg').replace('{x}', 'SaaS') }],
+      submitLabel: 'tk.catAdd',
       async onSubmit(d2) {
         const r = await api('/catalog/contract-categories', { method: 'POST', body: { name: d2.name } });
         AppConfig.contractCategories = r;
-        toast(`Contract category "${d2.name}" added`, 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -531,13 +531,13 @@ Views.catalog = async function (el) {
 
   if (canCreate) {
     $('#loc-add', el).addEventListener('click', () => formModal({
-      title: 'Add office location',
-      fields: [{ name: 'name', label: 'Location name *', required: true, full: true, placeholder: 'e.g. Ankara Branch' }],
-      submitLabel: 'Add location',
+      title: 'cat.addLocTitle',
+      fields: [{ name: 'name', label: 'cat.fLocName', required: true, full: true, placeholder: t('common.eg').replace('{x}', 'Ankara') }],
+      submitLabel: 'cat.addLoc',
       async onSubmit(d2) {
         const r = await api('/catalog/locations', { method: 'POST', body: { name: d2.name } });
         AppConfig.locations = r.locations;
-        toast(`Location "${d2.name}" added`, 'success');
+        toast(t('cat.itemAdded').replace('{name}', () => d2.name), 'success');
         Views.catalog(el);
       },
     }));
@@ -632,7 +632,7 @@ Views.catalog = async function (el) {
       } else if (b.dataset.setdef) {
         const r = await api('/catalog/locations/default', { method: 'PUT', body: { name: b.dataset.setdef } });
         AppConfig.defaultLocation = r.defaultLocation;
-        toast(`Default location set to ${b.dataset.setdef}`, 'success');
+        toast(t('cat.defaultSet').replace('{name}', () => b.dataset.setdef), 'success');
         Views.catalog(el);
       } else if (b.dataset.cleardef) {
         const r = await api('/catalog/locations/default', { method: 'PUT', body: { name: null } });
@@ -673,38 +673,38 @@ Views.catalog = async function (el) {
       } else if (b.dataset.delpcat) {
         const r = await api('/catalog/provider-categories/' + encodeURIComponent(b.dataset.delpcat), { method: 'DELETE' });
         AppConfig.providerCategories = r;
-        toast(`Provider category "${b.dataset.delpcat}" removed`, 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delpcat), 'success');
         Views.catalog(el);
       } else if (b.dataset.delccat) {
         const r = await api('/catalog/contract-categories/' + encodeURIComponent(b.dataset.delccat), { method: 'DELETE' });
         AppConfig.contractCategories = r;
-        toast(`Contract category "${b.dataset.delccat}" removed`, 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delccat), 'success');
         Views.catalog(el);
       } else if (b.dataset.addspec) {
         const type = b.dataset.addspec;
         formModal({
-          title: `Add ${type.toUpperCase()} option`,
-          fields: [{ name: 'value', label: `${type.toUpperCase()} value *`, required: true, full: true,
-            placeholder: type === 'cpu' ? 'e.g. Intel i7-1455U' : type === 'ram' ? 'e.g. 48GB' : 'e.g. 4TB SSD' }],
-          submitLabel: 'Add to list',
+          title: t('cat.addSpecTitle').replace('{type}', type.toUpperCase()),
+          fields: [{ name: 'value', label: t('cat.fSpecValue').replace('{type}', type.toUpperCase()), required: true, full: true,
+            placeholder: t('common.eg').replace('{x}', type === 'cpu' ? 'Intel i7-1455U' : type === 'ram' ? '48GB' : '4TB SSD') }],
+          submitLabel: 'cat.addToList',
           async onSubmit(d2) {
             const r = await api('/catalog/specs', { method: 'POST', body: { type, value: d2.value } });
             AppConfig.specOptions = r;
-            toast(`"${d2.value}" added to ${type.toUpperCase()} list`, 'success');
+            toast(t('cat.itemAdded').replace('{name}', () => d2.value), 'success');
             Views.catalog(el);
           },
         });
       } else if (b.dataset.delspec) {
         const r = await api(`/catalog/specs/${b.dataset.delspec}/${encodeURIComponent(b.dataset.val)}`, { method: 'DELETE' });
         AppConfig.specOptions = r;
-        toast('Spec option removed', 'success');
+        toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.val), 'success');
         Views.catalog(el);
       } else if (b.dataset.delloc) {
-        confirmModal(`Delete location "${b.dataset.delloc}"? Assets keep their stored location text.`, async () => {
+        confirmModal(t('cat.locDeleteConfirm').replace('{name}', () => b.dataset.delloc), async () => {
           const r = await api('/catalog/locations/' + encodeURIComponent(b.dataset.delloc), { method: 'DELETE' });
           AppConfig.locations = r.locations;
           AppConfig.defaultLocation = r.defaultLocation;
-          toast('Location deleted', 'success');
+          toast(t('cat.itemRemoved').replace('{name}', () => b.dataset.delloc), 'success');
           Views.catalog(el);
         });
       }
@@ -776,10 +776,10 @@ async function showMaintNotes(log, onDone) {
     onMount(overlay) {
       $('#mn-add-note', overlay)?.addEventListener('click', async () => {
         const note = $('#mn-new-note', overlay).value.trim();
-        if (!note) return toast('Write a note first', 'error');
+        if (!note) return toast(t('mnt.noteFirst'), 'error');
         try {
           const r = await api(`/maintenance/${log.id}/note`, { method: 'POST', body: { note } });
-          toast(`Note added to ${log.assetTag} — recorded in device history`, 'success');
+          toast(t('mnt.noteAdded').replace('{tag}', () => log.assetTag), 'success');
           log.progressNotes = [...notes, r.entry];
           showMaintNotes(log, onDone); // reopen with the new note visible
           if (onDone) onDone();
@@ -793,7 +793,7 @@ async function showMaintNotes(log, onDone) {
       upFile.addEventListener('change', async () => {
         const file = upFile.files[0];
         if (!file) return;
-        if (file.size > 8 * 1024 * 1024) { toast('File too large — max 8MB (PDF, PNG, JPEG, WebP)', 'error'); return; }
+        if (file.size > 8 * 1024 * 1024) { toast(t('doc.tooLarge'), 'error'); return; }
         upBtn.disabled = true;
         try {
           const base64 = await new Promise((res, rej) => {
@@ -802,7 +802,7 @@ async function showMaintNotes(log, onDone) {
           await api(`/maintenance/${log.id}/documents`, {
             method: 'POST', body: { filename: file.name, mime: file.type || 'application/pdf', base64 },
           });
-          toast(`"${file.name}" uploaded to ${log.assetTag}`, 'success');
+          toast(t('doc.uploadedTo').replace('{file}', () => file.name).replace('{name}', () => log.assetTag), 'success');
           showMaintNotes(log, onDone); // reopen with the document listed
           if (onDone) onDone();
         } catch (err) { toast(err.message, 'error'); upBtn.disabled = false; }
@@ -816,9 +816,9 @@ async function showMaintNotes(log, onDone) {
       overlay.querySelectorAll('[data-mdoc-dl]').forEach((b) =>
         b.addEventListener('click', () => downloadAuthed(`/api/maintenance/documents/${b.dataset.mdocDl}/download`)));
       overlay.querySelectorAll('[data-mdoc-del]').forEach((b) => b.addEventListener('click', () => {
-        confirmModal('Delete this repair document permanently?', async () => {
+        confirmModal(t('doc.deleteForever'), async () => {
           await api('/maintenance/documents/' + b.dataset.mdocDel, { method: 'DELETE' });
-          toast('Document deleted', 'success');
+          toast(t('doc.deleted'), 'success');
           showMaintNotes(log, onDone);
           if (onDone) onDone();
         });

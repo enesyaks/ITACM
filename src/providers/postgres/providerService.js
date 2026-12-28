@@ -81,14 +81,14 @@ function validateTerms(body, current = {}) {
   if (start && end && start > end) throw HttpError.badRequest('End date must not precede start date');
   const days = body.noticeDays;
   if (days != null && days !== '' && (!/^\d+$/.test(String(days)) || Number(days) > 2147483647)) {
-    throw HttpError.badRequest('Notice period must be a non-negative whole number of days');
+    throw HttpError.badRequest('Notice period must be a non-negative whole number of days', { code: 'not_negative', field: 'noticeDays' });
   }
 }
 
 function parseMoney(v) {
   if (v == null || v === '') return null;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < 0) throw HttpError.badRequest('costAmount must be a non-negative number');
+  if (!Number.isFinite(n) || n < 0) throw HttpError.badRequest('costAmount must be a non-negative number', { code: 'not_negative', field: 'cost' });
   return n;
 }
 

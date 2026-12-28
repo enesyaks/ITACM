@@ -61,7 +61,7 @@ router.get('/', requireCapability('employee', 'read'), asyncHandler(async (req, 
   if (query.department === '__none__') {
     return res.json({
       success: true,
-      data: { items: [], total: 0, summary: { withAssets: 0, inactive: 0, active: 0 } },
+      data: { items: [], total: 0, summary: { withAssets: 0, inactive: 0, inactiveWithAssets: 0, active: 0 } },
     });
   }
   res.json({ success: true, data: await employeeService.listEmployees(query) });

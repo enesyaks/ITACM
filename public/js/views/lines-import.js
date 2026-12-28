@@ -14,7 +14,7 @@ Views.stockcount = async function (el, params = {}) {
     }catch{return [];}
   };
   const store=(id,items)=>items.length?sessionStorage.setItem(key(id),JSON.stringify(items)):sessionStorage.removeItem(key(id));
-  function badge(id){
+  function syncBadge(id){
     if(!alive()||currentOpen!==id)return;
     const n=pending(id).length;
     const box=active.querySelector('[data-sync]');
@@ -27,7 +27,7 @@ Views.stockcount = async function (el, params = {}) {
   const blocked=new Set();
   async function flush(id){
     if(!canDo||syncing||!navigator.onLine||!pending(id).length)return;
-    syncing=true;badge(id);
+    syncing=true;syncBadge(id);
     try{
       while(alive()&&currentOpen===id&&pending(id).length){
         const raw=pending(id)[0];
@@ -41,12 +41,12 @@ Views.stockcount = async function (el, params = {}) {
         if(err.status===409)renderActive(id);
       }
     }
-    finally{syncing=false;badge(currentOpen);}
+    finally{syncing=false;syncBadge(currentOpen);}
   }
   const openId = params.open || (counts.find((c) => c.status === 'open') || {}).id;
 
   el.innerHTML = `
-    ${pageHead('Stock Count', 'Physical inventory: scan devices and reconcile against the system.', canDo
+    ${pageHead('nav.stockcount', 'stock.sub', canDo
       ? `<button class="btn btn-primary" id="sc-new"><span class="ms">add</span> ${esc(t('stock.startNew'))}</button>` : '')}
     <div id="sc-active"></div>
     <div class="gs-section" style="margin:20px 0 8px">${esc(t('stock.sessions'))}</div>
@@ -93,9 +93,8 @@ Views.stockcount = async function (el, params = {}) {
       <div class="card card-pad sc-panel" style="border-color:var(--primary-container);box-shadow:0 0 0 1px var(--primary-container)">
         <div class="sc-panel-head">
           <div class="sc-panel-meta">
-            <div class="cell-title" style="font-size:16px">${esc(c.name)} · ${esc(c.companyScoped?(company?.name||'—'):t('co.allCompanies'))} <span class="pill pill-emerald">Open</span></div>
-            <div class="cell-sub">${esc(c.location || t('stock.allLocations'))} • counted <strong>${c.matchedTotal}</strong> of
-              <strong>${c.expectedTotal}</strong> expected devices (${pct}%)
+            <div class="cell-title" style="font-size:16px">${esc(c.name)} · ${esc(c.companyScoped?(company?.name||'—'):t('co.allCompanies'))} <span class="pill pill-emerald">${esc(t('stock.stOpen'))}</span></div>
+            <div class="cell-sub">${esc(c.location || t('stock.allLocations'))} • ${esc(t('stock.progress').replace('{n}', c.matchedTotal).replace('{total}', c.expectedTotal).replace('{pct}', pct))}
               ${c.unexpectedTotal > 0 ? ` • <span style="color:var(--rose-700)">${c.unexpectedTotal} ${esc(t('v18.outside'))}</span>` : ''}</div>
             <div class="seat-bar" style="margin-top:8px;max-width:340px"><i style="width:${pct}%"></i></div>
           </div>
@@ -120,15 +119,15 @@ Views.stockcount = async function (el, params = {}) {
           ${c.scans.slice(0, 8).map((s) => `
           <div class="history-item">
             <span class="when">${fmtDateTime(s.scannedAt)}</span>
-            <span class="pill ${s.matched ? 'pill-emerald' : 'pill-rose'}">${s.matched ? 'OK' : esc(t('v18.outside'))}</span>
+            <span class="pill ${s.matched ? 'pill-emerald' : 'pill-rose'}">${esc(t(s.matched ? 'common.ok' : 'v18.outside'))}</span>
             <span class="mono">${esc(s.assetTag || s.raw)}</span>
-            <span class="cell-sub">by ${esc(s.scannedByName || '—')}</span>
+            <span class="cell-sub">${esc(s.scannedByName || '—')}</span>
           </div>`).join('')}
         </div>
       </div>`;
 
     if (!canDo) return;
-    badge(id);
+    syncBadge(id);
     active.querySelector('[data-sync] button').onclick=async()=>{blocked.delete(id);await flush(id);if(id===currentOpen)renderActive(id);};
     const submitScan = async (raw) => {
       if (!raw || !raw.trim()) return;
@@ -146,7 +145,7 @@ Views.stockcount = async function (el, params = {}) {
           try{
             const queue=pending(id);
             if(!queue.includes(raw.trim()))store(id,[...queue,raw.trim()]);
-            badge(id);toast(t('v18.queued'),'info');return;
+            syncBadge(id);toast(t('v18.queued'),'info');return;
           }catch{ /* storage unavailable */ }
         }
         toast(err.message, 'error');
@@ -258,7 +257,7 @@ Views.stockcount = async function (el, params = {}) {
       });
     });
     $('#sc-close', active).addEventListener('click', () => confirmModal(
-      'Close this count and compare against the inventory? No more scans can be added afterwards.',
+      t('stock.closeConfirm'),
       async () => {
         if(pending(id).length)return toast(t('v18.queued'),'error');
         const closed = await api(`/counts/${id}/close`, { method: 'POST' });
@@ -291,7 +290,7 @@ Views.stockcount = async function (el, params = {}) {
       wide: true,
       body: `
         <div class="grid grid-4" style="margin-bottom:16px">
-          <div class="card card-pad metric"><h3 class="card-title">Expected</h3><div class="metric-value">${s.expected ?? 0}</div></div>
+          <div class="card card-pad metric"><h3 class="card-title">${esc(t('common.expected'))}</h3><div class="metric-value">${s.expected ?? 0}</div></div>
           <div class="card card-pad metric"><h3 class="card-title">${esc(t('stock.filterFound'))}</h3><div class="metric-value" style="color:var(--emerald-600)">${s.found ?? foundList.length}</div></div>
           <div class="card card-pad metric"><h3 class="card-title">${esc(t('stock.filterMissing'))}</h3><div class="metric-value" style="color:var(--rose-700)">${s.missingCount ?? missingList.length}</div></div>
           <div class="card card-pad metric"><h3 class="card-title">${esc(t('v18.outside'))}</h3><div class="metric-value">${s.unexpectedCount ?? unexpectedList.length}</div></div>
@@ -325,7 +324,7 @@ Views.stockcount = async function (el, params = {}) {
           <table class="data">
             <thead><tr>
               <th>${esc(t('stock.colOutcome'))}</th>
-              <th>Tag</th><th>Device</th><th>Status</th><th>Location</th><th>Holder</th>
+              <th>${esc(t('asset.f.assetTag'))}</th><th>${esc(t('emp.colDevice'))}</th><th>${esc(t('common.status'))}</th><th>${esc(t('asset.f.location'))}</th><th>${esc(t('dash.holder'))}</th>
             </tr></thead>
             <tbody id="sc-f-tbody"></tbody>
           </table>
@@ -412,18 +411,18 @@ Views.stockcount = async function (el, params = {}) {
 
   if (canDo) {
     $('#sc-new', el).addEventListener('click', () => formModal({
-      title: 'Start a new stock count',
+      title: 'stock.startTitle',
       fields: [
-        { name: 'name', label: 'Count name', placeholder: `e.g. ${new Date().getFullYear()} Q${Math.ceil((new Date().getMonth() + 1) / 3)} sayım`, full: true },
+        { name: 'name', label: 'stock.countName', placeholder: t('common.eg').replace('{x}', `${new Date().getFullYear()} Q${Math.ceil((new Date().getMonth() + 1) / 3)}`), full: true },
         ...(Companies.isMulti()?[{name:'companyId',type:'select',label:t('co.field'),value:'',
           options:[{value:'',label:t('co.allCompanies')},...Companies.active().map(c=>({value:c.id,label:c.name}))]}]:[]),
-        { name: 'location', label: 'Limit to location (optional)', type: 'select', value: '',
-          options: [{ value: '', label: 'All locations' }, ...(AppConfig.locations || [])] },
+        { name: 'location', label: 'stock.limitLocation', type: 'select', value: '',
+          options: [{ value: '', label: t('stock.allLocations') }, ...(AppConfig.locations || [])] },
       ],
-      submitLabel: 'Start count',
+      submitLabel: 'stock.startCount',
       async onSubmit(d) {
-        const c = await api('/counts', { method: 'POST', body: { name: d.name, companyId:d.companyId||null, location: d.location || null } });
-        toast(`Count "${c.name}" started — begin scanning`, 'success');
+        const c = await api('/counts', { method: 'POST', body: { name: d.name?.trim() || defaultCountName(), companyId:d.companyId||null, location: d.location || null } });
+        toast(t('stock.startedToast').replace('{name}', () => c.name), 'success');
         Views.stockcount(el, { open: c.id });
       },
     }));
@@ -503,6 +502,9 @@ function pickEmployee(title, onPick) {
  * run of digits is regrouped, and only into shapes we can actually recognise;
  * anything else comes back untouched rather than mangled.
  */
+/** The name of a count nobody named: the reader's language and their own date, not the server's. */
+const defaultCountName = () => t('sc.defaultName').replace('{date}', fmtDate(new Date()));
+
 function fmtPhone(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s || /\s/.test(s)) return s;
@@ -662,7 +664,7 @@ Views.lines = async function(el, params={}) {
     ],
     async onSubmit(d) {
       if(d.removePuk)d.puk=null;
-      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !window.confirm(t('lines.cancelWarning'))) {
+      if (line && line.status!=='Cancelled' && d.status==='Cancelled' && !await askConfirm(t('lines.cancelWarning'))) {
         throw Error(t('common.cancel'));
       }
       delete d.removePuk;

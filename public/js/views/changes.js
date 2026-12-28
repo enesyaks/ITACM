@@ -22,7 +22,16 @@ const chToLocalInput = (iso) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 const chFromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
-const chDt = (v) => chToLocalInput(v).replace('T', ' '); // local wall-clock for display
+const chDt = (v) => (v ? deskTime(v) : '');
+/** Why the server refused a status, in the reader's language. */
+function chRefusal(err, from, to) {
+  if (/^Cannot move a change from/.test(err.message)) {
+    return t('ch.err.move').replace('{from}', chStatusLabel(from)).replace('{to}', chStatusLabel(to));
+  }
+  if (/^Only standard changes can be scheduled/.test(err.message)) return t('ch.err.needsApproval');
+  if (/^Use the approve\/reject action/.test(err.message)) return t('ch.err.useDecision');
+  return err.message;
+}
 
 Views.changes = async function (el) {
   const canCreate = Auth.canIam('change', 'create') || Auth.canIam('change', 'manage');
@@ -120,6 +129,7 @@ Views.changes = async function (el) {
              <button class="btn btn-primary" id="ch-c-save">${esc(t('ch.create'))}</button>`,
       onMount(ov) {
         $('#ch-c-save', ov).addEventListener('click', async () => {
+          if (!$('#ch-c-title', ov).value.trim()) return toast(t('common.titleRequired'), 'error');
           try {
             await api('/changes', { method: 'POST', body: {
               type: $('#ch-c-type', ov).value, risk: $('#ch-c-risk', ov).value,
@@ -172,9 +182,22 @@ Views.changes = async function (el) {
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
         const patch = async (body) => {
-          try { await api('/changes/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('tk.saved'), 'success'); refresh(); }
-          catch (err) { toast(err.message, 'error'); }
+          try { await api('/changes/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('ch.saved'), 'success'); refresh(); }
+          catch (err) {
+            toast(body.status ? chRefusal(err, c.status, body.status) : err.message, 'error');
+            restore(body);
+            return;
+          }
+          Object.assign(c, body);
         };
+        // What the server holds goes back into the form when it refuses a value.
+        const shown = { type: 'type', status: 'status', risk: 'risk', assignee: 'assigneeUserId', start: 'scheduledStart',
+          end: 'scheduledEnd', impl: 'implementationPlan', roll: 'rollbackPlan' };
+        const restore = (refused) => Object.entries(shown).forEach(([id, key]) => {
+          if (!(key in refused)) return;
+          const box = $('#ch-d-' + id, ov);
+          if (box) box.value = /^scheduled/.test(key) ? chToLocalInput(c[key]) : c[key] || '';
+        });
         $('#ch-d-type', ov)?.addEventListener('change', (e) => patch({ type: e.target.value }));
         $('#ch-d-status', ov)?.addEventListener('change', (e) => { patch({ status: e.target.value }); });
         $('#ch-d-risk', ov)?.addEventListener('change', (e) => patch({ risk: e.target.value }));
@@ -189,7 +212,21 @@ Views.changes = async function (el) {
             closeModal(); toast(decision === 'approve' ? t('ch.approved') : t('ch.rejected'), 'success'); refresh();
           } catch (err) { toast(err.message, 'error'); }
         };
-        $('#ch-approve', ov)?.addEventListener('click', () => decide('approve'));
+        // Approving starts real work, so show once more what is being approved, as it stands in the window.
+        $('#ch-approve', ov)?.addEventListener('click', async () => {
+          const shown = (sel) => $(sel, ov).selectedOptions?.[0]?.textContent || '—';
+          const when = (sel) => { const v = $(sel, ov).value; return v ? deskTime(chFromLocalInput(v)) : '—'; };
+          const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
+          const yes = await askConfirm(t('ch.approveAsk'), {
+            title: t('ch.approve'), okText: t('ch.approve'),
+            html: `<p style="margin:0 0 12px"><strong>${esc(`${c.number} · ${c.title}`)}</strong></p>
+              <div class="form-grid" style="margin-bottom:14px">
+                ${row(t('tk.type'), shown('#ch-d-type'))}${row(t('ch.risk'), shown('#ch-d-risk'))}
+                ${row(t('ch.start'), when('#ch-d-start'))}${row(t('ch.end'), when('#ch-d-end'))}
+              </div>`,
+          });
+          if (yes) decide('approve');
+        });
         $('#ch-reject', ov)?.addEventListener('click', () => decide('reject'));
       },
     });

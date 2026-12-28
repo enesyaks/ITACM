@@ -35,7 +35,7 @@ function sanitize(input, { partial = false } = {}) {
 
   if (has('name')) {
     const name = trimOrNull(b.name, 120);
-    if (!name) throw HttpError.badRequest('Company name is required');
+    if (!name) throw HttpError.badRequest('Company name is required', { code: 'company_name_required', max: 120 });
     out.name = name;
   }
   if (has('legalName')) out.legal_name = trimOrNull(b.legalName, 200);
@@ -177,7 +177,7 @@ async function createCompany(input) {
       );
       return mapRow(rows[0]);
     } catch (err) {
-      if (err.code === '23505') throw HttpError.conflict(`A company named "${data.name}" already exists`);
+      if (err.code === '23505') throw HttpError.conflict(`A company named "${data.name}" already exists`, { code: 'name_exists', value: data.name });
       throw err;
     }
   });

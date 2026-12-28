@@ -42,7 +42,7 @@ async function nextNumber() {
 
 async function createProblem(body, user) {
   const title = String((body && body.title) || '').trim().slice(0, 300);
-  if (!title) throw HttpError.badRequest('A title is required');
+  if (!title) throw HttpError.badRequest('A title is required', { code: 'title_required' });
   const description = String((body && body.description) || '').trim().slice(0, 8000);
   const priority = PRIORITIES.has(body && body.priority) ? body.priority : 'medium';
   const a = actor(user);
@@ -99,7 +99,7 @@ async function updateProblem(id, patch, user) {
 
   if (patch.title !== undefined) {
     const title = String(patch.title || '').trim().slice(0, 300);
-    if (!title) throw HttpError.badRequest('A title is required');
+    if (!title) throw HttpError.badRequest('A title is required', { code: 'title_required' });
     set('title', title);
   }
   if (patch.description !== undefined) set('description', patch.description ? String(patch.description).trim().slice(0, 8000) : null);
@@ -119,7 +119,7 @@ async function updateProblem(id, patch, user) {
     if (patch.status !== cur.status) {
       const allowed = TRANSITIONS[cur.status] || [];
       if (!allowed.includes(patch.status)) {
-        throw HttpError.badRequest(`Cannot move a problem from "${cur.status}" to "${patch.status}"`);
+        throw HttpError.badRequest(`Cannot move a problem from "${cur.status}" to "${patch.status}"`, { code: 'status_move', entity: 'problem', from: cur.status, to: patch.status });
       }
       // A problem must be owned (assigned) before it can be resolved or closed.
       // The assignee may be set in this same PATCH.

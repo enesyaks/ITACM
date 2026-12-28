@@ -152,7 +152,7 @@ Views.approvals = async function (el, params = {}) {
       ${config && !config.enabled && !pending.length && !mine.length ? `
         <div class="card card-pad" style="margin-bottom:16px;border-left:3px solid var(--outline-variant)">
           <div class="cell-title"><span class="ms" style="vertical-align:-3px">info</span> ${esc(T('The approval workflow is currently off', 'Onay akışı şu an kapalı'))}</div>
-          <div class="cell-sub" style="margin-top:2px">${esc(T('Turn it on from the Organization page and requests will appear here.', 'Organizasyon sayfasından açtığında talepler burada görünür.'))}</div>
+          <div class="cell-sub" style="margin-top:2px">${esc(approvalsOffText())}</div>
         </div>` : ''}
 
       <div class="card" style="margin-bottom:18px">

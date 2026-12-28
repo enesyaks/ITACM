@@ -78,7 +78,7 @@ Views.security=async function(el){
   get('[data-next]').onclick=()=>{page++;load();};
   list.onclick=async e=>{
     const b=e.target.closest('[data-command]');
-    if(!b||!confirm(b.textContent+' · '+b.dataset.email+'?'))return;
+    if(!b||!await askConfirm(b.dataset.email,{title:b.textContent,okText:b.textContent,danger:b.dataset.command!=='unlock'}))return;
     b.disabled=true;
     if(await post20({action:b.dataset.command,id:b.dataset.id},'/dashboard/security'))await load();
     b.disabled=false;

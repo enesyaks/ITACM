@@ -26,7 +26,7 @@ Views.purchases = async function (el, params = {}) {
         'This serial number is already registered':'po.duplicate',
         'Invalid receipt quantity':'po.countError',
       })[message];
-      return key ? t(key) : message;
+      return key === 'po.enable' ? approvalsOffText() : key ? t(key) : message;
     };
     const rates = () => ({
       name: 'currency',

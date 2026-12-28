@@ -1958,15 +1958,36 @@ function tourSpots(id) {
 /** Validate the current setup step's fields; on failure show an inline error + focus. */
 function validateObStep(step) {
   const err = $('#onboarding-error');
-  const f = $('#onboarding-form').elements;
+  const form = $('#onboarding-form');
+  const f = form.elements;
+  const clear = () => {
+    form.querySelectorAll('.onb-field-error').forEach((note) => note.remove());
+    form.querySelectorAll('[aria-invalid]').forEach((el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); });
+    if (err) err.classList.add('hidden');
+  };
+  // The reason goes right under the field: the line at the end of the form can
+  // be scrolled out of sight behind the buttons.
   const fail = (msg, el) => {
-    if (err) { err.textContent = msg; err.classList.remove('hidden'); }
-    if (el) { try { el.focus(); } catch (e) { /* ignore */ } }
+    if (!el) {
+      if (err) { err.textContent = msg; err.classList.remove('hidden'); }
+      return false;
+    }
+    const note = document.createElement('p');
+    note.id = 'ob-field-error';
+    note.className = 'onb-field-error';
+    note.setAttribute('role', 'alert');
+    note.textContent = msg;
+    el.after(note);
+    el.setAttribute('aria-invalid', 'true');
+    el.setAttribute('aria-describedby', note.id);
+    el.addEventListener('input', clear, { once: true });
+    try { el.focus(); } catch (e) { /* ignore */ }
     return false;
   };
-  if (err) err.classList.add('hidden');
+  const required = (label) => t('ob.err.required').replace('{field}', label);
+  clear();
   if (step === 0) {
-    if (!f.companyName.value.trim()) return fail(t('ob.companyNameLabel')+' *', f.companyName);
+    if (!f.companyName.value.trim()) return fail(required(t('ob.companyNameLabel')), f.companyName);
     if (f.assetTagPrefix) {
       const p = f.assetTagPrefix.value.trim();
       if (p && !/^[A-Za-z0-9]{1,12}$/.test(p)) {
@@ -1974,9 +1995,9 @@ function validateObStep(step) {
       }
     }
   } else if (step === 2) {
-    if (!f.adminUsername.value.trim()) return fail(t('ob.displayName')+' *', f.adminUsername);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail(t('login.email')+' · owner@example.com', f.adminEmail);
-    if ((f.adminPassword.value || '').length < 8) return fail(t('login.password')+' '+t('ob.passwordHint'), f.adminPassword);
+    if (!f.adminUsername.value.trim()) return fail(required(t('ob.displayName')), f.adminUsername);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail(t('ob.err.email'), f.adminEmail);
+    if ((f.adminPassword.value || '').length < 8) return fail(t('ob.err.password'), f.adminPassword);
     if (f.adminPassword.value!==f.adminConfirm.value)return fail(t('account.pwdMismatch'),f.adminConfirm);
     if (!obSetupToken && !(f.setupToken && f.setupToken.value.trim())) {
       const wrap = $('#ob-setup-key-wrap');
@@ -2146,7 +2167,8 @@ function renderObSetupStep() {
   const rail = $('#onb-tour-rail'); if (rail) rail.classList.add('hidden');
   const asideBody = $('.onb-aside-body'); if (asideBody) asideBody.classList.remove('hidden');
   setObIndicator();
-  const focusable = form.querySelector(`.onb-step[data-step="${obStep}"] input:not([type=file]), .onb-step[data-step="${obStep}"] select`);
+  const focusable = form.querySelector(`.onb-step[data-step="${obStep}"] [aria-invalid]`)
+    || form.querySelector(`.onb-step[data-step="${obStep}"] input:not([type=file]), .onb-step[data-step="${obStep}"] select`);
   if (focusable) setTimeout(() => { try { focusable.focus(); } catch (e) { /* ignore */ } }, 90);
 }
 
@@ -2260,7 +2282,7 @@ async function submitObMigrate(host) {
     let json = {};
     try { json = await res.json(); } catch { /* non-json */ }
     if (!res.ok || json.success === false) {
-      throw new Error((json && json.error) || `Import failed (${res.status})`);
+      throw new Error(serverText(json?.error, json?.details) || `${t('common.error')} (${res.status})`);
     }
     toast(t('ob.migrateDone'), 'success');
     await loadAppConfig();
@@ -2476,7 +2498,7 @@ function bindOnboarding() {
         body: JSON.stringify(body),
       });
       const json = await res.json();
-      if (!res.ok || json.success === false) throw new Error(json.error || 'Setup failed');
+      if (!res.ok || json.success === false) throw new Error(serverText(json.error, json.details) || `${t('common.error')} (${res.status})`);
 
       // Only offer the tour after a completed setup and the Owner's login checks.
       try {
@@ -2803,7 +2825,7 @@ async function showNotifications(previous=null) {
     id: `inapp:${n.id}`,
     icon: notifIcon(n.type),
     tone: n.readAt ? 'slate' : 'indigo',
-    text: notificationTitle(n) + (n.body ? ` — ${n.body}` : ''),
+    text: notificationTitle(n) + (n.body ? ` — ${notificationBody(n)}` : ''),
     go: n.link || null,
     unread: !n.readAt,
   }));
@@ -2913,7 +2935,7 @@ function showHelp() {
       <div class="gs-item">${badge('Helpdesk')}<div style="flex:1">${esc(t('hlp.roleHelpdesk'))}</div></div>
       <div class="gs-item">${badge('Viewer')}<div style="flex:1">${esc(t('hlp.roleViewer'))}</div></div>
       <div class="gs-section">${esc(t('hlp.about'))}</div>
-      <div class="cell-sub">ITACM — IT Asset Control Pro${AppConfig.version ? ` v${esc(AppConfig.version)}` : ''}. Backend: ${esc(AppConfig.backend)}.
+      <div class="cell-sub">ITACM — IT Asset Control Pro${AppConfig.version ? ` v${esc(AppConfig.version)}` : ''}. ${esc(t('app.database'))}: ${esc(AppConfig.backend)}.
         ${esc(t('hlp.aboutText'))}</div>`,
     foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
     onMount(overlay) {
@@ -3174,20 +3196,20 @@ async function showSettings() {
               <span class="ob-hint">Applies to this browser; also saved as the instance default.</span>
             </div>
             <div class="form-field">
-              <label>Default currency</label>
+              <label>${esc(t('set.currency'))}</label>
               <select id="set-currency">
                 ${currencyOptionsForSelect(AppConfig.currency).map((o) =>
                   `<option value="${esc(o.value)}" ${appCurrency() === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
               </select>
-              <span class="ob-hint">Used for lines, repairs, sales. Contracts can still pick USD / EUR etc. per deal.</span>
+              <span class="ob-hint">${esc(t('set.currencyHint'))}</span>
             </div>
             <div class="form-field">
-              <label>Asset tag prefix</label>
+              <label>${esc(t('ob.assetTagPrefixLabel'))}</label>
               <input id="set-tag-prefix" value="${esc(AppConfig.assetTagPrefix || 'IT')}" maxlength="12"
                 autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9]{1,12}"
                 style="text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;max-width:10rem"
                 placeholder="IT">
-              <span class="ob-hint">Auto tags become <strong class="mono" id="set-tag-sample">${esc((AppConfig.assetTagPrefix || 'IT') + '-1001')}</strong>. Network/Server tags stay manual. Existing tags are unchanged.</span>
+              <span class="ob-hint">${esc(t('set.tagHint')).replace('{tag}', () => `<strong class="mono" id="set-tag-sample">${esc((AppConfig.assetTagPrefix || 'IT') + '-1001')}</strong>`)}</span>
             </div>
             <div class="form-field full">
               <label>Company address <span class="ob-hint">(optional — under the logo on zimmet forms)</span></label>
@@ -3544,8 +3566,8 @@ function showTemplateCustomizer(studio) {
         if(index>0)list.unshift(...list.splice(index,1));
         toolbar();
       };
-      get('#tc-delete').onclick=()=>{
-        if(!confirm(t('con.deleteConfirm').replace('{name}',active().name)))return;
+      get('#tc-delete').onclick=async()=>{
+        if(!await askConfirm(t('con.deleteConfirm').replace('{name}',()=>active().name),{danger:true}))return;
         list.splice(list.indexOf(active()),1);activeId=list[0].id;refresh();
       };
       get('#tc-save').onclick=()=>{
@@ -3593,7 +3615,7 @@ function handoverTplSelectHtml(selectedId, frozen) {
 function showProfile() {
   const p = Auth.profile;
   openModal({
-    title: 'My profile',
+    title: t('nav.profile'),
     body: `
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
         <span class="avatar" style="width:48px;height:48px;font-size:16px">${esc(initials(p.username || p.email))}</span>
@@ -3603,9 +3625,9 @@ function showProfile() {
         </div>
         <span style="margin-left:auto">${badge(p.role)}</span>
       </div>
-      <div class="cell-sub">Backend: ${esc(AppConfig.backend)} • Company: ${esc(AppConfig.companyName || '—')}</div>`,
-    foot: `<button class="btn btn-outline" data-close>Close</button>
-           <button class="btn btn-danger" id="profile-logout"><span class="ms">logout</span> Sign out</button>`,
+      <div class="cell-sub">${esc(t('app.database'))}: ${esc(AppConfig.backend)} • ${esc(t('ob.secCompany'))}: ${esc(AppConfig.companyName || '—')}</div>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+           <button class="btn btn-danger" id="profile-logout"><span class="ms">logout</span> ${esc(t('common.signout'))}</button>`,
     onMount(overlay) {
       $('#profile-logout', overlay).addEventListener('click', () => { closeModal(); logout(); });
     },

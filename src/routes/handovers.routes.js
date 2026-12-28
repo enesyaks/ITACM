@@ -61,6 +61,9 @@ router.get('/verification', requirePermission('handover','read'), asyncHandler(a
 router.get('/verification/:id', requirePermission('handover','read'), asyncHandler(async (req,res) => {
   res.json({success:true,data:await verification.detail(req.params.id,req.verificationScope)});
 }));
+router.post('/verification/preview', requirePermission('handover','update'), asyncHandler(async (req,res) => {
+  res.json({success:true,data:await verification.start(req.body,req.user,req.verificationScope,false,true)});
+}));
 router.post('/verification', requirePermission('handover','update'), asyncHandler(async (req,res) => {
   res.json({success:true,data:await verification.start(req.body,req.user,req.verificationScope)});
 }));

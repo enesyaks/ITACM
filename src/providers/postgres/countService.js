@@ -9,6 +9,7 @@
 const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
+const { toDateString } = require('../../utils/pgDate');
 
 /** "ITACPRO|ASSET|IT-1042" (QR) or "IT-1042" (barcode/manual) → the tag. */
 function normalizeTag(raw) {
@@ -18,7 +19,8 @@ function normalizeTag(raw) {
 }
 
 async function createCount({ name, location, companyId }, itUser) {
-  const title = String(name || '').trim() || `Stock count ${new Date().toISOString().slice(0, 10)}`;
+  // The screen sends a name in the user's language and date; this is for API callers.
+  const title = String(name || '').trim() || `Stock count ${toDateString(new Date())}`;
   if (companyId != null && companyId !== '' && !isUuid(companyId)) {
     throw HttpError.badRequest('companyId must be a company id');
   }

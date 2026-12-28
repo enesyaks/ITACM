@@ -1,13 +1,15 @@
 // Shared by the staff bell and the personal inbox.
+const notificationBody = (n) => (String(n.type).startsWith('approval') ? storedText(n.body) : n.body || '');
 function notificationTitle(n) {
-  const title = n.title || '';
+  // A ticket reply holds what somebody typed, so only approval lines are read as ours.
+  const title = String(n.type).startsWith('approval') ? storedText(n.title) : n.title || '';
   if (n.type==='handover' && title==='reapproved') return t('vf.accepted');
   if (n.type==='handover_dispute') return t('vf.receipt')+' · '+t('vf.dispute');
   if (n.type==='handover' && ['resend','reclaim'].includes(title)) return t('vf.'+title);
   if (title==='handover_reminder') return t('vf.receiptReminder');
   if (n.type==='handover' && title.includes('Confirm receipt')) return t('vf.receipt');
   if (n.type==='verification') {
-    const key = {license_employee:'licenses',license_manager:'licenses',verification_start:'check',verification_overdue:'late',verification_reminder:'remind'}[title];
+    const key = {license_employee:'licenses',license_manager:'licenses',equipment_manager:'teamCheck',verification_start:'check',verification_overdue:'late',verification_reminder:'remind'}[title];
     if (key) return t('vf.'+key);
   }
   const [prefix, state] = title.split(' · ');
@@ -18,6 +20,11 @@ function notificationTitle(n) {
   return title;
 }
 
+const NOTIF_KINDS = ['approval', 'approval_request', 'approval_waiting', 'approval_approved', 'approval_rejected', 'ticket_reply',
+  'ticket_status', 'ticket_assigned', 'loan_extension', 'hr_request', 'hr_status', 'handover', 'handover_dispute', 'verification',
+  'operations', 'storage', 'sla', 'line_commitment', 'security', 'integration'];
+const notifKindLabel = (k) => NOTIF_KINDS.includes(k) ? t('notif.k.' + k) : k.replaceAll('_', ' ');
+
 Views.notifications = async function (el) {
   const navGen = el.dataset.navGen;
   let type='', unreadOnly = false,
@@ -26,7 +33,7 @@ Views.notifications = async function (el) {
   const rowHtml = (n) => `<button class="ops-note ${n.readAt ? '' : 'is-unread'}" data-id="${esc(n.id)}">
     ${iconChip(notifIcon(n.type), n.readAt ? 'slate' : 'indigo')}
     <span><strong>${esc(notificationTitle(n))}</strong>
-      ${n.body ? `<span class="cell-sub">${esc(n.body)}</span>` : ''}
+      ${n.body ? `<span class="cell-sub">${esc(notificationBody(n))}</span>` : ''}
       <time class="cell-sub">${esc(deskTime(n.createdAt))}</time></span>
     ${n.link ? '<span class="ms">chevron_right</span>' : ''}
     </button>`;
@@ -49,9 +56,9 @@ Views.notifications = async function (el) {
     el.innerHTML = `${pageHead(t('notif.title'), t('notif.subtitle'), data.unread ? `<button class="btn btn-outline" id="ntf-readall"><span class="ms">done_all</span>${esc(t('notif.markAllRead'))}</button>` : '')}
     <div class="vf-actions" style="margin-bottom:14px">
       <select id="ntf-kind" aria-label="${esc(t('notif.title'))}" class="ops-select"><option value="">${esc(t('ops.all'))}</option>
-      ${[...new Set([...data.types,...data.muted.filter(m=>m!=='*'),type])].filter(Boolean).map(k=>`<option value="${esc(k)}" ${k===type?'selected':''}>${esc(k.replaceAll('_',' '))}</option>`).join('')}</select>
+      ${[...new Set([...data.types,...data.muted.filter(m=>m!=='*'),type])].filter(Boolean).map(k=>`<option value="${esc(k)}" ${k===type?'selected':''}>${esc(notifKindLabel(k))}</option>`).join('')}</select>
       <button class="btn btn-outline" id="ntf-mute" aria-pressed="${data.muted.includes(type||'*')}"><span class="ms">notifications_off</span>
-       ${esc(t(data.muted.includes(type||'*')?'live.unmute':'live.mute'))} · ${esc(type||t('ops.all'))}</button>
+       ${esc(t(data.muted.includes(type||'*')?'live.unmute':'live.mute'))} · ${esc(type?notifKindLabel(type):t('ops.all'))}</button>
       ${NotificationSound.button()}</div>
     <div class="card ops-feed"><div class="ops-sizes">
     ${[false, true].map((flag) => `<button class="btn btn-outline" aria-pressed="${unreadOnly === flag}" data-unread="${flag}">${esc(t(flag ? 'ops.unread' : 'ops.all'))} ${flag ? data.unread : ''}</button>`).join('')}</div>

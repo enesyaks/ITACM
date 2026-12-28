@@ -12,7 +12,7 @@
 .ml-box,.ml-cost{border:1px solid var(--outline-variant);border-radius:17px;background:var(--surface);min-width:0}
 .ml-cost,.ml-dist{padding:22px}
 .ml-cost{position:relative;overflow:hidden;isolation:isolate;background:linear-gradient(113deg,#1b2259,#463aa6);color:white;border:none;font-size:13px}
-.ml-cost svg{position:absolute;right:-6px;top:0;height:100%;max-width:53%;z-index:-1}
+.ml-cost svg{position:absolute;inset-inline-end:-6px;top:0;height:100%;max-width:53%;z-index:-1}
 .ml-cost strong{display:block;font-size:clamp(25px,3cqw,34px);letter-spacing:-1px;margin:12px 0 7px;font-weight:700}
 .ml-cost>span{color:#dedfff}
 .ml-dist{display:flex;flex-direction:column;justify-content:center}
@@ -85,7 +85,7 @@
 .ml-top p,.ml-tools b{display:none}
 .ml-summary{grid-template-columns:1fr;margin:16px 0;gap:10px}
 .ml-cost,.ml-dist{padding:16px 18px}
-.ml-cost svg{opacity:1;right:6px}
+.ml-cost svg{opacity:1;inset-inline-end:6px}
 .ml-cost strong{font-size:27px;margin:6px 0}
 .ml-cost,.ml-dist .ml-top span{font-size:12px}
 .ml-page .ml-metrics button:not(.btn){flex-direction:column;align-items:start;gap:4px}

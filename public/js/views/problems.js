@@ -29,7 +29,7 @@ Views.problems = async function (el) {
       <td>${pill(TK_PRIORITY_PILL[p.priority], tkPriorityLabel(p.priority))}</td>
       <td class="cell-sub">${esc(String(p.incidentCount || 0))}</td>
       <td>${p.assigneeName ? esc(p.assigneeName) : `<span class="cell-sub">${esc(t('tk.unassigned'))}</span>`}</td>
-      <td class="cell-sub tk-date">${esc(String(p.createdAt || '').slice(0, 10))}</td>
+      <td class="cell-sub tk-date">${esc(deskTime(p.createdAt,false))}</td>
     </tr>`;
 
   /* Seven columns stack into seven label/value rows on a phone. The card leads
@@ -99,6 +99,7 @@ Views.problems = async function (el) {
              <button class="btn btn-primary" id="pr-c-save">${esc(t('pr.create'))}</button>`,
       onMount(ov) {
         $('#pr-c-save', ov).addEventListener('click', async () => {
+          if (!$('#pr-c-title', ov).value.trim()) return toast(t('common.titleRequired'), 'error');
           try {
             await api('/problems', { method: 'POST', body: {
               priority: $('#pr-c-priority', ov).value,
@@ -156,7 +157,7 @@ Views.problems = async function (el) {
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
         const patch = async (body) => {
-          try { await api('/problems/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('tk.saved'), 'success'); }
+          try { await api('/problems/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('pr.saved'), 'success'); }
           catch (err) { toast(err.message, 'error'); }
         };
         // Resolving/closing needs an owner — friendly client pre-check (server enforces too).

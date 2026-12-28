@@ -677,7 +677,7 @@ Views.users = async function (el) {
               <div class="cell-sub">${(t('iam.nUsers') || '{n} users').replace('{n}', (detail.users || []).length)}
                 ${(detail.users || []).length ? ` · ${detail.users.map((u) => esc(u.username)).join(', ')}` : ''}</div>
               ${detail.is_system && canEditSystem
-                ? `<div class="cell-sub" style="margin-top:6px;color:var(--amber-700,#b45309)">${esc(t('iam.builtinWarn'))}<br><strong>${esc(t('iam.important'))}</strong> ${esc(t('iam.ownerVerify'))}</div>`
+                ? `<div class="cell-sub" style="margin-top:6px;color:var(--amber-800)">${esc(t('iam.builtinWarn'))}<br><strong>${esc(t('iam.important'))}</strong> ${esc(t('iam.ownerVerify'))}</div>`
                 : ''}
               ${!detail.is_system
                 ? `<div class="cell-sub" style="margin-top:6px">${esc(t('iam.changesApply'))}</div>`
@@ -1015,8 +1015,7 @@ Views.users = async function (el) {
       return;
     }
     if (r.tempPassword) {
-      const why = r.emailError
-        || (r.emailStatus === 'failed' ? 'Email could not be sent.' : 'SMTP is not configured.');
+      const why = mailNotSentText(r);
       // Reuse the same one-time credentials modal the employee grant-access flow uses.
       if (typeof showPortalCredentials === 'function') {
         const tr = (typeof window.i18nLang === 'function' && window.i18nLang() === 'tr');
@@ -1175,10 +1174,25 @@ Views.users = async function (el) {
     });
   });
 
+  // Giving up your own role, or taking Owner from somebody, cannot be undone by
+  // the person it happened to: ask first, and put the old role back on a no.
+  const roleBefore = new Map([...el.querySelectorAll('select[data-role]')].map((s) => [s, s.value]));
   el.querySelectorAll('select[data-role]').forEach((s) => s.addEventListener('change', async () => {
+    const from = roleBefore.get(s);
+    const mine = s.dataset.role === (Auth.profile && Auth.profile.uid);
+    if (mine || from === 'Owner') {
+      const ask = t(mine ? 'usr.ownRoleConfirm' : 'usr.ownerRoleConfirm')
+        .replace('{name}', () => s.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim())
+        .replace('{from}', from).replace('{to}', s.value);
+      const sure = await new Promise((resolve) => {
+        confirmModal(ask, () => resolve(true), { onCancel: () => resolve(false) });
+      });
+      if (!sure) { s.value = from; return; }
+    }
     try {
       await api(`/auth/users/${s.dataset.role}/role`, { method: 'PUT', body: { role: s.value } });
-      toast('Role updated', 'success');
+      roleBefore.set(s, s.value);
+      toast(t('usr.roleUpdated'), 'success');
     } catch (err) {
       toast(err.message, 'error');
       Views.users(el);
@@ -1191,34 +1205,37 @@ Views.users = async function (el) {
         method: 'PUT',
         body: { groupId: s.value || null },
       });
-      toast('Permission group updated', 'success');
+      toast(t('usr.groupSet'), 'success');
     } catch (err) {
       toast(err.message, 'error');
       Views.users(el);
     }
   }));
 
+  // Recorded account actions that have a label; anything newer shows its raw code.
+  const ACCOUNT_ACTIONS = ['deleted', 'disabled', 'enabled', 'role_changed', 'ownership_granted', 'ownership_transferred',
+    'portal_access_granted', 'portal_access_reset', 'portal_access_revoked'];
   el.querySelectorAll('button[data-logins]').forEach((b) => b.addEventListener('click', async () => {
     const [logs, adminLogs] = await Promise.all([
       api(`/auth/users/${b.dataset.logins}/logins`),
       api(`/auth/users/admin-logs?email=${encodeURIComponent(b.dataset.uemail || '')}`).catch(() => []),
     ]);
     openModal({
-      title: `Account history — ${b.dataset.uname}`,
+      title: `${t('usr.accountHistory')} — ${b.dataset.uname}`,
       body: `
         ${adminLogs.length === 0 ? '' : `
-        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">Admin actions</h3>
+        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">${esc(t('usr.adminActions'))}</h3>
         ${adminLogs.map((a) => `
         <div class="history-item">
           <span class="when">${fmtDateTime(a.timestamp)}</span>
-          <span class="pill ${a.action === 'deleted' || a.action === 'disabled' ? 'pill-rose' : a.action === 'enabled' ? 'pill-emerald' : 'pill-indigo'}">${esc(a.action)}</span>
+          <span class="pill ${a.action === 'deleted' || a.action === 'disabled' ? 'pill-rose' : a.action === 'enabled' ? 'pill-emerald' : 'pill-indigo'}">${esc(ACCOUNT_ACTIONS.includes(a.action) ? t('usr.act.' + a.action) : a.action)}</span>
           ${a.detail ? `<span class="cell-sub">${esc(a.detail)}</span>` : ''}
-          <span class="cell-sub">by ${esc(a.byName)}</span>
+          <span class="cell-sub">· ${esc(a.byName)}</span>
         </div>`).join('')}
-        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:14px 0 6px">Logins</h3>`}
-        ${logs.length === 0 ? '<div class="cell-sub">No logins recorded yet.</div>' : `
+        <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:14px 0 6px">${esc(t('usr.loginHistory'))}</h3>`}
+        ${logs.length === 0 ? `<div class="cell-sub">${esc(t('usr.noLogins'))}</div>` : `
         <div class="table-wrap"><table class="data">
-          <thead><tr><th>When</th><th>IP</th><th>Client</th></tr></thead>
+          <thead><tr><th>${esc(t('audit.when'))}</th><th>IP</th><th>${esc(t('usr.client'))}</th></tr></thead>
           <tbody>
             ${logs.map((l) => `
             <tr>
@@ -1235,17 +1252,24 @@ Views.users = async function (el) {
   // Owner-only account administration: disable/enable and delete (audited).
   el.querySelectorAll('button[data-toggle-status]').forEach((b) => b.addEventListener('click', async () => {
     const next = b.dataset.cur === 'Disabled' ? 'Active' : 'Disabled';
+    if (next === 'Disabled') {
+      const name = b.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim();
+      const sure = await new Promise((resolve) => {
+        confirmModal(t('usr.disableConfirm').replace('{name}', () => name), () => resolve(true), { onCancel: () => resolve(false) });
+      });
+      if (!sure) return;
+    }
     try {
       await api(`/auth/users/${b.dataset.toggleStatus}/status`, { method: 'PUT', body: { status: next } });
-      toast(next === 'Disabled' ? 'Account disabled — sign-in blocked' : 'Account re-enabled', 'success');
+      toast(t(next === 'Disabled' ? 'usr.disabledToast' : 'usr.enabledToast'), 'success');
       Views.users(el);
     } catch (err) { toast(err.message, 'error'); }
   }));
   el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click', () => {
-    confirmModal(`Permanently delete the account "${b.dataset.uname}"? Their handover history is kept.`, async () => {
+    confirmModal(t('usr.deleteConfirm').replace('{name}', () => b.dataset.uname), async () => {
       try {
         await api(`/auth/users/${b.dataset.delUser}`, { method: 'DELETE' });
-        toast('Account deleted — recorded in the audit log', 'success');
+        toast(t('usr.deletedToast'), 'success');
         Views.users(el);
       } catch (err) { toast(err.message, 'error'); }
     });

@@ -330,7 +330,7 @@ Views.handover = async function (el) {
       ? `<tr><td colspan="4" class="table-empty">${esc(t('handover.noStockMatch'))}</td></tr>`
       : rows.map((x) => `
         <tr class="hw-row" data-hw="${esc(x.id)}">
-          <td><input type="checkbox" ${basket.has(x.id) ? 'checked' : ''} ${!canDo ? 'disabled' : ''}></td>
+          <td><input type="checkbox" aria-label="${esc(x.assetTag)}" ${basket.has(x.id) ? 'checked' : ''} ${!canDo ? 'disabled' : ''}></td>
           <td><div style="display:flex;align-items:center;gap:10px"><span class="ms" style="color:var(--on-surface-variant)">${catIcon(x.category)}</span>
             <span class="cell-title">${esc(x.brand)} ${esc(x.model)}</span></div></td>
           <td class="mono">${esc(x.assetTag)} · ${esc(x.serialNumber)}</td>
@@ -347,7 +347,7 @@ Views.handover = async function (el) {
         basket.set(id, { asset, note: '' });
         const assetNote = String((asset && asset.notes) || '').trim();
         if (assetNote) {
-          toast(`${asset.assetTag}: ${assetNote}`, 'warning');
+          toast(`${asset.assetTag} · ${t('hr.notes')}: ${assetNote}`);
         }
       }
       r.querySelector('input').checked = basket.has(id);
@@ -368,7 +368,7 @@ Views.handover = async function (el) {
       ? `<tr><td colspan="4" class="table-empty">${esc(t('handover.noFreeLines'))}</td></tr>`
       : sortedLines.map((l) => `
         <tr class="hw-row" data-line="${esc(l.id)}">
-          <td><input type="checkbox" ${lineBasket.has(l.id) ? 'checked' : ''} ${!canDo ? 'disabled' : ''}></td>
+          <td><input type="checkbox" aria-label="${esc(l.phoneNumber)}" ${lineBasket.has(l.id) ? 'checked' : ''} ${!canDo ? 'disabled' : ''}></td>
           <td class="mono cell-title">${esc(l.phoneNumber)}</td>
           <td>${esc(l.operator || '—')}</td>
           <td class="cell-sub">${esc(l.plan || '—')}</td>
@@ -474,7 +474,7 @@ Views.handover = async function (el) {
             </div>
             <button class="icon-btn" data-remove="${esc(asset.id)}" title="${esc(t('handover.remove'))}"><span class="ms">close</span></button>
           </div>
-          ${String(asset.notes || '').trim() ? `<div class="basket-asset-note"><span class="ms ms-sm">sticky_note_2</span> ${esc(String(asset.notes).trim())}</div>` : ''}
+          ${String(asset.notes || '').trim() ? `<div class="basket-asset-note"><span class="ms ms-sm" aria-hidden="true">sticky_note_2</span><span><strong>${esc(t('hr.notes'))}:</strong> ${esc(String(asset.notes).trim())}</span></div>` : ''}
           <div class="basket-note-label">${esc(t('handover.deliveryNote'))}</div>
           <input data-note="${esc(asset.id)}" placeholder="${esc(t('handover.deliveryNotePh'))}" value="${esc(note)}">
         </div>`);
@@ -1042,7 +1042,7 @@ async function printHandover(h) {
 
   openModal({
     title: t('handover.printPreview'),
-    wide: true,
+    xwide: true,
     body: `
       ${handoverTplSelectHtml(selectedTplId, frozen)}
       <div class="edit-hint"><span class="ms ms-sm">edit</span>
@@ -1058,6 +1058,19 @@ async function printHandover(h) {
         ? `<button class="btn btn-outline" id="do-download"><span class="ms">download</span> ${esc(t('common.download'))} PDF</button>` : ''}
       <button class="btn btn-primary" id="do-print"><span class="ms">print</span> ${esc(t('common.print'))}</button>`,
     onMount(overlay) {
+      // The sheet is a fixed A4 width: shrink it when the window is narrower, so
+      // the last column is not cut off. Screen only, the printed copy is unscaled.
+      const stage = $('#ho-preview-scroll', overlay);
+      const fit = () => {
+        const { paddingLeft, paddingRight } = getComputedStyle(stage);
+        const room = stage.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+        const sheets = [...stage.querySelectorAll('.preview-paper')];
+        sheets.forEach((sheet) => { sheet.style.zoom = ''; });
+        const width = Math.max(0, ...sheets.map((sheet) => sheet.offsetWidth));
+        if (room > 0 && width > room) sheets.forEach((sheet) => { sheet.style.zoom = room / width; });
+      };
+      new ResizeObserver(fit).observe(stage);
+      fit();
       const refreshPreview = () => {
         const sel = $('#ho-tpl-select', overlay);
         buildPrintRoot(sel ? sel.value : selectedTplId);
@@ -1066,6 +1079,7 @@ async function printHandover(h) {
           scroll.innerHTML = pages.map((_, gi) => `<div class="preview-paper" contenteditable="true" spellcheck="false">${
             $('#print-root').children[gi].outerHTML
           }</div>`).join('');
+          fit();
         }
       };
       const sel = $('#ho-tpl-select', overlay);
@@ -1092,10 +1106,7 @@ async function printHandover(h) {
           const resp = await fetch(`/api/handovers/${h.id}/pdf?lang=${encodeURIComponent(lang)}${tplQ}`, {
             headers: { Authorization: 'Bearer ' + Auth.token },
           });
-          if (!resp.ok) {
-            const j = await resp.json().catch(() => ({}));
-            throw new Error(j.error || 'PDF could not be generated');
-          }
+          if (!resp.ok) throw new Error(await refusalText(resp));
           const blob = await resp.blob();
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);

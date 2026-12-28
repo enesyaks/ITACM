@@ -40,11 +40,11 @@ function safeFilename(name, fallbackExt) {
 async function validateUpload({ base64, filename } = {}) {
   if (!base64) throw HttpError.badRequest('base64 file content is required');
   const buffer = Buffer.from(String(base64).split(',').pop(), 'base64');
-  if (!buffer.length) throw HttpError.badRequest('Empty file');
-  if (buffer.length > MAX_BYTES) throw HttpError.badRequest('File exceeds the 8MB limit');
+  if (!buffer.length) throw HttpError.badRequest('Empty file', { code: 'file_empty', value: filename });
+  if (buffer.length > MAX_BYTES) throw HttpError.badRequest('File exceeds the 8MB limit', { code: 'file_large', value: filename, max: 8 });
   const mime = sniffType(buffer);
   if (!mime) {
-    throw HttpError.badRequest('Unsupported or potentially unsafe file — only PDF, PNG, JPEG or WebP are accepted');
+    throw HttpError.badRequest('Unsupported or potentially unsafe file — only PDF, PNG, JPEG or WebP are accepted', { code: 'file_type', value: filename });
   }
   await scanner.scanBuffer(buffer);
   return { buffer, mime, filename: safeFilename(filename, EXT[mime]) };
@@ -52,11 +52,11 @@ async function validateUpload({ base64, filename } = {}) {
 
 async function validateLogo(logo) {
   if (logo == null) return;
-  if (typeof logo !== 'string' || logo.length > 400000) throw HttpError.badRequest('Invalid logo (max ~300KB)');
+  if (typeof logo !== 'string' || logo.length > 400000) throw HttpError.badRequest('Invalid logo (max ~300KB)', { code: 'logo_invalid' });
   const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(logo);
-  if (!match) throw HttpError.badRequest('Logo must be a PNG, JPEG or WebP data:image URL');
+  if (!match) throw HttpError.badRequest('Logo must be a PNG, JPEG or WebP data:image URL', { code: 'logo_invalid' });
   const bytes = Buffer.from(match[2], 'base64');
-  if (sniffType(bytes) !== match[1]) throw HttpError.badRequest('Invalid logo content');
+  if (sniffType(bytes) !== match[1]) throw HttpError.badRequest('Invalid logo content', { code: 'logo_invalid' });
   await scanner.scanBuffer(bytes);
 }
 
