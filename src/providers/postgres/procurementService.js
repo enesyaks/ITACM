@@ -135,6 +135,10 @@ async function change(input, actor) {
     const readable = await renewals.readerFor(actor, input.assetIds);
     return withDepartments(c => renewals.open(c, { ...input, item }, readable));
   }
+  if (action === 'keep') {
+    const readable = await renewals.readerFor(actor, [input.assetId]);
+    return withDepartments(c => renewals.keep(c, input.assetId, readable, actor));
+  }
   if (action === 'budget') {
     const year = Number(input.year);
     requireValue(Number.isInteger(year) && year >= 2000 && year <= 2200);

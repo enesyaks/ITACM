@@ -29,8 +29,6 @@ async function scope(u) {
   return rows.map((r) => r.name);
 }
 async function requireAccess(u, write = true) {
-  if (!(await query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled')).rowCount)
-    throw HttpError.notFound('Module disabled');
   if (manages(u)) return null;
   if (!write) {
     const allowed = await scope(u);
@@ -42,10 +40,8 @@ const buys = async (u) => {
   const { checkPermission } = require('./permissionService');
   return (await checkPermission(u, 'procurement', 'manage')) && (await checkPermission(u, 'dashboard', 'read'));
 };
-const moduleOn = async () =>
-  (await query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled')).rowCount > 0;
 /** Purchasing sets budgets. An unrestricted Admin does too, without gaining purchasing. */
-const writesBudgets = async (u) => (await buys(u)) || (manages(u) && (await moduleOn()));
+const writesBudgets = async (u) => (await buys(u)) || manages(u);
 const readsAllBudgets = writesBudgets;
 /** Departments whose budget this user may read; null = all of them. */
 const budgetScope = async (u) => ((await readsAllBudgets(u)) ? null : requireAccess(u, false));

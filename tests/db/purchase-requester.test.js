@@ -10,7 +10,7 @@ test('who may ask for a purchase and who sees its budget (008)', db.skipReason ?
   t.after(async () => { await app.close(); await db.teardown(); });
   const { query, call } = app;
   const org = require('../../src/providers/postgres/orgService');
-  await query(`UPDATE app_settings SET approvals='{"enabled":true}', renewals_enabled=true, currency='TRY'`);
+  await query(`UPDATE app_settings SET approvals='{"enabled":true}', currency='TRY'`);
   const [salesBoss, opsBoss] = [await app.login('Portal'), await app.login('Portal')];
   await org.addDepartment('Sales', salesBoss.emp.id);
   await org.addDepartment('Ops', opsBoss.emp.id);

@@ -37,20 +37,11 @@ test(
     await l.change({ id, action: 'accept', version: 1 }, other);
     await l.change({ id, action: 'return' }, u);
     await assert.rejects(l.change({ id, action: 'return' }, u));
-    await assert.rejects(l.list(u, true));
-    await assert.rejects(l.change({ id: a.id, action: 'price', price: 900 }, u));
-    const settings = require(root + 'settingsService');
-    await settings.saveSettings({ renewalsEnabled: true });
     // Unrestricted IT administrators plan budgets, scoped administrators cannot.
     await assert.rejects(l.list({ ...other, customConstraints: { department: ['IT'] } }, true));
     await l.change({ id: a.id, action: 'price', price: 900 }, u);
     assert.equal((await l.list(u, true)).assets.find((x) => x.id === a.id).price, 900);
     assert.equal((await l.list(u)).assets.find((x) => x.id === a.id).price, undefined);
-    await settings.saveSettings({ renewalsEnabled: false });
-    await assert.rejects(l.list(u, true));
-    await settings.saveSettings({ renewalsEnabled: true });
-    assert.equal((await l.list(u, true)).assets.find((x) => x.id === a.id).price, 900);
-    await settings.saveSettings({ renewalsEnabled: false });
     const booking = { action: 'book', id: a.id, starts: due, ends: due, purpose: 'Meeting' };
     const personal = { ...booking, kind: 'employee', employeeId: e.id };
     await assert.rejects(l.change({ ...personal, employeeId: null }, u));

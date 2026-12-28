@@ -2,7 +2,8 @@
 /**
  * The link between a purchase and the devices it replaces. A link is open until
  * the replacement is received (`replaced_at`) or the draft is cancelled
- * (`released_at`). Handing over, returning and disposing stay in their own
+ * (`released_at`). A replaced device that stays in use is released too, and can be
+ * renewed again. Handing over, returning and disposing stay in their own
  * flows; closing() only says which of them comes next.
  */
 const { query } = require('./pool');
@@ -53,9 +54,6 @@ async function lockDevices(client, ids) {
   return rows;
 }
 
-const moduleOn = async (client) =>
-  (await client.query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled')).rowCount > 0;
-
 /**
  * One draft per department for the chosen devices. The department is the one of
  * the person using the device; `departments` ({ assetId: name }) answers only
@@ -65,7 +63,6 @@ async function open(client, { item, assetIds, departments = {} }, readable) {
   if (!Array.isArray(assetIds) || !assetIds.length || assetIds.length > MAX_DEVICES || !assetIds.every(isUuid)
       || new Set(assetIds).size !== assetIds.length || !departments || typeof departments !== 'object')
     refuse('Invalid purchase details');
-  if (!(await moduleOn(client))) refuse('Renewal unavailable');
   const assets = await lockDevices(client, assetIds);
   if (assets.length !== assetIds.length) refuse('Unknown asset tag');
   for (const a of assets) if (!(await readable(a))) throw HttpError.forbidden('Access denied: insufficient permissions for asset:read');
@@ -98,7 +95,7 @@ async function open(client, { item, assetIds, departments = {} }, readable) {
 /** The older one-device call: same lock and link, and still no question about departments. */
 async function openSingle(client, item, assetId) {
   const [asset] = await lockDevices(client, [assetId]);
-  if (!asset || ['Sold', 'Scrap'].includes(asset.status) || !(await moduleOn(client)) || (await linked(client, [assetId])).length)
+  if (!asset || ['Sold', 'Scrap'].includes(asset.status) || (await linked(client, [assetId])).length)
     refuse('Renewal unavailable');
   return { id: (await insertDraft(client, { item, assets: [asset], department: asset.department, single: true })).id };
 }
@@ -133,6 +130,24 @@ async function replace(client, draftId, received, replaces, readable) {
     `UPDATE purchase_renewals r SET replaced_at=now(),replaced_by=x.new
      FROM unnest($2::uuid[],$3::uuid[]) AS x(old,new) WHERE r.draft_id=$1 AND r.asset_id=x.old`,
     [draftId, ids, received.slice(0, count).map((a) => a.id)]);
+}
+
+/** The replacement went elsewhere and the old device stays: it may enter the renewal list again. */
+async function keep(client, assetId, readable, actor) {
+  if (!isUuid(assetId)) refuse('Invalid purchase details');
+  const [asset] = await lockDevices(client, [assetId]);
+  if (!asset) refuse('Unknown asset tag');
+  if (!(await readable(asset))) throw HttpError.forbidden('Access denied: insufficient permissions for asset:read');
+  const { rows: links } = await client.query(
+    'SELECT draft_id,replaced_at FROM purchase_renewals WHERE asset_id=$1 AND released_at IS NULL FOR UPDATE', [assetId]);
+  if (!links.length || links.some((r) => !r.replaced_at) || ['Sold', 'Scrap'].includes(asset.status))
+    throw HttpError.conflict('Not waiting for a decision after a delivery', { code: 'renewal_not_replaced', value: asset.asset_tag });
+  if ((await client.query("SELECT 1 FROM asset_wipes WHERE asset_id=$1 AND state NOT IN ('cancelled','closed')", [assetId])).rowCount)
+    throw HttpError.conflict('Pending disposal review', { code: 'disposal_pending' });
+  await client.query('UPDATE purchase_renewals SET released_at=now() WHERE asset_id=$1 AND released_at IS NULL', [assetId]);
+  await client.query("INSERT INTO system_audit_log(action,actor_id,summary,meta) VALUES('renewal.keep',$1,$2,$3)",
+    [actor.uid, asset.asset_tag, { asset: assetId, purchases: links.map((r) => r.draft_id) }]);
+  return { id: assetId };
 }
 
 /** Asks the asset permission once per department, category and place. */
@@ -187,7 +202,7 @@ async function closing(user) {
       EXISTS(SELECT 1 FROM asset_wipes w WHERE w.asset_id=a.id AND w.state NOT IN ('cancelled','closed')) AS disposing
      FROM purchase_renewals r JOIN assets a ON a.id=r.asset_id
      LEFT JOIN employees e ON e.id=a.current_employee_id LEFT JOIN assets n ON n.id=r.replaced_by
-     WHERE r.replaced_at IS NOT NULL AND a.status NOT IN ('Sold','Scrap')
+     WHERE r.replaced_at IS NOT NULL AND r.released_at IS NULL AND a.status NOT IN ('Sold','Scrap')
        AND NOT EXISTS(SELECT 1 FROM purchase_renewals later WHERE later.asset_id=r.asset_id
          AND later.released_at IS NULL AND (later.replaced_at IS NULL OR later.replaced_at>r.replaced_at))
      ORDER BY r.replaced_at,a.asset_tag`);
@@ -205,4 +220,4 @@ async function closing(user) {
   return list;
 }
 
-module.exports = { MARKER, reader, readerFor, readerForDraft, redact, open, openSingle, release, replace, closing };
+module.exports = { MARKER, reader, readerFor, readerForDraft, redact, open, openSingle, release, replace, keep, closing };

@@ -12,7 +12,7 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
   t.after(async () => { await app.close(); await db.teardown(); });
   const { query, call } = app;
   const org = require('../../src/providers/postgres/orgService');
-  await query(`UPDATE app_settings SET approvals='{"enabled":true}', renewals_enabled=true, currency='TRY'`);
+  await query(`UPDATE app_settings SET approvals='{"enabled":true}', currency='TRY'`);
   const boss = await app.login('Portal');
   await org.addDepartment('Sales', boss.emp.id);
   await org.addDepartment('Ops', boss.emp.id);
