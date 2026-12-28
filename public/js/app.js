@@ -2935,7 +2935,7 @@ function showHelp() {
       <div class="gs-item">${badge('Helpdesk')}<div style="flex:1">${esc(t('hlp.roleHelpdesk'))}</div></div>
       <div class="gs-item">${badge('Viewer')}<div style="flex:1">${esc(t('hlp.roleViewer'))}</div></div>
       <div class="gs-section">${esc(t('hlp.about'))}</div>
-      <div class="cell-sub">ITACM — IT Asset Control Pro${AppConfig.version ? ` v${esc(AppConfig.version)}` : ''}. Backend: ${esc(AppConfig.backend)}.
+      <div class="cell-sub">ITACM — IT Asset Control Pro${AppConfig.version ? ` v${esc(AppConfig.version)}` : ''}. ${esc(t('app.database'))}: ${esc(AppConfig.backend)}.
         ${esc(t('hlp.aboutText'))}</div>`,
     foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
     onMount(overlay) {
@@ -3196,20 +3196,20 @@ async function showSettings() {
               <span class="ob-hint">Applies to this browser; also saved as the instance default.</span>
             </div>
             <div class="form-field">
-              <label>Default currency</label>
+              <label>${esc(t('set.currency'))}</label>
               <select id="set-currency">
                 ${currencyOptionsForSelect(AppConfig.currency).map((o) =>
                   `<option value="${esc(o.value)}" ${appCurrency() === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
               </select>
-              <span class="ob-hint">Used for lines, repairs, sales. Contracts can still pick USD / EUR etc. per deal.</span>
+              <span class="ob-hint">${esc(t('set.currencyHint'))}</span>
             </div>
             <div class="form-field">
-              <label>Asset tag prefix</label>
+              <label>${esc(t('ob.assetTagPrefixLabel'))}</label>
               <input id="set-tag-prefix" value="${esc(AppConfig.assetTagPrefix || 'IT')}" maxlength="12"
                 autocomplete="off" spellcheck="false" pattern="[A-Za-z0-9]{1,12}"
                 style="text-transform:uppercase;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.04em;max-width:10rem"
                 placeholder="IT">
-              <span class="ob-hint">Auto tags become <strong class="mono" id="set-tag-sample">${esc((AppConfig.assetTagPrefix || 'IT') + '-1001')}</strong>. Network/Server tags stay manual. Existing tags are unchanged.</span>
+              <span class="ob-hint">${esc(t('set.tagHint')).replace('{tag}', () => `<strong class="mono" id="set-tag-sample">${esc((AppConfig.assetTagPrefix || 'IT') + '-1001')}</strong>`)}</span>
             </div>
             <div class="form-field full">
               <label>Company address <span class="ob-hint">(optional — under the logo on zimmet forms)</span></label>
@@ -3615,7 +3615,7 @@ function handoverTplSelectHtml(selectedId, frozen) {
 function showProfile() {
   const p = Auth.profile;
   openModal({
-    title: 'My profile',
+    title: t('nav.profile'),
     body: `
       <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px">
         <span class="avatar" style="width:48px;height:48px;font-size:16px">${esc(initials(p.username || p.email))}</span>
@@ -3625,9 +3625,9 @@ function showProfile() {
         </div>
         <span style="margin-left:auto">${badge(p.role)}</span>
       </div>
-      <div class="cell-sub">Backend: ${esc(AppConfig.backend)} • Company: ${esc(AppConfig.companyName || '—')}</div>`,
-    foot: `<button class="btn btn-outline" data-close>Close</button>
-           <button class="btn btn-danger" id="profile-logout"><span class="ms">logout</span> Sign out</button>`,
+      <div class="cell-sub">${esc(t('app.database'))}: ${esc(AppConfig.backend)} • ${esc(t('ob.secCompany'))}: ${esc(AppConfig.companyName || '—')}</div>`,
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>
+           <button class="btn btn-danger" id="profile-logout"><span class="ms">logout</span> ${esc(t('common.signout'))}</button>`,
     onMount(overlay) {
       $('#profile-logout', overlay).addEventListener('click', () => { closeModal(); logout(); });
     },

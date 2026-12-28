@@ -25,7 +25,7 @@
 #onboarding-screen .onb-field {line-height:1.5;min-width:0}
 .ob-review,#onboarding-screen .ob-desk {display:flex;align-items:center;gap:12px;background:var(--surface-low);color:var(--on-surface);padding:16px;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}
 .ob-review p {font-size:13px;line-height:1.55;margin:6px 0 0}
-.ob-desk .ms {margin-inline-start:auto}
+.ob-desk .ms {margin-inline-start:auto;flex:none}
 #onboarding-screen #ob-tpl-cards {grid-template-columns:repeat(2,minmax(0,1fr));max-height:38dvh;overflow:auto;padding:5px}
 #onboarding-screen .ob-tpl-card {background:var(--surface-low);color:var(--on-surface);min-width:0}
 #onboarding-screen .ob-tpl-card.selected {outline:2px solid var(--primary-container)}

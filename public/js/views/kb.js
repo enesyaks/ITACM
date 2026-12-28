@@ -148,17 +148,18 @@ Views.kb = async function (el) {
       onMount(ov) {
         $('#kb-e-save', ov).addEventListener('click', async () => {
           const body = { title: $('#kb-e-title', ov).value.trim(), category: $('#kb-e-cat', ov).value.trim(), body: $('#kb-e-body', ov).value.trim(), published: $('#kb-e-pub', ov).checked };
+          if (!body.title) return toast(t('common.titleRequired'), 'error');
           try {
             if (a) await api('/kb/' + encodeURIComponent(a.id), { method: 'PATCH', body });
             else await api('/kb', { method: 'POST', body });
-            closeModal(); toast(t('tk.saved'), 'success'); refresh();
+            closeModal(); toast(t('kb.saved'), 'success'); refresh();
           } catch (err) { toast(err.message, 'error'); }
         });
         $('#kb-e-del', ov)?.addEventListener('click', async () => {
           confirmModal(t('kb.deleteConfirm'), async () => {
             await api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' });
             closeModal();
-            toast(t('tk.saved'),'success');
+            toast(t('kb.deleted'),'success');
             refresh();
           });
         });
