@@ -24,3 +24,16 @@ WHERE i.result IN ('notMine','unrouted') AND i.closed_at IS NULL AND NOT CASE
   WHEN i.kind='assets_manager' THEN
     EXISTS (SELECT FROM assets a WHERE a.id=i.item_id AND a.current_employee_id=i.employee_id)
   ELSE EXISTS (SELECT FROM mobile_lines l WHERE l.id=i.item_id AND l.current_employee_id=i.employee_id) END;
+
+-- The renewal module switch is gone. Where it was off (the default), a budget shared
+-- earlier could not be read; it must not open by itself now. Sharing again is up to
+-- an administrator, and the audit log says who had which department.
+WITH ended AS (
+  DELETE FROM renewal_access
+  WHERE NOT EXISTS (SELECT FROM app_settings WHERE id=1 AND renewals_enabled)
+  RETURNING user_id,department_id
+)
+INSERT INTO system_audit_log(action,summary,meta)
+SELECT 'renewal.access',concat_ws(' · ',u.email,d.name),
+  jsonb_build_object('user',u.id,'email',u.email,'department',d.id,'departmentName',d.name,'enabled',false,'reason','module_off')
+FROM ended JOIN users u ON u.id=ended.user_id JOIN departments d ON d.id=ended.department_id;
