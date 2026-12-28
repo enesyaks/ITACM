@@ -1176,6 +1176,10 @@ async function categories() {
   return [...new Set([...managed, ...used])].sort((a, b) => String(a).localeCompare(String(b)));
 }
 
+// One problem reported by four people is one target to meet, not four: a ticket
+// linked to another is worked through that one, and only the master is measured.
+const measured = 'linked_to_id IS NULL';
+
 // Service-desk KPI counts for the stats strip. Breach is computed live (open
 // tickets past their resolution target) so it doesn't wait on the scheduler.
 async function stats() {
@@ -1183,12 +1187,12 @@ async function stats() {
     SELECT
       COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled')) AS open,
       COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled') AND assignee_user_id IS NULL) AS unassigned,
-      COUNT(*) FILTER (WHERE status NOT IN ('resolved','closed','cancelled') AND resolved_at IS NULL
+      COUNT(*) FILTER (WHERE ${measured} AND status NOT IN ('resolved','closed','cancelled') AND resolved_at IS NULL
                          AND resolve_due_at IS NOT NULL AND resolve_due_at < COALESCE(sla_paused_at, now())) AS breached,
       COUNT(*) FILTER (WHERE resolved_at >= date_trunc('day', now())) AS resolved_today,
       -- SLA compliance over the last 30 days of resolved tickets (met resolution target)
-      COUNT(*) FILTER (WHERE resolved_at >= now() - interval '30 days' AND resolve_due_at IS NOT NULL) AS resolved_measurable,
-      COUNT(*) FILTER (WHERE resolved_at >= now() - interval '30 days' AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS resolved_met,
+      COUNT(*) FILTER (WHERE resolved_at >= now() - interval '30 days' AND ${measured} AND resolve_due_at IS NOT NULL) AS resolved_measurable,
+      COUNT(*) FILTER (WHERE resolved_at >= now() - interval '30 days' AND ${measured} AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS resolved_met,
       ROUND(AVG(csat_rating) FILTER (WHERE csat_rating IS NOT NULL), 1) AS csat_avg,
       COUNT(*) FILTER (WHERE csat_rating IS NOT NULL) AS csat_count
     FROM tickets`);
@@ -1221,7 +1225,7 @@ const unanswered = `first_response_at IS NULL AND status <> 'cancelled'
 // A first response is counted when its outcome is settled: at the answer, or at
 // the target once that has passed. A late answer therefore does not move a miss
 // out of a period that was already reported.
-const responseSettled = `response_due_at IS NOT NULL
+const responseSettled = `${measured} AND response_due_at IS NOT NULL
   AND LEAST(first_response_at, response_due_at) BETWEEN $1 AND $2 AND (first_response_at IS NOT NULL OR (${unanswered}))`;
 
 /**
@@ -1286,6 +1290,7 @@ async function slaDetail({ from, to } = {}) {
     LEFT JOIN employees re ON re.id = t.requester_employee_id
     LEFT JOIN companies co ON co.id = re.company_id
     LEFT JOIN users     au ON au.id = t.assignee_user_id
+    WHERE t.${measured}
     ORDER BY t.resolve_breached_at IS NULL, t.resolved_at DESC NULLS FIRST, t.created_at DESC
     LIMIT 5000`, params);
 
@@ -1302,8 +1307,8 @@ async function report({ from, to } = {}) {
       COUNT(*) FILTER (WHERE created_at BETWEEN $1 AND $2 AND type='request') AS opened_requests,
       COUNT(*) FILTER (WHERE ${inRes}) AS resolved,
       COUNT(*) FILTER (WHERE closed_at BETWEEN $1 AND $2) AS closed,
-      COUNT(*) FILTER (WHERE ${inRes} AND resolve_due_at IS NOT NULL) AS res_measurable,
-      COUNT(*) FILTER (WHERE ${inRes} AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS res_met,
+      COUNT(*) FILTER (WHERE ${inRes} AND ${measured} AND resolve_due_at IS NOT NULL) AS res_measurable,
+      COUNT(*) FILTER (WHERE ${inRes} AND ${measured} AND resolve_due_at IS NOT NULL AND resolved_at <= resolve_due_at) AS res_met,
       COUNT(*) FILTER (WHERE ${responseSettled}) AS resp_measurable,
       COUNT(*) FILTER (WHERE ${responseSettled} AND first_response_at <= response_due_at) AS resp_met,
       ROUND(AVG((EXTRACT(EPOCH FROM (resolved_at - created_at)) - sla_pause_ms / 1000.0)/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
@@ -1320,7 +1325,7 @@ async function report({ from, to } = {}) {
 
   const { rows: agents } = await query(`
     WITH activity AS (
-      SELECT assignee_user_id, resolved_at, created_at, resolve_due_at, sla_pause_ms, csat_rating,
+      SELECT assignee_user_id, linked_to_id, resolved_at, created_at, resolve_due_at, sla_pause_ms, csat_rating,
              resolved_at BETWEEN $1 AND $2 AS solved, closed_at BETWEEN $1 AND $2 AS closed
       FROM ${reported} t WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
     )
@@ -1328,8 +1333,8 @@ async function report({ from, to } = {}) {
       COUNT(*) FILTER (WHERE t.solved)::int AS resolved,
       COUNT(*) FILTER (WHERE t.closed)::int AS closed,
       ROUND(AVG((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
-      COUNT(*) FILTER (WHERE t.solved AND t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
-      COUNT(*) FILTER (WHERE t.solved AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
+      COUNT(*) FILTER (WHERE t.solved AND t.${measured} AND t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
+      COUNT(*) FILTER (WHERE t.solved AND t.${measured} AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
       COUNT(t.csat_rating) FILTER (WHERE t.solved)::int AS votes,
       ROUND(AVG(t.csat_rating) FILTER (WHERE t.solved), 2) AS csat_avg
     FROM activity t JOIN users au ON au.id = t.assignee_user_id
@@ -2027,7 +2032,7 @@ async function submitCsatByToken(token, body = {}) {
  * Stamp newly-breached SLA legs (once each) and log them to ticket_activity.
  * Called from the 1-minute scheduler tick. The `<> breached_at IS NULL` guard
  * plus the RETURNING set makes each breach fire exactly one activity row, even
- * across overlapping ticks. Safe to run when the module is off (matches nothing).
+ * across overlapping ticks. Linked tickets are left to their master. Safe to run when the module is off (matches nothing).
  */
 async function sweepSlaBreaches() {
   await releaseApprovalWaits();
@@ -2042,7 +2047,7 @@ async function sweepSlaBreaches() {
     const { rows } = await query(
       `UPDATE tickets SET ${l.col} = now()
         WHERE ${l.col} IS NULL AND ${l.done} IS NULL AND ${l.due} IS NOT NULL AND ${l.due} < now()
-          AND status NOT IN ('resolved','closed','cancelled')${l.extra}
+          AND status NOT IN ('resolved','closed','cancelled') AND ${measured}${l.extra}
         RETURNING id, number, subject, priority, assignee_user_id AS "assigneeUserId", ${l.due} AS "dueAt"`
     );
     for (const r of rows) {
