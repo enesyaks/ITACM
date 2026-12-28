@@ -27,7 +27,7 @@ function totpMatches(code, stored) {
 }
 /** The refusal for a wrong code, or for a right one that this server can no longer check. */
 function mfaRefused(stored, message = 'Invalid authentication code') {
-  if (!mfaUnreadable(stored)) return HttpError.unauthorized(message);
+  if (!mfaUnreadable(stored)) return HttpError.unauthorized(message, { code: 'mfa_code_invalid' });
   return HttpError.unauthorized('Authenticator codes cannot be checked because JWT_SECRET on this server has changed — '
     + 'use a backup code, then set up two-step verification again', { code: 'mfa_unreadable' });
 }
@@ -553,7 +553,7 @@ async function verifyMfaLogin({ mfaToken, code, backupCode, rememberMe }, meta =
   }
 
   await logLoginFailure({ email:user.email, reason:'bad_mfa', method:'mfa', ip:meta.ip, userAgent:meta.userAgent });
-  throw backupCode ? HttpError.unauthorized('Invalid authentication code') : mfaRefused(user.mfa_secret);
+  throw backupCode ? HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' }) : mfaRefused(user.mfa_secret);
 }
 
 async function verifyToken(token) {
@@ -713,10 +713,9 @@ async function mfaSetupConfirm(user, { code }) {
     [user.uid]
   );
   const pending = rows[0]?.mfa_pending_secret;
-  if (!pending) throw HttpError.badRequest('No MFA setup in progress — start setup again');
-  if (mfaUnreadable(pending)) throw HttpError.badRequest('No MFA setup in progress — start setup again');
+  if (!openMfaSecret(pending)) throw HttpError.badRequest('No MFA setup in progress — start setup again', { code: 'mfa_expired' });
   if (!totpMatches(code, pending)) {
-    throw HttpError.badRequest('Invalid code — check your authenticator app');
+    throw HttpError.badRequest('Invalid code — check your authenticator app', { code: 'mfa_code_invalid' });
   }
   const backups = generateBackupCodes();
   const hashes = await Promise.all(backups.map((c) => bcrypt.hash(c, 10)));
@@ -741,7 +740,7 @@ async function mfaDisable(user, { password, code }) {
   if (!row) throw HttpError.unauthorized();
   if (!row.mfa_enabled) return { enabled: false };
   const pwdOk = await bcrypt.compare(password || '', row.password_hash);
-  if (!pwdOk) throw HttpError.unauthorized('Password is incorrect');
+  if (!pwdOk) throw HttpError.unauthorized('Password is incorrect', { code: 'password_wrong' });
   if (!totpMatches(code, row.mfa_secret)) throw mfaRefused(row.mfa_secret);
   await query(
     `UPDATE users

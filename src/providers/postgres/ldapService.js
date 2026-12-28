@@ -204,10 +204,10 @@ async function prepareConfig(input, user) {
 
   if (enabled) {
     ldap.assertUrl(url);
-    if (!bindDn) throw HttpError.badRequest('A bind DN (service account) is required');
-    if (!baseDn) throw HttpError.badRequest('A search base DN is required');
+    if (!bindDn) throw HttpError.badRequest('A bind DN (service account) is required', { code: 'ldap_fields' });
+    if (!baseDn) throw HttpError.badRequest('A search base DN is required', { code: 'ldap_fields' });
     assertPasswordReadable(cur, input.bindPassword);
-    if (!nextPassword) throw HttpError.badRequest('A bind password is required');
+    if (!nextPassword) throw HttpError.badRequest('A bind password is required', { code: 'ldap_fields' });
   }
   for (const key of ['userFilter', 'loginFilter']) {
     const f = String(input[key] || '').trim();
