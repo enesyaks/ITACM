@@ -4,6 +4,59 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.25.0] — 2026-12-28
+
+### Before you upgrade
+Back up PostgreSQL and uploaded files, and keep your `JWT_SECRET`. Database migrations 133–144 run at start-up. To return to an older version, restore the backup; starting the old image alone is not enough.
+
+- **API keys:** Keys with wider access than the permission group of the account that created them are revoked during the upgrade. **Integrations** shows the reason. If an external system uses one, create a new key from an account with suitable access.
+- **Budget sharing:** The renewal module switch is gone. If the module was off or never turned on, earlier budget shares are deleted. The audit log records who had which department; share again if needed. If the module was on, shares are kept. The budget screen is now available in every installation to administrators with access.
+- **Health check:** `/api/health` no longer returns `dataDir.path` or `dataDir.error`. If your monitoring reads them, use `dataDir.writable`. It now returns 200 instead of 503 while every connection is busy but the database still answers.
+- **Empty server settings:** Saving empty SMTP, IMAP or LDAP settings when no server is stored now returns 400. Check any scripts that call these endpoints.
+- **Microsoft mail method:** If incoming or outgoing mail uses the Microsoft method with a server that is not Microsoft's, mail stops and the screen gives the reason. Correct the server name after the upgrade and resend any messages marked as failed.
+- **Older backups:** Two-step verification keys are now encrypted at rest. Backups made before this version hold them as plain text. Delete old backups you no longer need, local and remote. If others may have seen one, set up two-step verification again for the accounts in it.
+- **`JWT_SECRET`:** If this value changes, authenticator codes stop working. A backup code or the `--clear-mfa` command is needed; see the operations guide.
+- **Resolving tickets:** A resolution code and note are now required. Tools that resolve tickets through the API must send both.
+
+### Purchasing and budgets
+- Orders and budgets share one **Purchasing** menu. Old addresses redirect there.
+- Filter ageing devices in Hardware or Network & Servers and add them to a purchase in bulk.
+- See the remaining budget on quotes, approvals and orders. Going over shows a warning and does not block the order.
+- Choose which old devices a partial delivery replaces. Return, dispose of or sell the old device, or keep it in use.
+- The purchase price is recorded on received devices.
+- Deleting a department with a budget, open purchases or teams asks where they should move.
+
+### Verification
+- Send device and phone line checks to managers instead of employees.
+- Items nobody could confirm wait for IT in their own review list.
+
+### Service Desk
+- The resolution clock stops while a ticket is waiting, resolved or in approval, and continues with the time left.
+- A reply to a resolved ticket reopens it. Closed tickets stay closed.
+- Reports count the first resolution, leave out waiting time and show tickets nobody answered.
+- People in the built-in Helpdesk and Admin permission groups can now open, answer, assign and resolve tickets, and receive ticket notifications. If you set ticket permissions on these groups yourself, your settings are kept. An administrator without ticket access can no longer add people to these groups.
+
+### Email and backups
+- Outgoing email is retried after temporary failures, and delivery problems appear on the ticket. Replies also reach senders without an account.
+- Unencrypted mail connections need your explicit permission. Existing settings keep working.
+- If a remote backup upload fails, only the remote copy is retried and the screen gives the reason. Packages with missing documents are not restored.
+- Use `NODE_EXTRA_CA_CERTS` for your own certificate authority.
+
+### Interface
+- Irreversible actions are confirmed in one consistent window that explains what will happen.
+- Server messages and record history appear in your language, in all 12 languages.
+- Buttons and notifications are readable in the dark theme. Device details open with an ad blocker on.
+- A short database outage no longer signs you out.
+
+### Security
+- Tighter limits for API keys, permission groups, roles and department scope.
+- Stricter checks on the AI assistant's data queries and user scope.
+- Stronger handling and ticket matching of incoming email.
+- Responses to signed-out visitors no longer include server details.
+- A workspace can no longer be left without an active Owner.
+
+We recommend updating for these fixes.
+
 ## [1.24.0] — 2026-12-21
 
 ### File scanning

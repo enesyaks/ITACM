@@ -6,7 +6,7 @@
 
 ITACM, BT ekipleri için kendi sunucunuzda çalışan açık kaynaklı bir uygulamadır. Cihazları, zimmetleri, lisansları, satın almaları ve destek taleplerini tek yerde tutar; bir cihazın kimde olduğunu, hangi arızaları yaşadığını ve kaça mal olduğunu görürsünüz.
 
-[![v1.24.0](https://img.shields.io/badge/release-v1.24.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.24.0)
+[![v1.25.0](https://img.shields.io/badge/release-v1.25.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.25.0)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/dil-12-26375D?style=flat-square)](public/js/i18n.js)
