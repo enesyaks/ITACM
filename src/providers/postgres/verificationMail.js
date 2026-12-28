@@ -3,6 +3,10 @@ const {query} = require('./pool');
 const mail = require('./notificationService');
 const {renderTemplate} = require('../../utils/emailTemplates');
 
+// Resolve again on every read, send and decision. A former manager cannot act on an old link.
+const currentSeat = `EXISTS (SELECT FROM review_targets v WHERE v.id=i.item_id AND v.kind=replace(i.kind,'_manager','')
+  AND v.employee_id=i.employee_id AND i.reviewer_id=CASE WHEN i.kind LIKE '%_manager' THEN v.manager_id ELSE v.employee_id END)`;
+
 function baseUrl(config) {
   const raw = config.notify.appUrl || process.env.APP_URL || process.env.PUBLIC_URL;
   try {
@@ -44,10 +48,9 @@ async function deliver(job,config,templates,language) {
     const {rows} = await query(`SELECT r.due,e.full_name,count(*)::int AS n FROM verification_items i
       JOIN verification_rounds r ON r.id=i.round_id JOIN employees e ON e.id=i.employee_id
       WHERE i.round_id=$1 AND ${manager?"i.result='expired'":'i.result IS NULL'} AND e.status='Active'
-      AND ${manager?"e.manager_employee_id=$2 AND i.kind<>'license_manager'":'coalesce(i.reviewer_id,e.id)=$2'}
-      AND (i.reviewer_id IS NULL OR EXISTS (SELECT FROM license_review_targets v WHERE v.id=i.item_id
-        AND v.employee_id=i.employee_id AND i.reviewer_id=CASE WHEN i.kind='license_manager' THEN v.manager_id ELSE v.employee_id END))
-      AND ${manager?'r.due<=now()':'r.due>now()'} AND ($3 NOT IN ('verification_start','license_manager','license_employee') OR NOT r.reminded)
+      AND ${manager?"e.manager_employee_id=$2 AND i.kind NOT LIKE '%_manager'":'coalesce(i.reviewer_id,e.id)=$2'}
+      AND (i.reviewer_id IS NULL OR ${currentSeat})
+      AND ${manager?'r.due<=now()':'r.due>now()'} AND ($3 NOT IN ('verification_start','equipment_manager','license_manager','license_employee') OR NOT r.reminded)
       GROUP BY r.due,e.id,e.full_name ORDER BY e.full_name`,[id,recipient,event]);
     if (!rows.length) return;
     vars.dueAt=new Date(rows[0].due).toLocaleDateString(language || 'en',{dateStyle:'long'});
@@ -88,4 +91,4 @@ async function drain() {
     }
   } finally { running=false; }
 }
-module.exports={ready,drain};
+module.exports={ready,drain,currentSeat};
