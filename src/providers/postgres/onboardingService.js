@@ -4,6 +4,7 @@
 const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
+const { toDateString } = require('../../utils/pgDate');
 const { executeHandover } = require('./handoverService');
 const auditService = require('./auditService');
 
@@ -141,6 +142,7 @@ async function enrichOnboarding(row, items) {
   ]);
   return {
     ...mapRow(row),
+    startDate: toDateString(row.start_date),
     employee: emp.rows[0] ? mapRow(emp.rows[0]) : null,
     items,
     itemCount: items.length,
@@ -349,7 +351,7 @@ async function createOnboarding(body, itUser) {
 // Read the linked HR request and emit audit events only after commit.
 async function scheduledDetails(ob, itUser) {
   const a = actor(itUser);
-  const startDate = require('../../utils/pgDate').toDateString(ob.start_date);
+  const startDate = toDateString(ob.start_date);
   const items = await fetchItems(query, ob.id);
   const data = await enrichOnboarding(ob, items);
   try {
@@ -401,6 +403,7 @@ async function listOnboardings({ due = false, status, employeeId, departments, l
   );
   return rows.map((r) => ({
     ...mapRow(r),
+    startDate: toDateString(r.start_date),
     employee: {
       id: r.employee_id,
       fullName: r.full_name,

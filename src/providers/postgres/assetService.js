@@ -7,6 +7,7 @@ const {
   assertImeiFormat, assertImeiAvailable, assertImeiPairDistinct, conflictFromUniqueViolation,
 } = require('./assetSerial');
 const { HttpError } = require('../../utils/httpError');
+const { isFutureDay } = require('../../utils/purchaseDate');
 const { normalizeSale, formatSaleSummary, appendSaleToNotes } = require('../../utils/saleNote');
 const { resolveLifecycles, depreciationFor, lifecycleProgress } = require('../../utils/depreciation');
 
@@ -321,6 +322,7 @@ function sanitize(body, { partial = false } = {}) {
   }
   if (body.purchaseDate !== undefined) {
     data.purchase_date = body.purchaseDate ? new Date(body.purchaseDate) : null;
+    if (data.purchase_date && Number.isNaN(data.purchase_date.getTime())) throw HttpError.badRequest('Invalid purchaseDate');
   }
   if (body.lifecycleMonths !== undefined) {
     const m = body.lifecycleMonths === '' || body.lifecycleMonths == null ? null : Number(body.lifecycleMonths);
@@ -536,8 +538,13 @@ async function receiveHardware(client, input, actor, order) {
   return rows;
 }
 
+function assertPurchased(date) {
+  if (date && isFutureDay(date)) throw HttpError.badRequest('Purchase date cannot be in the future', { code: 'purchase_future' });
+}
+
 async function createAsset(body, itUser) {
   const data = sanitize(body);
+  assertPurchased(data.purchase_date);
   // A caller cannot mint an "Assigned"/"In Repair" asset out of thin air —
   // those states must go through POST /api/handovers and the maintenance flow
   // so the receipt/history/counter (or repair log) always exist.
@@ -649,6 +656,8 @@ async function updateAsset(assetId, body, itUser, { sync = false, heldStatuses =
     const { rows } = await t.query('SELECT * FROM assets WHERE id = $1 FOR UPDATE', [assetId]);
     const current = rows[0];
     if (!current) throw HttpError.notFound(`Asset ${assetId} not found`);
+    // The form sends the date back with every edit; one saved earlier must not block the rest.
+    if (data.purchase_date?.getTime() !== current.purchase_date?.getTime()) assertPurchased(data.purchase_date);
 
     if (sync) {
       if (['Assigned', 'In Repair'].includes(current.status) || heldStatuses.includes(data.status)) delete data.status;
@@ -1057,6 +1066,22 @@ async function listAssets({
   return { items: rows.map((r) => mapAssetRow(r, lifecycles)), total: totalRes.rows[0].n, nextCursor: null };
 }
 
+/** The cards above the hardware list: the same categories as the list, before its other filters. */
+async function assetSummary({ categories, status } = {}) {
+  const asList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const { rows: [n] } = await query(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE status = 'In Stock')::int AS "inStock",
+            count(*) FILTER (WHERE status = 'Assigned')::int AS assigned,
+            count(*) FILTER (WHERE status = 'In Repair')::int AS "inRepair"
+       FROM assets
+      WHERE (cardinality($1::text[]) = 0 OR category = ANY($1))
+        AND (cardinality($2::text[]) = 0 OR status = ANY($2))`,
+    [asList(categories), asList(status)]
+  );
+  return n;
+}
+
 /**
  * Asset IDs that have at least one assigned or returned history row
  * (i.e. were ever zimmet'ed to someone). Scoped to `assetIds` when provided.
@@ -1125,6 +1150,6 @@ async function returnAsset(assetId, { conditionNote } = {}, itUser, transaction)
 }
 
 module.exports = {
-  receiveHardware, createAsset, updateAsset, listAssets, getAsset, returnAsset, nextAssetTag,
+  receiveHardware, createAsset, updateAsset, listAssets, assetSummary, getAsset, returnAsset, nextAssetTag,
   listEverAssignedAssetIds,
 };

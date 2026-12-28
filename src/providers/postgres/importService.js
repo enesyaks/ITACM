@@ -12,6 +12,7 @@
  */
 const { query, withTransaction } = require('./pool');
 const { HttpError } = require('../../utils/httpError');
+const { isFutureDay } = require('../../utils/purchaseDate');
 const { getSettings } = require('./settingsService');
 const { DEFAULT_LOCATIONS } = require('../../utils/defaults');
 
@@ -92,6 +93,7 @@ function parseRow(r, knownLocations = []) {
   if (data.purchaseDate) {
     const d = new Date(data.purchaseDate);
     if (Number.isNaN(d.getTime())) return { ok: false, error: `unparseable purchaseDate "${data.purchaseDate}" — use YYYY-MM-DD` };
+    if (isFutureDay(d)) return { ok: false, error: `purchaseDate "${data.purchaseDate}" is in the future` };
     data.purchaseDate = d;
   } else data.purchaseDate = null;
   return { ok: true, data };

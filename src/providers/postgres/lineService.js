@@ -2,6 +2,7 @@
 const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
 const { HttpError } = require('../../utils/httpError');
+const { cleanPhone, phoneKey, parsePhone } = require('../../utils/phoneNumber');
 
 const {encryptSecret,decryptSecret} = require('../../utils/secretCrypto');
 
@@ -31,7 +32,7 @@ function sanitize(body, { partial = false } = {}) {
     if (body.puk!==null && (typeof body.puk!=='string' || !/^\d{8}$/.test(body.puk))) throw HttpError.badRequest('PUK must contain 8 digits');
     data.puk_cipher=body.puk===null ? null : encryptSecret(body.puk);
   }
-  if (phoneNumber !== undefined) data.phone_number = String(phoneNumber).trim();
+  if (phoneNumber !== undefined) data.phone_number = partial ? cleanPhone(phoneNumber) : parsePhone(phoneNumber);
   if (operator !== undefined) data.operator = operator ? String(operator).trim() : null;
   if (plan !== undefined) data.plan = plan ? String(plan).trim() : null;
   if (simSerial !== undefined) data.sim_serial = simSerial ? String(simSerial).trim() : null;
@@ -65,6 +66,23 @@ async function assertSimSerialAvailable(simSerial, { excludeId } = {}) {
   if (rows[0]) {
     throw HttpError.conflict(`This SIM serial is already registered on line ${rows[0].phone_number}`);
   }
+}
+
+/**
+ * One number is one line, whatever spaces or prefix it is written with. The
+ * unique column only sees the text, and older installs can hold twins, so this
+ * is checked here; the lock makes two people adding it at once take turns.
+ */
+async function assertPhoneAvailable(t, phone, excludeId = null) {
+  const key = phoneKey(phone);
+  await t.query("SELECT pg_advisory_xact_lock(hashtext('line:' || $1))", [key]);
+  const { rows } = await t.query(
+    `SELECT phone_number FROM mobile_lines
+      WHERE right(regexp_replace(phone_number, '\\D', '', 'g'), 7) = $1 AND ($2::uuid IS NULL OR id <> $2)`,
+    [key.slice(-7), excludeId]
+  );
+  const taken = rows.find((r) => phoneKey(r.phone_number) === key);
+  if (taken) throw HttpError.conflict(`Line ${taken.phone_number} is already registered`, { code: 'phone_taken', value: taken.phone_number });
 }
 
 async function listLines({ status, employeeId, search, companyId, limit = 500, offset = 0 } = {}, allowSimSearch = true) {
@@ -108,13 +126,16 @@ async function createLine(body) {
   }
   await assertSimSerialAvailable(d.sim_serial);
   try {
-    const { rows } = await query(
+    return await withTransaction(async (t) => {
+      await assertPhoneAvailable(t, d.phone_number);
+      const { rows } = await t.query(
       `INSERT INTO mobile_lines (phone_number, operator, plan, sim_serial, monthly_cost, status, notes, company_id, commitment_end, puk_cipher)
        VALUES ($1,$2,$3,$4,$5,COALESCE($6,'Active'),$7,$8,$9,$10) RETURNING *`,
       [d.phone_number, d.operator || null, d.plan || null, d.sim_serial || null,
        d.monthly_cost ?? null, d.status || null, d.notes || null, d.company_id ?? null,d.commitment_end,d.puk_cipher]
-    );
-    return publicLine(rows[0]);
+      );
+      return publicLine(rows[0]);
+    });
   } catch (err) {
     if (err.code === '23505') throw HttpError.conflict(`Line ${d.phone_number} is already registered`);
     throw err;
@@ -128,6 +149,13 @@ function updateFields(cols) {
   if (cols.includes('commitment_end'))
     fields.push(`commitment_notified=CASE WHEN commitment_end IS DISTINCT FROM $${cols.indexOf('commitment_end')+2} THEN NULL ELSE commitment_notified END`);
   return fields.join(', ');
+}
+
+/** An edit is held to the number rules only when it changes the number, so older lines stay editable. */
+async function checkNewPhone(t, row, d) {
+  if (d.phone_number === undefined || d.phone_number === cleanPhone(row.phone_number)) return;
+  d.phone_number = parsePhone(d.phone_number);
+  if (phoneKey(d.phone_number) !== phoneKey(row.phone_number)) await assertPhoneAvailable(t, d.phone_number, row.id);
 }
 
 async function updateLine(id, body, itUser) {
@@ -146,6 +174,7 @@ async function updateLine(id, body, itUser) {
       const l = await t.query('SELECT * FROM mobile_lines WHERE id = $1 FOR UPDATE', [id]);
       if (!l.rows[0]) throw HttpError.notFound('Line not found');
       const row = l.rows[0];
+      await checkNewPhone(t, row, d);
       const cols = Object.keys(d);
       const sets = updateFields(cols);
       const upd = await t.query(
@@ -171,15 +200,18 @@ async function updateLine(id, body, itUser) {
     });
   }
 
-  const cols = Object.keys(d);
-  const sets = updateFields(cols);
   try {
-    const { rows } = await query(
-      `UPDATE mobile_lines SET ${sets}, updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, ...cols.map((c) => d[c])]
-    );
-    if (!rows[0]) throw HttpError.notFound('Line not found');
-    return publicLine(rows[0]);
+    return await withTransaction(async (t) => {
+      const cur = await t.query('SELECT id, phone_number FROM mobile_lines WHERE id = $1 FOR UPDATE', [id]);
+      if (!cur.rows[0]) throw HttpError.notFound('Line not found');
+      await checkNewPhone(t, cur.rows[0], d);
+      const cols = Object.keys(d);
+      const { rows } = await t.query(
+        `UPDATE mobile_lines SET ${updateFields(cols)}, updated_at = now() WHERE id = $1 RETURNING *`,
+        [id, ...cols.map((c) => d[c])]
+      );
+      return publicLine(rows[0]);
+    });
   } catch (err) {
     if (err.code === '23505') throw HttpError.conflict('That phone number is already registered');
     throw err;

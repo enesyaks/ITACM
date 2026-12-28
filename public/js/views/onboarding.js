@@ -388,6 +388,12 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
   if(!force && (session!==Auth.token || route!==location.hash || document.querySelector('.modal-overlay,#sdob-overlay')))return;
   if (!force) localStorage.setItem(key, '1');
 
+  // Opened from someone who starts later: show that plan alone, not a list of who starts today.
+  const isDue = (o) => String(o.startDate || '').slice(0, 10) <= localDay();
+  const focused = force && focusId ? list.find((x) => x.id === focusId) : null;
+  const due = !focused || isDue(focused);
+  if (focused) list = due ? list.filter(isDue) : [focused];
+
   let current = list.find((x) => x.id === focusId) || list[0];
   if (force && focusId && !list.find((x) => x.id === focusId)) {
     try {
@@ -422,7 +428,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
     const items = detail.items || [];
     const emp = detail.employee || {};
     host.innerHTML = `
-      <p class="cell-sub" style="margin:0 0 12px">${esc(t('emp.onboardDueHint'))}</p>
+      ${due ? `<p class="cell-sub" style="margin:0 0 12px">${esc(t('emp.onboardDueHint'))}</p>` : ''}
       ${list.length > 1 ? `
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
           ${list.map((o) => `
@@ -435,8 +441,8 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
           <div class="cell-title">${esc(emp.fullName || current.employeeName || '—')}</div>
           <div class="cell-sub">${esc(emp.email || '')}</div></div>
         <div><span class="cell-sub">${esc(t('emp.onboardStartDate'))}</span>
-          <div class="cell-title">${esc(String(detail.startDate || current.startDate || '').slice(0, 10))}</div>
-          <div>${badge(detail.status || 'scheduled')}</div></div>
+          <div class="cell-title">${esc(fmtDate(String(detail.startDate || current.startDate || '').slice(0, 10)))}</div>
+          <div><span class="pill ${due ? 'pill-rose' : 'pill-indigo'}">${esc(t(due ? 'dash.due' : 'dash.scheduled'))}</span></div></div>
       </div>
       ${hrRequestPanel(detail.hrRequest, items)}
       <h3 style="font-size:11px;text-transform:uppercase;color:var(--on-surface-variant);margin:0 0 6px">
@@ -505,7 +511,7 @@ async function openOnboardingDueModal({ force = false, focusId = null, onDone = 
   }
 
   openModal({
-    title: t('emp.onboardDueTitle'),
+    title: t(due ? 'emp.onboardDueTitle' : 'dash.schedOnboard'),
     wide: true,
     body: `<div id="obn-due-body"></div>`,
     foot: `

@@ -1,6 +1,7 @@
 /** Dashboard Aggregate Engine (postgres) — pure SQL aggregation. */
 const { query, withTransaction } = require('./pool');
 const { mapRows } = require('./rowMapper');
+const { toDateString } = require('../../utils/pgDate');
 const { resolveLifecycles, resolveLifeMonths, bookValue, lifecycleProgress } = require('../../utils/depreciation');
 
 const LICENSE_EXPIRY_WINDOW_DAYS = 30;
@@ -97,7 +98,7 @@ async function getEolAssets() {
 function mapOnboardingRow(r) {
   return {
     id: r.id,
-    startDate: r.start_date,
+    startDate: toDateString(r.start_date),
     employeeId: r.employee_id,
     employeeName: r.full_name,
     email: r.email,

@@ -14,6 +14,17 @@
  * comparable as RISK, which is the only comparison this page is for. And what
  * is short comes first, so the top of the page is the shopping list.
  */
+/** Save an item; when the name is taken, ask before keeping two cards with one name. */
+async function saveItem(path, method, body) {
+  try {
+    return await api(path, { method, body });
+  } catch (err) {
+    if (err.details?.code !== 'duplicate_name') throw err;
+    if (!window.confirm(t('con.sameName').replace('{name}', body.itemName))) throw Error(t('common.cancel'));
+    return api(path, { method, body: { ...body, allowDuplicate: true } });
+  }
+}
+
 Views.consumables = async function (el) {
   const canCreate = Auth.canIam('consumable', 'create') || Auth.canIam('consumable', 'manage');
   const canUpdate = Auth.canIam('consumable', 'update') || Auth.canIam('consumable', 'manage');
@@ -144,7 +155,7 @@ Views.consumables = async function (el) {
         }] : []),
       ],
       async onSubmit(d) {
-        await api('/consumables', { method: 'POST', body: d });
+        await saveItem('/consumables', 'POST', d);
         toast(t('con.created'), 'success');
         Views.consumables(el);
       },
@@ -166,15 +177,12 @@ Views.consumables = async function (el) {
             { name: 'minimumStockAlertLevel', min: 0, step: 1, label: t('con.minAlert'), type: 'number', value: c.minimumStockAlertLevel },
           ],
           async onSubmit(d) {
-            await api(`/consumables/${c.id}`, {
-              method: 'PATCH',
-              body: {
-                itemName: d.itemName,
-                totalStock: d.totalStock,
-                expectedStock: c.totalStock,
-                editVersion: c.editVersion,
-                minimumStockAlertLevel: d.minimumStockAlertLevel,
-              },
+            await saveItem(`/consumables/${c.id}`, 'PATCH', {
+              itemName: d.itemName,
+              totalStock: d.totalStock,
+              expectedStock: c.totalStock,
+              editVersion: c.editVersion,
+              minimumStockAlertLevel: d.minimumStockAlertLevel,
             });
             toast(t('con.updated'), 'success');
             Views.consumables(el);

@@ -938,30 +938,49 @@ function assertOutranks(actor, target, what) {
   }
 }
 
+/**
+ * Changes that can leave the workspace without an Owner take turns: each one
+ * counts the others and then writes, so two at once would both pass.
+ */
+const lockOwners = (t) => t.query("SELECT pg_advisory_xact_lock(hashtext('users:owner'))");
+
+/** Call with lockOwners held, before `uid` stops being an active Owner. */
+async function assertAnotherOwner(t, uid) {
+  const { rows } = await t.query("SELECT 1 FROM users WHERE role = 'Owner' AND status = 'Active' AND id <> $1 LIMIT 1", [uid]);
+  if (!rows[0]) {
+    throw HttpError.conflict('This is the last active Owner. Make someone else an Owner first', { code: 'last_owner' });
+  }
+}
+
 async function setUserRole(uid, role, actor) {
   assertValidRole(role);
-  const { rows: existing } = await query(
-    'SELECT id, role, email, username, mfa_enabled FROM users WHERE id = $1',
-    [uid]
-  );
-  if (!existing[0]) throw HttpError.notFound(`No user with id ${uid}`);
-  if (existing[0].role === 'Owner' && (!actor || actor.role !== 'Owner')) {
-    throw HttpError.forbidden('Only an Owner can change another Owner\'s role');
-  }
-  if ((role === 'Owner' || role === 'Admin') && (!actor || actor.role !== 'Owner')) {
-    throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role');
-  }
-  // Without this, demoting a peer first would get around the rule on disabling.
-  assertOutranks(actor, existing[0], 'change the role of');
-  if (role === 'Owner' && !existing[0].mfa_enabled) {
-    throw HttpError.badRequest('Enable MFA on this account before assigning the Owner role');
-  }
-  const { rows } = await query(
-    `UPDATE users SET role = $2, permission_group_id = ${require('./permissionService').GROUP_AFTER_ROLE_CHANGE}
-     WHERE id = $1 RETURNING id, role, email, username`,
-    [uid, role]
-  );
-  if (actor) await logAdminAction(rows[0], 'role_changed', actor.username || actor.email, `→ ${role}`);
+  const updated = await withTransaction(async (t) => {
+    await lockOwners(t);
+    const { rows: existing } = await t.query(
+      'SELECT id, role, email, username, mfa_enabled FROM users WHERE id = $1',
+      [uid]
+    );
+    if (!existing[0]) throw HttpError.notFound(`No user with id ${uid}`);
+    if (existing[0].role === 'Owner' && (!actor || actor.role !== 'Owner')) {
+      throw HttpError.forbidden('Only an Owner can change another Owner\'s role');
+    }
+    if ((role === 'Owner' || role === 'Admin') && (!actor || actor.role !== 'Owner')) {
+      throw HttpError.forbidden('Only an Owner can assign the Owner or Admin role');
+    }
+    // Without this, demoting a peer first would get around the rule on disabling.
+    assertOutranks(actor, existing[0], 'change the role of');
+    if (role === 'Owner' && !existing[0].mfa_enabled) {
+      throw HttpError.badRequest('Enable MFA on this account before assigning the Owner role');
+    }
+    if (existing[0].role === 'Owner' && role !== 'Owner') await assertAnotherOwner(t, uid);
+    const { rows } = await t.query(
+      `UPDATE users SET role = $2, permission_group_id = ${require('./permissionService').GROUP_AFTER_ROLE_CHANGE}
+       WHERE id = $1 RETURNING id, role, email, username`,
+      [uid, role]
+    );
+    return rows[0];
+  });
+  if (actor) await logAdminAction(updated, 'role_changed', actor.username || actor.email, `→ ${role}`);
   return { uid, role };
 }
 
@@ -1109,8 +1128,8 @@ const logAdminAction = (target, action, byName, detail = null) => query(
   [target.email, target.username || null, action, detail, byName]
 );
 
-async function getTargetUser(uid, actor) {
-  const { rows } = await query('SELECT id, email, username, role, status FROM users WHERE id = $1', [uid]);
+async function getTargetUser(t, uid, actor) {
+  const { rows } = await t.query('SELECT id, email, username, role, status FROM users WHERE id = $1', [uid]);
   if (!rows[0]) throw HttpError.notFound(`No user with id ${uid}`);
   if (rows[0].id === actor.uid) throw HttpError.badRequest('You cannot disable or delete your own account');
   return rows[0];
@@ -1118,28 +1137,30 @@ async function getTargetUser(uid, actor) {
 
 async function setUserStatus(uid, status, actor) {
   if (!['Active', 'Disabled'].includes(status)) throw HttpError.badRequest('status must be Active or Disabled');
-  const target = await getTargetUser(uid, actor);
-  // Both ways: re-enabling a peer would undo what an Owner decided.
-  assertOutranks(actor, target, status === 'Disabled' ? 'disable' : 'enable');
-  if (target.role === 'Owner' && status === 'Disabled') {
-    const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner' AND status = 'Active'`);
-    if (rows[0].n <= 1) throw HttpError.conflict('Cannot disable the last active Owner');
-  }
-  await query(`UPDATE users SET status = $2,
-    sessions_revoked_at = CASE WHEN $2 = 'Disabled' THEN now() ELSE sessions_revoked_at END
-    WHERE id = $1`, [uid, status]);
+  const target = await withTransaction(async (t) => {
+    await lockOwners(t);
+    const found = await getTargetUser(t, uid, actor);
+    // Both ways: re-enabling a peer would undo what an Owner decided.
+    assertOutranks(actor, found, status === 'Disabled' ? 'disable' : 'enable');
+    if (found.role === 'Owner' && status === 'Disabled') await assertAnotherOwner(t, uid);
+    await t.query(`UPDATE users SET status = $2,
+      sessions_revoked_at = CASE WHEN $2 = 'Disabled' THEN now() ELSE sessions_revoked_at END
+      WHERE id = $1`, [uid, status]);
+    return found;
+  });
   await logAdminAction(target, status === 'Disabled' ? 'disabled' : 'enabled', actor.username || actor.email);
   return { uid, status };
 }
 
 async function deleteUser(uid, actor) {
-  const target = await getTargetUser(uid, actor);
-  assertOutranks(actor, target, 'delete');
-  if (target.role === 'Owner') {
-    const { rows } = await query(`SELECT COUNT(*)::int AS n FROM users WHERE role = 'Owner'`);
-    if (rows[0].n <= 1) throw HttpError.conflict('Cannot delete the last Owner');
-  }
-  await query('DELETE FROM users WHERE id = $1', [uid]);
+  const target = await withTransaction(async (t) => {
+    await lockOwners(t);
+    const found = await getTargetUser(t, uid, actor);
+    assertOutranks(actor, found, 'delete');
+    if (found.role === 'Owner') await assertAnotherOwner(t, uid);
+    await t.query('DELETE FROM users WHERE id = $1', [uid]);
+    return found;
+  });
   await logAdminAction(target, 'deleted', actor.username || actor.email, `role was ${target.role}`);
   return { uid, deleted: true };
 }
@@ -1190,6 +1211,7 @@ async function transferOwnership({ targetUserId, email, username, password, code
 
   if (targetUserId) {
     const newOwner = await withTransaction(async (t) => {
+      await lockOwners(t);
       const { rows } = await t.query(
         `SELECT id, username, email, role, status, mfa_enabled
          FROM users WHERE id = $1 FOR UPDATE`,
