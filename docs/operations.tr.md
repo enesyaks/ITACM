@@ -80,6 +80,11 @@ docker compose exec api npm run reset-password -- owner@example.com --clear-mfa
 docker compose exec api npm run reset-password -- owner@example.com --password 'NewStrongPass123'
 ```
 
+> [!IMPORTANT]
+> **Doğrulama anahtarları ve `JWT_SECRET`.** İki adımlı doğrulama anahtarları `JWT_SECRET` değerinden türetilen bir anahtarla şifrelenir. Bu değer değişir ya da kaybolursa uygulamadaki kodlar çalışmaz, giriş ekranı nedenini yazar. Parolalar etkilenmez. Yedek kodla girip iki adımlı doğrulamayı yeniden kurun; yedek kodu olmayan Owner için yukarıdaki `--clear-mfa` komutunu kullanın.
+>
+> **Bu sürümden önce alınan yedekler bu anahtarları hâlâ düz metin taşır.** Gerekmeyen eski yedekleri yerelde ve uzakta silin. Başkasının eline geçmiş olabilecek bir yedek varsa içindeki hesaplarda iki adımlı doğrulamayı yeniden kurun.
+
 > Sunucuya (shell/DB) zaten erişmiş bir saldırgan bunu da yapabilir — ama `.env`'den `JWT_SECRET`'i okuyup istediği oturumu forge da edebilir. Sunucu ele geçmesi **her** self-hosted uygulama için tam ele geçirmedir; host'u koruyun (yalnızca anahtarlı SSH, firewall, `chmod 600 .env`, sunucu dışında şifreli yedek, ideal olarak origin'in hiç public portu olmaması için Cloudflare Tunnel).
 
 ---

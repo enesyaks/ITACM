@@ -178,6 +178,11 @@ docker compose exec api npm run reset-password -- owner@example.com --clear-mfa
 docker compose exec api npm run reset-password -- owner@example.com --password 'NewStrongPass123'
 ```
 
+> [!IMPORTANT]
+> **Authenticator keys and `JWT_SECRET`.** Two-step verification keys are encrypted with a key derived from `JWT_SECRET`. If that value changes or is lost, codes from the app stop working and the sign-in screen says why. Passwords are not affected. Sign in with a backup code and set up two-step verification again; an Owner without a backup code uses the `--clear-mfa` command above.
+>
+> **Backups made before this version still hold these keys as plain text.** Delete old backups you no longer need, local and remote. If one may have been seen by others, set up two-step verification again for the accounts in it.
+
 > A server-side attacker who already has shell/DB access can of course do this too — but they could also read `JWT_SECRET` from `.env` and forge any session. Server compromise is total for **any** self-hosted app; protect the host (key-only SSH, firewall, `chmod 600 .env`, off-site encrypted backups, ideally a Cloudflare Tunnel so the origin has no public ports).
 
 ---
@@ -307,7 +312,34 @@ For NAS storage, set NAS_BACKUP_PATH to an existing writable mount and include c
 
 As Owner, open Settings → System health and storage over HTTPS or localhost. Saving the daily schedule overrides the environment defaults. Choose local retention, provider, existing bucket, region, prefix and dedicated credentials. For private MinIO, set `MINIO_ALLOWED_ORIGINS=https://minio.example.com:9000` on the server and recreate the API container. Use trusted HTTPS origins separated by commas. Store JWT_SECRET securely apart from backups to recover encrypted credentials.
 
+If your own certificate authority signed the MinIO certificate, copy the authority's PEM file into the data directory, put its path in `.env` and recreate the API container. The file is read once at start-up.
+
+```sh
+docker compose cp minio-ca.crt api:/app/data/minio-ca.crt
+# .env
+NODE_EXTRA_CA_CERTS=/app/data/minio-ca.crt
+docker compose up -d api
+```
+
 The connection check uses HeadBucket. Verify write permissions with a manual backup and check both objects. Configure remote retention on the bucket.
+
+When an upload fails, the local backup stays and only the remote copy is tried again, after 5, 15, 45, 120 and 240 minutes, five times at most. A newer backup takes its place.
+
+Retention applies only to complete pairs the application wrote itself, named `itacm-<date>_<time>-<milliseconds>`. Files you place in the folder by hand are never deleted. The remains of an interrupted backup are removed within a few minutes of the next start and the run is listed as failed.
+
+### Restoring a large backup by hand
+
+Restoring from the screen is limited to 2 GiB. A larger backup is still taken, but the screen says it cannot be restored there. On a fresh installation, in the folder with docker-compose.yml and with the source server's JWT_SECRET, run the steps below. They replace the target database with the backup. Use your own names instead of `itacm` if you changed POSTGRES_USER or POSTGRES_DB.
+
+```sh
+docker compose up -d          # wait until the first page opens; this also creates the database roles
+docker compose stop api
+gzip -dc itacm-BACKUP.sql.gz | docker compose exec -T db psql -v ON_ERROR_STOP=1 --single-transaction -U itacm -d itacm
+docker compose run --rm --no-deps -T api tar xzf - -C /app/data < itacm-BACKUP.documents.tar.gz
+docker compose up -d
+```
+
+Then sign in with a restored Owner account and open a few documents to check.
 
 Alternatively run rclone config on the host. Configure an S3 remote with the appropriate provider, endpoint, region and credentials. With a remote named archive and a bucket named itacm, copy the newest complete pair from the host-accessible backup directory using
 

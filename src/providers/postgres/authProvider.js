@@ -17,6 +17,20 @@ const { ROLES, buildPermissions } = require('../../utils/permissions');
 const { roleRequiresMfa } = require('../../utils/mfaPolicy');
 
 authenticator.options = { window: 1 };
+const { sealMfaSecret, openMfaSecret } = require('../../utils/secretCrypto');
+
+const mfaUnreadable = (stored) => !!stored && !openMfaSecret(stored);
+/** Check a 6-digit code against the stored key. A key sealed with another JWT_SECRET matches nothing. */
+function totpMatches(code, stored) {
+  const secret = openMfaSecret(stored);
+  return !!(code && secret) && authenticator.verify({ token: String(code).replace(/\s/g, ''), secret });
+}
+/** The refusal for a wrong code, or for a right one that this server can no longer check. */
+function mfaRefused(stored, message = 'Invalid authentication code') {
+  if (!mfaUnreadable(stored)) return HttpError.unauthorized(message, { code: 'mfa_code_invalid' });
+  return HttpError.unauthorized('Authenticator codes cannot be checked because JWT_SECRET on this server has changed — '
+    + 'use a backup code, then set up two-step verification again', { code: 'mfa_unreadable' });
+}
 
 function assertValidRole(role) {
   if (!ROLES.includes(role)) {
@@ -520,8 +534,7 @@ async function verifyMfaLogin({ mfaToken, code, backupCode, rememberMe }, meta =
     await denylistJti(jti, tokenExp);
   };
 
-  const totpOk = code && authenticator.verify({ token: String(code).replace(/\s/g, ''), secret: user.mfa_secret });
-  if (totpOk) {
+  if (totpMatches(code, user.mfa_secret)) {
     await consumeChallenge();
     return issueSession(user, meta, { rememberMe: remember, directory });
   }
@@ -533,13 +546,14 @@ async function verifyMfaLogin({ mfaToken, code, backupCode, rememberMe }, meta =
         const next = hashes.slice(0, i).concat(hashes.slice(i + 1));
         await query('UPDATE users SET mfa_backup_hashes = $2 WHERE id = $1', [user.id, next]);
         await consumeChallenge();
-        return issueSession(user, meta, { rememberMe: remember, directory });
+        const session = await issueSession(user, meta, { rememberMe: remember, directory });
+        return mfaUnreadable(user.mfa_secret) ? { ...session, mfaUnreadable: true } : session;
       }
     }
   }
 
   await logLoginFailure({ email:user.email, reason:'bad_mfa', method:'mfa', ip:meta.ip, userAgent:meta.userAgent });
-  throw HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' });
+  throw backupCode ? HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' }) : mfaRefused(user.mfa_secret);
 }
 
 async function verifyToken(token) {
@@ -679,7 +693,7 @@ function companyIssuer() {
 
 async function mfaSetupStart(user) {
   const secret = authenticator.generateSecret();
-  await query('UPDATE users SET mfa_pending_secret = $2 WHERE id = $1', [user.uid, secret]);
+  await query('UPDATE users SET mfa_pending_secret = $2 WHERE id = $1', [user.uid, sealMfaSecret(secret)]);
   const otpauth = authenticator.keyuri(user.email || user.uid, companyIssuer(), secret);
   const qrDataUrl = await QRCode.toDataURL(otpauth, { margin: 1, width: 200 });
   return { secret, otpauth, qrDataUrl };
@@ -699,9 +713,8 @@ async function mfaSetupConfirm(user, { code }) {
     [user.uid]
   );
   const pending = rows[0]?.mfa_pending_secret;
-  if (!pending) throw HttpError.badRequest('No MFA setup in progress — start setup again', { code: 'mfa_expired' });
-  const clean = String(code || '').replace(/\s/g, '');
-  if (!authenticator.verify({ token: clean, secret: pending })) {
+  if (!openMfaSecret(pending)) throw HttpError.badRequest('No MFA setup in progress — start setup again', { code: 'mfa_expired' });
+  if (!totpMatches(code, pending)) {
     throw HttpError.badRequest('Invalid code — check your authenticator app', { code: 'mfa_code_invalid' });
   }
   const backups = generateBackupCodes();
@@ -710,7 +723,7 @@ async function mfaSetupConfirm(user, { code }) {
     `UPDATE users
      SET mfa_secret = $2, mfa_enabled = true, mfa_pending_secret = NULL, mfa_backup_hashes = $3
      WHERE id = $1`,
-    [user.uid, pending, hashes]
+    [user.uid, sealMfaSecret(pending), hashes]
   );
   return { enabled: true, backupCodes: backups };
 }
@@ -728,11 +741,7 @@ async function mfaDisable(user, { password, code }) {
   if (!row.mfa_enabled) return { enabled: false };
   const pwdOk = await bcrypt.compare(password || '', row.password_hash);
   if (!pwdOk) throw HttpError.unauthorized('Password is incorrect', { code: 'password_wrong' });
-  const totpOk = code && authenticator.verify({
-    token: String(code).replace(/\s/g, ''),
-    secret: row.mfa_secret,
-  });
-  if (!totpOk) throw HttpError.unauthorized('Invalid authentication code', { code: 'mfa_code_invalid' });
+  if (!totpMatches(code, row.mfa_secret)) throw mfaRefused(row.mfa_secret);
   await query(
     `UPDATE users
      SET mfa_enabled = false, mfa_secret = NULL, mfa_pending_secret = NULL, mfa_backup_hashes = '{}'
@@ -744,12 +753,13 @@ async function mfaDisable(user, { password, code }) {
 
 async function mfaStatus(user) {
   const { rows } = await query(
-    'SELECT mfa_enabled, cardinality(mfa_backup_hashes) AS backup_left FROM users WHERE id = $1',
+    'SELECT mfa_enabled, mfa_secret, cardinality(mfa_backup_hashes) AS backup_left FROM users WHERE id = $1',
     [user.uid]
   );
   const enabled = !!rows[0]?.mfa_enabled;
   return {
     enabled,
+    unreadable: enabled && mfaUnreadable(rows[0].mfa_secret),
     backupCodesRemaining: Number(rows[0]?.backup_left || 0),
     mandatory: !!user.groupMfa||roleRequiresMfa(user.role),
     enrollmentRequired: (user.groupMfa||roleRequiresMfa(user.role)) && !enabled,
@@ -1184,8 +1194,7 @@ async function assertOwnerTransferActor(actor, code) {
   if (!me.mfa_enabled || !me.mfa_secret) {
     throw HttpError.badRequest('Enable MFA on your account before transferring ownership');
   }
-  const codeOk = code && authenticator.verify({ token: String(code).replace(/\s/g, ''), secret: me.mfa_secret });
-  if (!codeOk) throw HttpError.unauthorized('Invalid MFA code', { code: 'mfa_code_invalid' });
+  if (!totpMatches(code, me.mfa_secret)) throw mfaRefused(me.mfa_secret, 'Invalid MFA code');
   return me;
 }
 

@@ -39,12 +39,13 @@ async function runMigrations(client) {
   const dir = path.join(__dirname, 'migrations');
   if (!fs.existsSync(dir)) return;
 
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  const files = fs.readdirSync(dir).filter((f) => /\.(sql|js)$/.test(f)).sort();
   for (const file of files) {
     const { rows } = await client.query('SELECT 1 FROM schema_migrations WHERE name = $1', [file]);
     if (rows.length) continue;
-    const sql = fs.readFileSync(path.join(dir, file), 'utf8');
-    await client.query(sql);
+    // A .js migration exports async (client) => {}, for work SQL cannot do. It must be repeatable.
+    if (file.endsWith('.js')) await require(path.join(dir, file))(client);
+    else await client.query(fs.readFileSync(path.join(dir, file), 'utf8'));
     await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
     console.log('[itacm] migration applied:', file);
   }

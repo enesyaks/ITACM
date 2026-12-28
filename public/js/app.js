@@ -2265,6 +2265,10 @@ async function submitObMigrate(host) {
     if (errBox) { errBox.textContent = t('ob.migrateNeedFile'); errBox.classList.remove('hidden'); }
     return;
   }
+  if (file.size > 2 * 1024 ** 3) {
+    if (errBox) { errBox.textContent = t('srv.package_large'); errBox.classList.remove('hidden'); }
+    return;
+  }
   const setupToken = ((tokenInp && tokenInp.value) || '').trim() || obSetupToken || '';
   if (!setupToken) {
     const wrap = $('#ob-migrate-key-wrap', host);
@@ -3043,7 +3047,10 @@ async function showAccountSecurity() {
             : 'Use an authenticator app (Google Authenticator, 1Password, Authy…).'}
             Backup codes remaining: <strong>${status.backupCodesRemaining || 0}</strong></p>
           <div id="sec-mfa-body">
-            ${status.enabled
+            ${status.unreadable
+              ? `<p class="cell-sub" role="alert">${esc(t('account.mfaUnreadable'))}</p>
+                 <button class="btn btn-primary btn-sm" id="sec-mfa-on">${esc(t('account.mfaSetup'))}</button>`
+              : status.enabled
               ? (mandatory
                 ? `<p class="cell-sub">${esc(t('account.mfaOwnerLocked') || 'Disable is not available for Owner accounts.')}</p>`
                 : `<div class="form-grid" style="grid-template-columns:1fr 1fr">
@@ -3064,6 +3071,7 @@ async function showAccountSecurity() {
   const devices=document.createElement('section');
   devices.className='flow18';
   root.querySelector('.settings-shell').prepend(devices);
+  if (status.unreadable) root.querySelector('.settings-shell').prepend($('#sec-mfa-body', root).closest('section'));
   account18(devices);
   const recent=document.createElement('details');
   recent.className='settings-panel';
@@ -3769,15 +3777,18 @@ async function init() {
       try {
         const code = e.target.elements.code.value.trim();
         const backupCode = e.target.elements.backupCode.value.trim();
-        await loginWithMfa({
+        const profile = await loginWithMfa({
           mfaToken: mfaForm.dataset.mfaToken,
           code: code || undefined,
           backupCode: backupCode || undefined,
           rememberMe: mfaForm.dataset.rememberMe === '1',
         });
         showApp();
+        if (profile.mfaUnreadable) showAccountSecurity();
       } catch (err) {
-        errBox.textContent = err.message;
+        const unreadable = err.details?.code === 'mfa_unreadable';
+        errBox.textContent = unreadable ? t('srv.mfa_unreadable') : err.message;
+        if (unreadable && !$('#mfa-backup').classList.contains('show')) $('#mfa-toggle-backup').click();
         errBox.classList.remove('hidden');
         mfaForm.classList.add('bad');
       } finally {

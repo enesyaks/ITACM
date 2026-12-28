@@ -21,7 +21,36 @@ NAS için sunucuda mevcut, yazılabilir bağlama yolunu NAS_BACKUP_PATH olarak a
 
 Owner hesabıyla HTTPS veya localhost üzerinden Ayarlar → Sistem sağlığı ve depolama bölümünü açın. Günlük yedeklemeyi, sunucu saatini ve yerel kopya sayısını seçin. Kaydedilen ayarlar ortam değişkenlerindeki zamanlamanın önüne geçer. S3 veya MinIO için mevcut bucket, bölge, klasör ön eki ve yalnızca yedeklemeye ayrılmış anahtarları girin. MinIO için güvenilir sertifikalı HTTPS adresi gerekir. Özel ağda sunucunun .env dosyasına `MINIO_ALLOWED_ORIGINS=https://minio.example.com:9000` ekleyip API konteynerini yeniden oluşturun. Birden fazla adresi virgülle ayırın.
 
+MinIO sertifikasını kendi sertifika otoriteniz imzaladıysa otoritenin PEM dosyasını veri dizinine kopyalayın, yolunu `.env` dosyasına yazın ve API konteynerini yeniden oluşturun. Dosya yalnızca açılışta okunur.
+
+```sh
+docker compose cp minio-ca.crt api:/app/data/minio-ca.crt
+# .env
+NODE_EXTRA_CA_CERTS=/app/data/minio-ca.crt
+docker compose up -d api
+```
+
 Bağlantı testi HeadBucket ile erişimi kontrol eder. Yazmayı doğrulamak için kaydedip elle yedek alın ve iki dosyayı da kontrol edin. Uzak saklama süresini bucket üzerinde yönetin. Anahtarlar şifreli saklanır. JWT_SECRET değerini yedeklerden ayrı ve güvenli saklayın.
+
+Uzak yükleme başarısız olursa yerel yedek korunur ve yalnızca uzak kopya 5, 15, 45, 120 ve 240 dakika arayla en çok beş kez yeniden denenir. Yeni bir yedek alınırsa denemeler onun için sürer.
+
+Saklama sayısı yalnızca uygulamanın kendi yazdığı `itacm-<tarih>_<saat>-<milisaniye>` adlı tam çiftlere uygulanır. Klasöre elle koyduğunuz dosyalar silinmez. Yarıda kesilen yedeğin kalıntısı uygulama yeniden açıldıktan en geç birkaç dakika sonra temizlenir ve geçmişe başarısız olarak yazılır.
+
+Bu sürümden önce alınan yedekler iki adımlı doğrulama anahtarlarını düz metin taşır. Ne yapılacağı [işletim belgesindedir](operations.tr.md#kilitlenen-ownerı-kurtarma-parola--mfa-unutuldu).
+
+### Büyük yedeği elle geri yükleme
+
+Ekrandan geri yükleme 2 GiB ile sınırlıdır. Daha büyük yedek alınır, ancak ekran bunu "ekrandan geri yüklenemez" diye gösterir. Boş bir kurulumda, docker-compose.yml dosyasının bulunduğu klasörde ve kaynak sunucunun JWT_SECRET değeriyle şu adımları izleyin. İlk komutlar hedefteki veritabanının yerine yedeği koyar. POSTGRES_USER veya POSTGRES_DB değiştirdiyseniz `itacm` yerine onları yazın.
+
+```sh
+docker compose up -d          # ilk açılış bitene, giriş ekranı gelene kadar bekleyin
+docker compose stop api
+gzip -dc itacm-YEDEK.sql.gz | docker compose exec -T db psql -v ON_ERROR_STOP=1 --single-transaction -U itacm -d itacm
+docker compose run --rm --no-deps -T api tar xzf - -C /app/data < itacm-YEDEK.documents.tar.gz
+docker compose up -d
+```
+
+Ardından eski bir Owner hesabıyla girin ve birkaç belgeyi açarak denetleyin.
 
 Alternatif olarak sunucuda rclone hedefi yapılandırın. Yedek dizinini okuyabilen bir hesaptan çalıştırın.
 

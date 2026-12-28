@@ -27,7 +27,7 @@ const schemaSql = fs.readFileSync(path.join(PG_DIR, 'schema.sql'), 'utf8');
 const stripComments = (sql) => sql.replace(/--[^\n]*/g, '');
 
 test('every migration has a unique number prefix', () => {
-  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => /\.(sql|js)$/.test(f));
   const byPrefix = new Map();
   for (const f of files) {
     const m = f.match(/^(\d+)_/);
@@ -43,7 +43,7 @@ test('every migration has a unique number prefix', () => {
 });
 
 test('migrations apply in the order their numbers imply', () => {
-  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql'));
+  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => /\.(sql|js)$/.test(f));
   // The runner uses plain .sort(); zero-padded prefixes make that match numeric order.
   const lexical = [...files].sort();
   const numeric = [...files].sort(
@@ -111,7 +111,7 @@ test('the HR fulfilment columns are added by a migration, not only schema.sql', 
   // Regression guard for the crash loop above: existing databases only get new
   // columns through a migration.
   const migrations = fs.readdirSync(MIGRATIONS_DIR)
-    .filter((f) => f.endsWith('.sql'))
+    .filter((f) => /\.(sql|js)$/.test(f))
     .map((f) => fs.readFileSync(path.join(MIGRATIONS_DIR, f), 'utf8'))
     .join('\n');
   for (const col of ['fulfilled_at', 'fulfilled_handover_id']) {

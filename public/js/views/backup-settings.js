@@ -8,14 +8,21 @@ async function mountBackupSettings(host){
   const ownerTarget=cfg.provider;
   const date=value=>new Date(value).toLocaleString(i18nLang(),{dateStyle:'medium',timeStyle:'short'});
   const history=cfg.last?.history||[];
+  // Outcome, cause and the size limit of one run, in that order.
+  const outcomeText=item=>{
+    const ok=['localOk','remoteOk'].includes(item.outcome);
+    const why=item.reason&&!ok?t(item.reason):'';
+    const first=item.outcome==='failed'&&why?why:item.large&&ok?label('large'):label(item.outcome)+(why?' '+why:'');
+    return first+(item.large&&item.outcome==='partial'?' '+label('large'):'');
+  };
   const rows=history.map(item=>{
-    const issue=['partial','failed'].includes(item.outcome);
-    const source=item.scheduled?t('dash.scheduled'):label('manual');
+    const issue=item.large||['partial','failed'].includes(item.outcome);
+    const source=item.scheduled===undefined?'':' · '+(item.scheduled?t('dash.scheduled'):label('manual'));
     const provider=({s3:'Amazon S3',minio:'MinIO',local:label('local')})[item.provider]||'—';
-    const seconds=new Intl.NumberFormat(i18nLang(),{style:'unit',unit:'second',maximumFractionDigits:1}).format(item.durationMs/1000);
+    const seconds=item.durationMs==null?'':new Intl.NumberFormat(i18nLang(),{style:'unit',unit:'second',maximumFractionDigits:1}).format(item.durationMs/1000);
     const size=item.bytes?' · '+(item.bytes/1048576).toLocaleString(i18nLang(),{maximumFractionDigits:2})+' MiB':'';
     return `<li><span class="ms ${issue?'bk-error':''}" aria-hidden="true">${issue?'warning':'check_circle'}</span>
-      <div><strong>${esc(label(item.outcome))}</strong><small>${esc(provider)} · ${esc(source)}</small></div>
+      <div><strong>${esc(outcomeText(item))}</strong><small>${esc(provider+source)}</small></div>
       <div><time>${esc(date(item.at))}</time><small>${esc(seconds+size)}</small></div></li>`;
   }).join('');
   const field=(key,title,type='text',attrs='')=>`<label>${esc(title)}
@@ -75,8 +82,10 @@ async function mountBackupSettings(host){
     for(const b of form.querySelectorAll('button'))b.disabled=busy||cfg.running;
     run.disabled=busy||cfg.running||dirty||!!cfg.locked;
     const result=cfg.running?'running':cfg.last?.outcome;
-    status.textContent=(result?label(result):'—')+(cfg.last&&!cfg.running?' · '+new Date(cfg.last.updated_at).toLocaleString(i18nLang()):'');
-    status.classList.toggle('bk-error',['failed','partial'].includes(result));
+    const latest=cfg.last?.history?.[0];
+    const same=!cfg.running&&latest?.outcome===result;
+    status.textContent=(same?outcomeText(latest):result?label(result):'—')+(cfg.last&&!cfg.running?' · '+new Date(cfg.last.updated_at).toLocaleString(i18nLang()):'');
+    status.classList.toggle('bk-error',['failed','partial'].includes(result)||same&&!!latest.large);
   }
   form.oninput=()=>{dirty=host.dataset.dirty=true;feedback('');paint();};
   for(const radio of form.querySelectorAll('[name=provider]'))radio.onchange=()=>{
@@ -117,6 +126,6 @@ async function mountBackupSettings(host){
   run.onclick=()=>action('run');
   form.onsubmit=e=>{e.preventDefault();action('save');};
   paint();
-  if(cfg.locked)feedback(label('reenter'),true);
+  if(cfg.locked)feedback(label('locked'),true);
   if(cfg.running)setTimeout(poll,2500);
 }
