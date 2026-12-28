@@ -347,19 +347,6 @@ async function prepareApproval(template, amount, requesterEmployeeId, ticketId, 
   });
 }
 
-async function recordRoutedStep(id) {
-  await logActivity(id, { name: 'system' }, 'approval_requested', 'Approver assigned after organization update');
-}
-
-const cleared = `(t.approval_request_id IS NULL OR EXISTS
-  (SELECT 1 FROM approval_requests a WHERE a.id=t.approval_request_id AND a.status='approved'))`;
-
-async function requireApproval(run, approvalId) {
-  if (!approvalId) return;
-  const result = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='approved'", [approvalId]);
-  if (!result.rowCount) throw HttpError.badRequest('Approval required before resolution', { code: 'ticket_approval_required' });
-}
-
 /** Work on a request starts when its approval is over, not while the portal still says "waiting". */
 async function requireNoPendingApproval(run, approvalId) {
   if (!approvalId) return;
@@ -385,6 +372,19 @@ function requireResolution(cur, patch) {
   if (missing.length) {
     throw HttpError.badRequest('A resolved ticket needs a resolution code and a resolution note', { code: 'ticket_resolution_required', fields: missing });
   }
+}
+
+async function recordRoutedStep(id) {
+  await logActivity(id, { name: 'system' }, 'approval_requested', 'Approver assigned after organization update');
+}
+
+const cleared = `(t.approval_request_id IS NULL OR EXISTS
+  (SELECT 1 FROM approval_requests a WHERE a.id=t.approval_request_id AND a.status='approved'))`;
+
+async function requireApproval(run, approvalId) {
+  if (!approvalId) return;
+  const result = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='approved'", [approvalId]);
+  if (!result.rowCount) throw HttpError.badRequest('Approval required before resolution', { code: 'ticket_approval_required' });
 }
 
 /**
