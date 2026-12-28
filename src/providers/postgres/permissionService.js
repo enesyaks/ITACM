@@ -504,7 +504,7 @@ async function assertActorCoversRole(actor, role) {
   if (isOwner(actor)) return;
   let held = () => false;
   // The built-in Admin group is the role's own default, not a restriction on the
-  // person, but it predates the ticket/problem/change modules and lacks them. For
+  // person, but it predates the problem/change modules and lacks them. For
   // the roles below Admin, its members count as plain Admins.
   const plainAdmin = actor && actor.role === 'Admin' && role !== 'Admin' && role !== 'Owner'
     && actor.permissionGroupId === SYSTEM_GROUPS.ADMIN;

@@ -174,12 +174,13 @@ test('outgoing mail: replies, access and manual retry', db.skipReason ? { skip: 
   });
 
   await t.test('an assignee who lost ticket access gets no requester replies', async () => {
-    const { rows: [agent] } = await query(`INSERT INTO users (username, email, password_hash, role)
-      VALUES ('agent', 'agent@test.local', 'x', 'Helpdesk') RETURNING id`);
+    const { rows: [agent] } = await query(`INSERT INTO users (username, email, password_hash, role, permission_group_id)
+      VALUES ('agent', 'agent@test.local', 'x', 'Helpdesk',
+        (SELECT id FROM permission_groups WHERE is_system AND name = 'Helpdesk')) RETURNING id`);
     const tk = await open(113, 'Reassigned access');
     await query('UPDATE tickets SET assignee_user_id = $2 WHERE id = $1', [tk.id, agent.id]);
     await poll(message(114, `Re: [${tk.number}] x`, { body: 'first reply' }));
-    assert.ok(await waitForMail('agent@test.local', tk.number, 'first reply'), 'setup: an agent with access is told');
+    assert.ok(await waitForMail('agent@test.local', tk.number, 'first reply'), 'the built-in Helpdesk group reads tickets, so its member is told');
     await query(`UPDATE users SET role = 'Viewer', permission_group_id =
       (SELECT id FROM permission_groups WHERE name = 'Viewer') WHERE id = $1`, [agent.id]);
     await poll(message(115, `Re: [${tk.number}] x`, { body: 'second reply' }));

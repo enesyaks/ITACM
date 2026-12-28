@@ -13,6 +13,7 @@ const MAIL_REASONS = {
   TAKEN: ['schedule', ''],
   'the recipient no longer has access': ['person_off', 'mail.err.noAccess'],
   'ticket notifications off': ['notifications_off', 'mail.err.off'],
+  MICROSOFT_HOST: ['dns', 'srv.mail_microsoft_host'],
   'no smtp host': ['dns', 'mail.err.noServer'],
 };
 

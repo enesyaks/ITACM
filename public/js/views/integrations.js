@@ -1086,7 +1086,7 @@ GET /api/integrations/licenses/:id/sam
     if (!row) continue;
     const sync = () => {
       row.hidden = $(`#int-${kind}-secure`, el).checked
-        || $(`#int-${kind}-authmethod`, el).value === 'oauth2_delegated'; // the provider's own server, always encrypted
+        || $(`#int-${kind}-authmethod`, el).value !== 'password'; // the provider's own server, always encrypted
       $('.risk-note', row).hidden = !$(`#int-${kind}-plain`, el).checked;
     };
     for (const id of ['secure', 'plain', 'authmethod']) $(`#int-${kind}-${id}`, el).addEventListener('change', sync);
