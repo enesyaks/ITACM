@@ -93,8 +93,9 @@ async function getAssetContext(req) {
   if (!id) return {};
   try {
     const asset = await assetService.getAsset(id);
+    // `asset.department` is the holder's, shown in the lists. It is not passed on
+    // here: a department-bound grant on devices stays closed, as it always was.
     return {
-      department: asset.department,
       location: asset.location,
       category: asset.category,
       cost: asset.purchase_cost,

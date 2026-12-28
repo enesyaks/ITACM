@@ -17,7 +17,8 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
   await org.addDepartment('Sales', boss.emp.id);
   await org.addDepartment('Ops', boss.emp.id);
   const owner = await app.login('Owner');
-  const requester = await db.makeEmployee({ department: 'Ops' });
+  const requester = await db.makeEmployee({ department: 'Sales' });
+  const fromOps = await db.makeEmployee({ department: 'Ops' });
   let n = 0;
 
   const po = async (body, status = 200, who = owner) => {
@@ -40,9 +41,9 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
   };
   const renew = (assets, extra = {}, status = 200, who = owner) =>
     po({ action: 'renew', item: 'New laptop', assetIds: assets.map((a) => a.id), ...extra }, status, who);
-  const ordered = async (id, total = 900) => {
+  const ordered = async (id, who = requester, total = 900) => {
     await po({ action: 'quote', id, vendor: 'Supply', total, currency: 'TRY' });
-    await po({ action: 'submit', id, index: 0, requester: requester.id });
+    await po({ action: 'submit', id, index: 0, requester: who.id });
     const { approvalId } = await item(id);
     const res = await call(boss, 'POST', `/api/me/approvals/${approvalId}/decide`, { decision: 'approved' });
     assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -74,8 +75,9 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
     const listed = (await call(owner, 'GET', '/api/assets?limit=200')).body.data.items;
     assert.deepEqual([a, c, stock].map((x) => listed.find((y) => y.id === x.id).department), ['Sales', 'Ops', null]);
 
-    // The requester works in Ops; the money still comes from the devices' department.
+    // The devices decide whose money it is; only someone from there can ask for it.
     await po({ action: 'quote', id: sales.id, vendor: 'V', total: 10, currency: 'TRY' });
+    assert.equal((await po({ action: 'preview', id: sales.id, index: 0, requester: fromOps.id }, 400)).details.code, 'requester_department');
     const preview = await po({ action: 'preview', id: sales.id, index: 0, requester: requester.id });
     assert.equal(preview.department, 'Sales');
     await po({ action: 'submit', id: sales.id, index: 0, requester: requester.id });
@@ -145,7 +147,7 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
     await po({ action: 'receive', id, units: 1, invoice: 'INV', assetTag: (await db.makeAsset()).asset_tag });
     assert.equal((await asset(a.id)).renewal.state, 'replaced');
     const second = await create(stock); // no device department: the requester's, as before
-    await ordered(second.id);
+    await ordered(second.id, fromOps);
     assert.equal((await item(second.id)).department, 'Ops');
   });
 

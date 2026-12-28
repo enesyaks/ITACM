@@ -110,20 +110,25 @@ const release = (client, draftId) =>
  * Which old device each received one replaces, in the order received. The
  * receiver chooses; only when every waiting device is covered is there no choice.
  */
-async function replace(client, draftId, received, replaces) {
+async function replace(client, draftId, received, replaces, readable) {
   const { rows: waiting } = await client.query(
-    `SELECT a.id,a.asset_tag FROM purchase_renewals r JOIN assets a ON a.id=r.asset_id
+    `SELECT a.id,a.asset_tag,a.category,a.location,nullif(btrim(e.department),'') AS department
+     FROM purchase_renewals r JOIN assets a ON a.id=r.asset_id LEFT JOIN employees e ON e.id=a.current_employee_id
      WHERE r.draft_id=$1 AND ${OPEN} ORDER BY a.asset_tag FOR UPDATE OF r`, [draftId]);
   if (!waiting.length) {
     if (replaces?.length) refuse('Invalid purchase details');
     return;
   }
   const count = Math.min(received.length, waiting.length);
-  if (replaces === undefined && waiting.length > count)
-    refuse('Choose the devices being replaced', { code: 'renewal_choose_replaced', count, value: tags(waiting), assets: names(waiting) });
+  const choose = async () => {
+    const known = [];
+    for (const a of waiting) if (await readable(a)) known.push(a);
+    refuse('Choose the devices being replaced', { code: 'renewal_choose_replaced', count, value: tags(known) || waiting.length, assets: names(known) });
+  };
+  if (replaces === undefined && waiting.length > count) await choose();
   const ids = replaces === undefined ? waiting.map((a) => a.id) : replaces;
   if (!Array.isArray(ids) || ids.length !== count || new Set(ids).size !== count || !ids.every((id) => waiting.some((a) => a.id === id)))
-    refuse('Choose the devices being replaced', { code: 'renewal_choose_replaced', count, value: tags(waiting), assets: names(waiting) });
+    await choose();
   await client.query(
     `UPDATE purchase_renewals r SET replaced_at=now(),replaced_by=x.new
      FROM unnest($2::uuid[],$3::uuid[]) AS x(old,new) WHERE r.draft_id=$1 AND r.asset_id=x.old`,
@@ -132,6 +137,7 @@ async function replace(client, draftId, received, replaces) {
 
 /** Asks the asset permission once per department, category and place. */
 function reader(user) {
+  if (!user) return async () => false;
   const { checkPermission } = require('./permissionService');
   const seen = new Map();
   return async ({ department, category, location }) => {
@@ -153,6 +159,18 @@ async function readerFor(user, ids) {
      LEFT JOIN employees e ON e.id=a.current_employee_id WHERE a.id=ANY($1::uuid[])`, [ids.slice(0, MAX_DEVICES)]);
   for (const a of rows) await readable(a);
   return readable;
+}
+
+const readerForDraft = async (user, draftId) => readerFor(user,
+  (await query('SELECT asset_id FROM purchase_renewals WHERE draft_id=$1', [draftId])).rows.map((r) => r.asset_id));
+
+/** The devices of one purchase. Without the asset permission only their number and state are told. */
+async function redact(devices, readable) {
+  const list = [];
+  for (const { category, location, department, ...d } of devices) {
+    list.push(await readable({ category, location, department }) ? d : { ...d, tag: null, model: null, replacedBy: null });
+  }
+  return list;
 }
 
 /**
@@ -187,4 +205,4 @@ async function closing(user) {
   return list;
 }
 
-module.exports = { MARKER, readerFor, open, openSingle, release, replace, closing };
+module.exports = { MARKER, reader, readerFor, readerForDraft, redact, open, openSingle, release, replace, closing };
