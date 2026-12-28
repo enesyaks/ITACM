@@ -17,6 +17,7 @@ const TYPES = new Set(['incident', 'request']);
 const PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
 const STATUSES = new Set(['new', 'open', 'in_progress', 'pending', 'resolved', 'closed', 'cancelled']);
 const TERMINAL = new Set(['resolved', 'closed', 'cancelled']);
+const isSolved = (status) => status === 'resolved' || status === 'closed';
 const LEVELS = new Set(['low', 'medium', 'high']);
 const RESOLUTION_CODES = new Set(['fixed', 'workaround', 'no_fault', 'duplicate', 'not_reproducible', 'user_education', 'spam']);
 
@@ -139,6 +140,8 @@ function stripSla(row) {
   // (the plain-language resolution note + the requester's own CSAT stay visible).
   delete row.problemId; delete row.problemNumber; delete row.problemTitle;
   delete row.resolutionCode;
+  // The desk may write the note while it works; it is the answer once solved.
+  if (!isSolved(row.status)) delete row.resolutionNote;
   // Nor the ticket this one was linked to as a duplicate: its master usually
   // belongs to SOMEBODY ELSE — four people report one printer — and its subject
   // is that person's words. The requester is told their own status, not another
@@ -352,6 +355,32 @@ async function prepareApproval(template, amount, requesterEmployeeId, ticketId, 
     summary: `${template.name}: ${subject}${hasAmount ? ` — ${displayAmount}` : ''}`,
     levels, hold: true, prepare: true,
   });
+}
+
+/** Work on a request starts when its approval is over, not while the portal still says "waiting". */
+async function requireNoPendingApproval(run, approvalId) {
+  if (!approvalId) return;
+  const { rowCount } = await run("SELECT 1 FROM approval_requests WHERE id=$1 AND status='pending'", [approvalId]);
+  if (rowCount) throw HttpError.badRequest('This ticket is waiting for approval; work can start when it is approved', { code: 'ticket_approval_pending' });
+}
+
+/**
+ * A solved ticket says how it was solved: both a code and a note, when it gets
+ * there and for as long as it stays. Tickets solved before this rule may lack
+ * them; those can still be closed, and what they do have cannot be removed.
+ */
+function requireResolution(cur, patch) {
+  const next = patch.status !== undefined ? patch.status : cur.status;
+  if (!isSolved(next)) return;
+  const entering = !isSolved(cur.status);
+  const missing = [['resolutionCode', 'resolution_code'], ['resolutionNote', 'resolution_note']].filter(([key, column]) => {
+    const had = String(cur[column] || '').trim();
+    const has = patch[key] === undefined ? had : String(patch[key] || '').trim();
+    return !has && (entering || had);
+  }).map(([key]) => key);
+  if (missing.length) {
+    throw HttpError.badRequest('A resolved ticket needs a resolution code and a resolution note', { code: 'ticket_resolution_required', fields: missing });
+  }
 }
 
 async function recordRoutedStep(id) {
@@ -1584,6 +1613,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
             throw HttpError.badRequest(`Set ${missing.join(', ')} before resolving or closing the ticket`, { code: 'ticket_required_fields', fields: missing });
           }
         }
+        if (patch.status === 'in_progress') await requireNoPendingApproval(t.query.bind(t), cur.approval_request_id);
         set('status', patch.status);
         acts.push(['status', `${cur.status} → ${patch.status}`]);
         statusTo = patch.status;
@@ -1627,6 +1657,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
         }
       }
     }
+    requireResolution(cur, patch);
     if (resolveDueNext !== undefined) set('resolve_due_at', resolveDueNext);
     if (!sets.length) return;
 
@@ -1995,7 +2026,8 @@ async function getByCsatToken(token) {
        FROM tickets WHERE csat_token = $1`, [tok]
   );
   if (!rows[0]) throw HttpError.notFound('Rating link not found');
-  return { ...rows[0], state: csatState(rows[0]) };
+  const note = isSolved(rows[0].status) ? rows[0].resolutionNote : null;
+  return { ...rows[0], resolutionNote: note, state: csatState(rows[0]) };
 }
 
 /**

@@ -659,7 +659,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
           closeModal();
         } catch (err) {
           btn.disabled = false;
-          toast(err.message + (err.details
+          toast(err.message + (Array.isArray(err.details)
             ? ' — ' + err.details.map((d) => d.reason || JSON.stringify(d)).join('; ')
             : ''), 'error');
           const box = $('#modal-form-error', overlay);

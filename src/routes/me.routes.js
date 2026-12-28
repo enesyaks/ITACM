@@ -148,7 +148,7 @@ router.get('/request-templates', requireTicketing, asyncHandler(async (req, res)
   for (const tpl of list) {
     let approval = [];
     if (enabled && emp && Array.isArray(tpl.approvalLevels) && tpl.approvalLevels.length) {
-      const preview = await approvalService.previewChain(emp.id, tpl.approvalLevels);
+      const preview = await approvalService.previewChain(emp.id, tpl.approvalLevels, { ownerFallback: true });
       approval = preview.map((step,i)=>({
         ...step, conditional: tpl.amountThreshold != null && typeof tpl.approvalLevels[i] === 'string'
           && tpl.approvalLevels[i].startsWith('emp:')

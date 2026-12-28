@@ -19,7 +19,7 @@ test('Calendar scope, security actions, MFA, warning deduplication and monthly r
   assert.equal(cal.validDate('0000-01-01'),false);
   assert.equal(cal.validDate('2028-02-29'),true);
   await assert.rejects(cal.events(owner,{start:range.end,end:range.start}),/Invalid calendar range/);
-  await assert.rejects(cal.plan(owner,{tag:a.asset_tag,day:range.start,title:' Disk check '}),/duplicate plan/);
+  await assert.rejects(cal.plan(owner,{tag:a.asset_tag,day:range.start,title:' Disk check '}),/already has the same maintenance/);
   await query(`WITH p AS (
     INSERT INTO verification_plans(department,departments,months,created_by)
     VALUES ('IT · Field · Finance',ARRAY['IT · Field','Finance'],0,$1) RETURNING id
