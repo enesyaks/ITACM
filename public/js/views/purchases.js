@@ -46,6 +46,10 @@ async function purchaseOrders(el, host, params) {
         'Duplicate serial':'po.duplicate',
         'This serial number is already registered':'po.duplicate',
         'Invalid receipt quantity':'po.countError',
+        'Select an active requester':'po.pickActive',
+        'This purchase is no longer open':'po.moved',
+        'Manager approval is required':'po.moved',
+        'Purchase changed. Revise and request approval again.':'po.reapprove',
       })[message];
       return key === 'po.enable' ? approvalsOffText() : key ? t(key) : message;
     };
@@ -213,9 +217,10 @@ async function purchaseOrders(el, host, params) {
         const [tone, text] = r.nextStep === 'disposing' ? ['amber', t('old.disposing')]
           : r.status === 'Assigned' ? ['blue', t('old.held')]
             : [r.status === 'In Stock' ? 'emerald' : 'slate', statusLabel(r.status)];
+        const keep = r.nextStep === 'disposing' ? '' : act(r, 'keep', 'cf.keep.ok');
         return `<div class="ops-line po-old"><span><b class="mono">${esc(r.assetTag)}</b> · ${esc(r.holderName || [r.brand, r.model].filter(Boolean).join(' '))}
           ${r.newAssetTag ? `<small><span class="po-arrow" aria-hidden="true">→</span> <span class="mono">${esc(r.newAssetTag)}</span></small>` : ''}
-          <span class="pill pill-${tone}">${esc(text)}</span></span><span class="po-steps">${steps}</span></div>`;
+          <span class="pill pill-${tone}">${esc(text)}</span></span><span class="po-steps">${steps}${keep}</span></div>`;
       };
       const rest = list.slice(4);
       return `<section class="card card-pad po-closing"><strong>${esc(t('old.title'))}</strong>
@@ -229,6 +234,10 @@ async function purchaseOrders(el, host, params) {
         if (action === 'assign') {
           await api('/handovers/basket/' + encodeURIComponent(r.newAssetId), { method: 'PUT', body: { selected: true } });
           location.hash = '#/handover?employee=' + encodeURIComponent(r.holderId);
+        } else if (action === 'keep') {
+          const kept = await confirmAction('keep', { name: r.assetTag, sub: [[r.brand, r.model].filter(Boolean).join(' '), r.holderName],
+            refresh: reload, run: () => api(url, { method: 'POST', body: { action: 'keep', assetId: r.assetId } }) });
+          if (kept) { toast(t('common.saved'), 'success'); reload(); }
         } else if (action === 'return') returnAssetForm({ id: r.assetId, assetTag: r.assetTag }, reload);
         else if (action === 'wipe') await openLife(reload, 'wipe', r.assetTag);
         else if (action === 'sell') openSaleForm({ ...r, id: r.assetId, currentEmployeeName: r.holderName }, await api('/assets/' + r.assetId + '/sale-options'), reload);
@@ -282,13 +291,15 @@ async function purchaseOrders(el, host, params) {
         id = b.closest('[data-po]')?.dataset.po;
       const current = data.items.find((x) => x.id === id);
       const index = action === 'submit' ? b.closest('[data-po]').querySelector('.po-quote input:checked').value : undefined;
-      let previewBox, previewVersion=0, ready=false;
-      async function preview(person) {
+      let previewBox, previewVersion=0, ready=false, person=null, moved=false;
+      async function preview(chosen) {
+        person=chosen;
         const version=++previewVersion;
         ready=false;
         const submit=previewBox.closest('.modal').querySelector('[form=modal-form]');
         submit.disabled=true;
-        previewBox.textContent=person?t('common.loading'):'';
+        previewBox.textContent=person?t('common.loading'):
+          current.deviceDepartment?t('po.requesterFrom').replace('{name}',()=>current.department):'';
         if(!person)return;
         try {
           const result=await api(url,{method:'POST',body:{action:'preview',id,index,requester:person.id}});
@@ -315,7 +326,8 @@ async function purchaseOrders(el, host, params) {
         revise: [{type:'html',full:true,html:esc(t('v120.cancel.approval.and.reopen.the.purchase'))}],
         quote: [field('vendor'), field('total', 'number'), rates()],
         submit: [
-          { name: 'requester', type: 'employeeSearch', full: true, label: t('tk.requester'), required: true, onChange:preview },
+          { name: 'requester', type: 'employeeSearch', full: true, label: t('tk.requester'), required: true, onChange:preview,
+            ...(action === 'submit' ? requesterSource(current) : {}) },
           {type:'html',full:true,html:'<div data-po-preview role="status"></div>'},
         ],
         receive: action!=='receive'?[]:[
@@ -353,7 +365,7 @@ async function purchaseOrders(el, host, params) {
           if(saved && o.isConnected && el.dataset.navGen===generation) {
             toast(t('common.saved'),'success');
             show([saved.id]);
-          }
+          } else if(moved && o.isConnected) Promise.resolve().then(reload);
         },
         onMount(overlay,f){
           overlay.classList.add('po-form');
@@ -385,7 +397,15 @@ async function purchaseOrders(el, host, params) {
           try {
             saved=await api(url,{method:'POST',body:{...d,id,index,action,requestId,
               approvalId:current?.approvalId,...(hardware?readReceipt():{}),...readOld()}});
-          }catch(err){throw new Error(errorText(err.message));}
+          }catch(err){
+            // Approvers and budget are read again, so what is sent next is what is shown.
+            if(err.details?.code==='purchase_route_changed')await preview(person);
+            // These choices come from the page itself: a refusal means somebody else was faster.
+            const old=['submit','revise','cancel'].includes(action)&&err.message==='Invalid purchase details';
+            const text=old?t('po.moved'):errorText(err.message);
+            moved=moved||err.status===409||text===t('po.moved')||text===t('po.reapprove');
+            throw new Error(text);
+          }
         },
       });
     }

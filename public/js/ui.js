@@ -615,6 +615,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
           placeholder: f.placeholder,
           searchUrl: f.searchUrl,
           excludeIds: f.excludeIds,
+          filterEmployee: f.filterEmployee,
           onChange: f.onChange,
         });
       });
@@ -1024,7 +1025,9 @@ const CONFIRMS = {
   contract: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
   stockCard: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
   company: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
-  dept: ['caution', 'domain_disabled', 'del', 2],
+  dept: ['caution', 'domain_disabled', 'del', 3],
+  keep: ['plain', 'devices', 'do', 2, '', { undoIcon: 'info' }],
+  looked: ['caution', 'done_all', 'do', 1, '', { ok: 'vf.looked', undoIcon: 'info' }],
 };
 const UNDO_ICONS = { plain: 'check_circle', caution: 'undo', final: 'lock' };
 

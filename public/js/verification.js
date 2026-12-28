@@ -10,7 +10,7 @@ const Verification = (() => {
   const wording={seat:{using:'teamUse',unused:'teamUnused',notMine:'teamWrong'},team:{held:'teamUse',missing:'lost',notMine:'notTeam'}};
   const viewOf=kind=>kind==='license_manager'?'seat':String(kind).endsWith('_manager')?'team':'';
   const resultLabel=(k,view='')=>label(wording[view]?.[k]||k);
-  const kindIcon=kind=>icon(kind.startsWith('assets')?'devices':'sim_card');
+  const kindIcon=kind=>icon(kind.startsWith('license')?'verified':kind.startsWith('assets')?'devices':'sim_card');
   const kindNames=kinds=>(kinds||[]).map(k=>t(k==='assets'?'common.assets':'nav.lines')).join(' + ');
   function seatCard(r) {
     const team=r.kind==='license_manager';
@@ -202,6 +202,21 @@ const Verification = (() => {
     return r.included?label('only')+' · '+r.included:r.excluded?label('except')+' · '+r.excluded:label('everyone');
   }
 
+  /** What IT closes by hand: nobody could be asked, or the person asked did not recognise the item. */
+  function reviewList({total,items},manage){
+    if(!items.length)return '';
+    const line=i=>row(`<strong>${kindIcon(i.kind)} <bdi dir="ltr">${esc(i.label)}</bdi></strong>
+      <small>${esc([i.name||'—',i.department].filter(Boolean).join(' · '))}</small>
+      <small><b>${resultLabel(i.result,viewOf(i.kind))}</b> · ${date(i.at)}${i.reviewer?` · ${label('responder')} · ${esc(i.reviewer)}`:''}</small>`,
+      manage?`<button type="button" class="btn btn-outline" data-looked="${esc(i.id)}">${icon('done')}${label('looked')}</button>`:'');
+    const rest=items.slice(5);
+    return `<section class="vf vf-review" tabindex="-1"><header>${icon('fact_check')}<strong>${label('toReview')}</strong><b>${total}</b>
+      ${manage&&items.length>1?`<button type="button" class="btn btn-outline" data-looked="all">${icon('done_all')}${esc(label('lookedAll').replace('{n}',items.length))}</button>`:''}</header>
+      <div class="vf-part">${label('toReviewInfo')}${total>items.length?`<small>${esc(label('newest').replace('{n}',items.length).replace('{total}',total))}</small>`:''}</div>
+      ${items.slice(0,5).map(line).join('')}
+      ${rest.length?`<details><summary>${esc(label('more').replace('{n}',rest.length))}</summary>${rest.map(line).join('')}</details>`:''}</section>`;
+  }
+
   function admin(el,seats=false){
     const endpoint=seats?'/licenses/verification':'/handovers/verification';
     const reviewer=r=>t(r.audience_type==='manager'?'hr.manager':'ws.employee');
@@ -231,7 +246,7 @@ const Verification = (() => {
     if (location.hash.includes('verification=1')) host.querySelector('[data-v=desk]').click();
     async function load(){
       try{
-        const {rounds,issues,scope,mailReady,pending=[],scheduled=[]}=await api(endpoint);
+        const {rounds,issues,scope,mailReady,pending=[],scheduled=[],review={total:0,items:[]}}=await api(endpoint);
         const total=rounds.reduce((n,r)=>n+r.total-r.returned-(r.unrouted||0),0);
         const done=rounds.reduce((n,r)=>n+r.done-r.returned-(r.unrouted||0),0);
         const plans=new Set();
@@ -315,6 +330,7 @@ const Verification = (() => {
           ${scheduled.length?`<section class="vf"><header>${icon('calendar_month')}<strong>${esc(t('dash.scheduled'))}</strong></header>
             ${scheduled.map(r=>row(`<strong>${scopeTitle(r)}</strong>${routing(r)}<small>${esc(audienceSummary(r))}</small><small>${stamp(r.next_run)} — ${stamp(r.due)} · ${label(r.channel)}</small>`,
             manage?`<div class="vf-actions" data-plan="${r.plan}">${button('channel','tune')}${button('stop','event_busy')}</div>`:'')).join('')}</section>`:''}
+          ${reviewList(review,manage)}
           <div class="vf-columns"><section class="vf"><header>${icon('event_repeat')}<strong>${label('rounds')}</strong></header>
           ${rounds.map(r=>{
             const first=!plans.has(r.plan);plans.add(r.plan);
@@ -332,7 +348,7 @@ const Verification = (() => {
             <small>${seats?t(i.kind==='license_manager'?'hr.manager':'ws.employee')+' · ':''}${resultLabel(i.result,seats?'seat':viewOf(i.kind))} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
             ${i.reviewer?`<small>${label('responder')} · ${esc(i.reviewer)}</small>`:''}
             ${i.labels?`<div class="cell-sub" style="overflow-wrap:anywhere">${esc(i.labels.join(' · '))}</div>`:''}
-            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${seats||['notMine','unrouted'].includes(i.result)?'':i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
+            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${seats?'':i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
             ${manage && i.result==='dispute' && (!i.review_ticket||Auth.canIam('ticket','update'))?
               `<div class="vf-actions" data-id="${i.id}">${button('resend','forward_to_inbox',true)}${i.labels.length===1?button('reclaim','assignment_return'):''}</div>`:''}</article>`).join('')||`<div class="vf-part">${label('none')}</div>`}</section></div>`;
         const focus=new URLSearchParams(location.hash.split('?')[1]).get('dispute');
@@ -340,6 +356,30 @@ const Verification = (() => {
           const target=panel.querySelector(`[data-issue="${focus}"]`);
           if(target){target.style.boxShadow='inset 4px 0 var(--primary)';target.scrollIntoView({block:'center'});}
         }
+        const close=ids=>api(endpoint+'/review',{method:'POST',body:{ids}});
+        const reread=async()=>{
+          const open=panel.querySelector('.vf-review details')?.open;
+          await load();
+          const rest=panel.querySelector('.vf-review details');
+          if(rest&&open)rest.open=true;
+          panel.querySelector('.vf-review')?.focus({preventScroll:true});
+        };
+        panel.querySelectorAll('[data-looked]').forEach(btn=>btn.onclick=async()=>{
+          if(btn.dataset.looked==='all'){
+            if(await confirmAction('looked',{rows:[[label('toReview'),String(review.items.length)]],refresh:reread,
+              run:()=>close(review.items.map(i=>i.id))}))await reread();
+            return;
+          }
+          btn.disabled=true;
+          try{
+            await close([btn.dataset.looked]);
+            toast(t('common.saved'),'success');
+          }catch(err){
+            if(err.status!==404){btn.disabled=false;return toast(err.message,'error');}
+            toast(label('reviewGone'),'warning');
+          }
+          await reread();
+        });
         const stopPlan=async plan=>{
           const r=[...scheduled,...rounds].find(x=>x.plan===plan);
           const name=(seats?reviewer(r)+' · ':'')+(r.department||label('all'));

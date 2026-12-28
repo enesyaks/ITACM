@@ -144,6 +144,14 @@ async function departmentNames(fallback = []) {
   return [...new Set([...names, ...fallback].filter(Boolean))].sort((a, b) => a.localeCompare(b, i18nLang()));
 }
 
+/** Who may be the requester: old devices fix the paying department, and only its people can ask. */
+function requesterSource({ deviceDepartment, department }) {
+  if (!deviceDepartment) return {};
+  // The server reads a comma as a list of departments; such a name is matched here alone.
+  const narrow = department.includes(',') ? '' : '&department=' + encodeURIComponent(department);
+  return { searchUrl: '/employees?status=Active' + narrow, filterEmployee: (e) => e.department === department };
+}
+
 /** Suggest catalogue models while a product name is typed. */
 function suggestProducts(input) {
   input.maxLength = 160;
@@ -196,7 +204,7 @@ async function addToPurchase(devices, refresh) {
     async onSubmit(d) {
       try {
         made = await api('/dashboard/purchases', { method: 'POST', body: {
-          action: 'renew', item: d.item, assetIds: fresh.map((x) => x.id), 
+          action: 'renew', item: d.item, assetIds: fresh.map((x) => x.id),
           departments: Object.fromEntries([...form.querySelectorAll('[data-asset]')].map((s) => [s.dataset.asset, s.value])),
         } });
       } catch (err) {
