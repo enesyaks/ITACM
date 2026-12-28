@@ -36,11 +36,11 @@ function entraPanel(root, initial) {
       <li>Certificates &amp; secrets → ${t('int.ldap.test')} → ${action('mapping', t('entra.mapping'), 'arrow_forward')}</li></ol></details>
       <div class="en-two">${field('tenant', 'Tenant ID', 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx')}${field('clientId', 'Client ID', 'Application ID')}</div>
       <div class="en-checks">${toggle('enabled', t('int.ldap.enable'))}${toggle('login', t('int.sso.enable'))}${toggle('certificate', t('entra.certificate'))}</div>
-      <div class="en-secret">${field('clientSecret', 'Client Secret', cfg.hasSecret ? '••••••••' : '', 'password')}</div>
+      <div class="en-secret">${field('clientSecret', t('int.clientSecret'), cfg.hasSecret ? '••••••••' : '', 'password')}</div>
       <div class="en-two en-cert"><label>${t('entra.public')} · PEM<textarea class="input" name="cert" placeholder="-----BEGIN CERTIFICATE-----"></textarea></label>
       <label>${t('entra.private')} · PEM<textarea class="input" name="privateKey" autocomplete="off" placeholder="-----BEGIN PRIVATE KEY-----"></textarea></label></div>
       ${cfg.hasSecret ? '<small>' + esc(t('int.ldap.savedBlank')) + '</small>' : ''}
-      <div class="en-two">${toggle('licenses', 'Microsoft 365 · ' + t('lic.pageTitle'))}${field('expires', 'Client Secret · ' + t('lic.f.expiration'), '', 'date')}</div>
+      <div class="en-two">${toggle('licenses', 'Microsoft 365 · ' + t('lic.pageTitle'))}${field('expires', t('int.clientSecret') + ' · ' + t('lic.f.expiration'), '', 'date')}</div>
       ${cfg.expires && Date.parse(cfg.expires) - Date.now() < 30 * 86400000 ? '<aside>⚠ ' + esc(cfg.expires) + ' · ' + t('entra.review') + '</aside>' : ''}
       ${cfg.enabled && cfg.login && cfg.hasCursor ? action('copyLogin', 'Microsoft · ' + t('en.private'), 'content_copy') : ''}
       <div class="en-return">${field('redirectUri', t('int.sso.redirect'), location.origin + '/api/auth/sso/callback')}</div>

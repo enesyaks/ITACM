@@ -1,31 +1,8 @@
 /* Shared money formatting + currency helpers (app default + per-record override). */
 'use strict';
 
-const APP_CURRENCY_OPTIONS = [
-  { value: 'TRY', label: 'TRY — Turkish Lira' },
-  { value: 'USD', label: 'USD — US Dollar' },
-  { value: 'EUR', label: 'EUR — Euro' },
-  { value: 'GBP', label: 'GBP — British Pound' },
-  { value: 'CHF', label: 'CHF — Swiss Franc' },
-  { value: 'AED', label: 'AED — UAE Dirham' },
-  { value: 'SAR', label: 'SAR — Saudi Riyal' },
-  { value: 'JPY', label: 'JPY — Japanese Yen' },
-  { value: 'CAD', label: 'CAD — Canadian Dollar' },
-  { value: 'AUD', label: 'AUD — Australian Dollar' },
-  { value: 'SEK', label: 'SEK — Swedish Krona' },
-  { value: 'NOK', label: 'NOK — Norwegian Krone' },
-  { value: 'DKK', label: 'DKK — Danish Krone' },
-  { value: 'PLN', label: 'PLN — Polish Złoty' },
-  { value: 'RON', label: 'RON — Romanian Leu' },
-  { value: 'CZK', label: 'CZK — Czech Koruna' },
-  { value: 'HUF', label: 'HUF — Hungarian Forint' },
-  { value: 'BGN', label: 'BGN — Bulgarian Lev' },
-  { value: 'CNY', label: 'CNY — Chinese Yuan' },
-  { value: 'INR', label: 'INR — Indian Rupee' },
-  { value: 'BRL', label: 'BRL — Brazilian Real' },
-  { value: 'SGD', label: 'SGD — Singapore Dollar' },
-  { value: 'HKD', label: 'HKD — Hong Kong Dollar' },
-];
+const APP_CURRENCIES = ['TRY', 'USD', 'EUR', 'GBP', 'CHF', 'AED', 'SAR', 'JPY', 'CAD', 'AUD', 'SEK', 'NOK',
+  'DKK', 'PLN', 'RON', 'CZK', 'HUF', 'BGN', 'CNY', 'INR', 'BRL', 'SGD', 'HKD'];
 
 function appCurrency() {
   const c = (typeof AppConfig !== 'undefined' && AppConfig.currency) || 'TRY';
@@ -78,7 +55,9 @@ function moneyExample(sample = 1500) {
 
 function currencyOptionsForSelect(selected) {
   const cur = String(selected || appCurrency()).toUpperCase();
-  const list = APP_CURRENCY_OPTIONS.map((o) => ({ ...o }));
+  let names = null;
+  try { names = new Intl.DisplayNames([moneyLocale() || 'en'], { type: 'currency' }); } catch { /* the code alone is enough */ }
+  const list = APP_CURRENCIES.map((value) => ({ value, label: names ? `${value} — ${names.of(value)}` : value }));
   if (cur && !list.some((o) => o.value === cur)) {
     list.unshift({ value: cur, label: cur });
   }

@@ -156,23 +156,24 @@ Views.assets = async function (el, params = {}) {
       : api('/assets/summary?categories=' + encodeURIComponent(HW_CATS.join(','))).catch(() => null),
   ]);
   const scopeTitle = unassignScopeOnly
-    ? 'In Stock — Unassign scope'
+    ? `${t('hw.title')} · ${statusLabel('In Stock')}`
     : (assignScopeOnly
-      ? 'Assigned — Assign scope'
-      : (assignUnassignScopeOnly ? 'Stock & Assigned — Assign/Unassign scope' : t('hw.title')));
+      ? `${t('hw.title')} · ${statusLabel('Assigned')}`
+      : (assignUnassignScopeOnly ? `${t('hw.title')} · ${statusLabel('In Stock')} / ${statusLabel('Assigned')}` : t('hw.title')));
+  const scopeList = (names) => tx('hw.scope', { list: names.map(statusLabel).join(', ') });
   const scopeSubtitle = unassignScopeOnly
-    ? 'Unassign scope: only In Stock devices are listed. Other statuses stay hidden.'
+    ? scopeList(['In Stock'])
     : (assignScopeOnly
-      ? 'Assign scope: only Assigned devices are listed. Other statuses stay hidden.'
+      ? scopeList(['Assigned'])
       : (assignUnassignScopeOnly
-        ? 'Assign/Unassign scope: only In Stock and Assigned devices are listed.'
+        ? scopeList(['In Stock', 'Assigned'])
         : t('hw.sub')));
   const scopeNote = unassignScopeOnly
-    ? 'Other statuses (Assigned, Repair, Scrap…) are hidden for this permission.'
+    ? t('hw.scopeNote')
     : (assignScopeOnly
-      ? 'Other statuses (In Stock, Repair, Scrap…) are hidden for this permission.'
+      ? t('hw.scopeNote')
       : (assignUnassignScopeOnly
-        ? 'Other statuses (Repair, Scrap, Reserved…) are hidden for this permission.'
+        ? t('hw.scopeNote')
         : null));
   const statusPill = forcedStatuses
     ? `<span class="pill pill-emerald">${esc(t('common.status'))}: ${esc(forcedStatuses.map(statusLabel).join(' / '))}</span>`
@@ -1195,12 +1196,12 @@ async function assetForm(asset, done) {
         const opts = [];
         for (let u = maxU; u >= 1; u--) {
           const fits = u + size - 1 <= maxU;
-          const blockers = fits ? rangeBlockers(u, size, occ) : [`exceeds ${maxU}U`];
+          const blockers = fits ? rangeBlockers(u, size, occ) : [`> ${maxU}U`];
           const blocked = blockers.length > 0;
           const who = occ.get(u);
           let label = `U${u}`;
-          if (!fits) label = `U${u} — too high for ${size}U`;
-          else if (blocked) label = `U${u} — overlaps (${blockers[0]})`;
+          if (!fits) label = `U${u} · ${tx('rack.tooHigh', { n: size })}`;
+          else if (blocked) label = `U${u} · ${tx('rack.taken', { name: blockers[0] })}`;
           else if (size > 1) label = `U${u}–${u + size - 1}`;
           // Keep current start selectable even if it still clashes (so the hint can explain).
           const disabled = blocked && cur !== u;
@@ -1972,7 +1973,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
 
   const events = [
     {date:x.purchaseDate,label:t('cols.purchase')},
-    ...(x.history||[]).map(h=>({date:h.timestamp,label:Profile360.event(h.actionType,true),detail:h.employeeName||h.notes})),
+    ...(x.history||[]).map(h=>({date:h.timestamp,label:Profile360.event(h.actionType,true),detail:h.employeeName||auditText(h.notes,'asset_history')})),
     ...repairs.flatMap(m=>[{date:m.sentDate,label:t('hw.d.secRepair'),detail:m.vendor},
       {date:m.returnDate,label:t('hw.d.resolution'),detail:m.resolutionNote}])
   ].filter(e=>e.date).sort((a,b)=>new Date(b.date)-new Date(a.date));
@@ -1995,7 +1996,7 @@ async function showAssetDetail(id, onChange, stacked = false) {
             ${Profile360.event(h.actionType)}
             <span>${who}</span>
             <span class="cell-sub">${esc(t('common.by'))} ${esc(h.changedByName || h.changedBy || '—')}</span>
-            ${h.notes ? `<div class="cell-sub dv-timeline-note">${esc(h.notes)}</div>` : ''}
+            ${h.notes ? `<div class="cell-sub dv-timeline-note">${esc(auditText(h.notes, 'asset_history'))}</div>` : ''}
           </div>
         </div>`;
     }).join('');

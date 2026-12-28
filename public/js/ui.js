@@ -161,6 +161,16 @@ function statusLabel(text) {
   const out = t(key);
   return out && out !== key ? out : text;
 }
+/** t(key) with its {name} slots filled in. */
+function tx(key, vars = {}) {
+  return t(key).replace(/\{(\w+)\}/g, (slot, name) => (name in vars ? String(vars[name] ?? '') : slot));
+}
+/** Handover design in the reader's language; saved templates keep the name people gave them. */
+function designName(design) {
+  const key = 'dsg.' + String(design?.id || '').replace(/^a4-/, '');
+  const name = t(key);
+  return name === key ? (design?.name || design?.id || '') : name;
+}
 function badge(text) {
   return `<span class="pill ${STATUS_PILLS[text] || 'pill-slate'}">${esc(statusLabel(text))}</span>`;
 }
@@ -481,7 +491,7 @@ async function viewAuthed(url, title) {
       <div class="modal modal-xl doc-lightbox-panel">
         <div class="modal-head">
           <h3>${esc(filename)}</h3>
-          <button type="button" class="modal-close" data-doc-close aria-label="Close">×</button>
+          <button type="button" class="modal-close" data-doc-close aria-label="${esc(t('common.close'))}">×</button>
         </div>
         <div class="modal-body doc-lightbox-body">${media}</div>
         <div class="modal-foot">
@@ -725,7 +735,7 @@ function mountEmployeeSearchField(container, {
         <strong data-name>${current ? esc(current.fullName) : ''}</strong>
         <span class="cell-sub" data-meta></span>
       </div>
-      <button type="button" class="btn btn-outline btn-sm" data-clear title="Clear">
+      <button type="button" class="btn btn-outline btn-sm" data-clear title="${esc(t('common.clear'))}" aria-label="${esc(t('common.clear'))}">
         <span class="ms">close</span>
       </button>
     </div>
@@ -1272,7 +1282,7 @@ function multiSelectHtml({ id, allLabel, selected, options }) {
       </button>
       <div class="msel-menu" role="listbox">
         ${options.length === 0
-          ? `<div class="msel-empty">No options</div>`
+          ? `<div class="msel-empty">${esc(t('common.noOptions'))}</div>`
           : options.map((o) => `
             <label>
               <input type="checkbox" value="${esc(o.value)}" ${sel.has(o.value) ? 'checked' : ''}>
@@ -1460,15 +1470,15 @@ function renderCustomFieldsHtml(defs, values = {}) {
     } else {
       // text, or select without options yet — free text so the field is still usable
       control = `<input type="text" name="cf__${esc(key)}" data-cf-key="${esc(key)}" value="${esc(val)}" ${req}
-        placeholder="${d.fieldType === 'select' && !opts.length ? 'Add options under Integrations' : ''}">`;
+        placeholder="${d.fieldType === 'select' && !opts.length ? esc(t('cf.noOptionsYet')) : ''}">`;
     }
     return `<div class="form-field"><label>${esc(d.label)}${d.required ? ' *' : ''}
       <span class="ob-hint mono">(${esc(key)})</span></label>${control}</div>`;
   }).join('');
   return `
     <div class="form-field full" style="margin-top:4px;padding-top:10px;border-top:1px solid var(--border,#e8e6f0)">
-      <h4 style="margin:0 0 4px;font-size:13px">Custom fields</h4>
-      <p class="cell-sub" style="margin:0">From Integrations · labels appear when creating or editing this record.</p>
+      <h4 style="margin:0 0 4px;font-size:13px">${esc(t('hw.d.secCustom'))}</h4>
+      <p class="cell-sub" style="margin:0">${esc(t('cf.sectionHint'))}</p>
     </div>
     ${fields}`;
 }
@@ -1536,7 +1546,7 @@ function customFieldsDetailHtml(defs, values = {}) {
     return `<div><span class="cell-sub">${esc(d.label)}</span><div>${esc(v)}</div></div>`;
   }).filter(Boolean);
   if (!rows.length) return '';
-  return `<div class="full"><span class="cell-sub">Custom fields</span></div>${rows.join('')}`;
+  return `<div class="full"><span class="cell-sub">${esc(t('hw.d.secCustom'))}</span></div>${rows.join('')}`;
 }
 
 /* ---------- Shared column sorting (hardware list, assign pickers, …) ---------- */

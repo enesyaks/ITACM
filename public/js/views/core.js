@@ -172,7 +172,7 @@ function setLabelPrintPage(widthMm, heightMm) {
 function printAssetLabels(assets) {
   const list = (assets || []).filter(Boolean)
     .slice().sort((a, b) => String(a.assetTag).localeCompare(String(b.assetTag), undefined, { numeric: true }));
-  if (!list.length) return toast('Select at least one asset to print labels', 'error');
+  if (!list.length) return toast(t('label.selectOne'), 'error');
   const opts = labelOpts();
   const copies = Math.min(50, Math.max(1, Math.round(opts.copies || 1)));
   const pages = [];

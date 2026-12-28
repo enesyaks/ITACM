@@ -78,7 +78,7 @@ const StudioPreview = (() => {
   function name(tpl){
     const design=HandoverStudio.find(tpl.design);
     if(!design||tpl.id!==design.id||tpl.name!==design.name)return tpl.name||tpl.id;
-    return String(design.num).padStart(2,'0')+' · '+(i18nLang()==='tr'?design.tr:design.name);
+    return String(design.num).padStart(2,'0')+' · '+designName(design);
   }
   return {receipt,name};
 })();

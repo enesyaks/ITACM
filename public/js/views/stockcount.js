@@ -1,7 +1,7 @@
 
 Views.reports = async function (el, initialTab = 'ready') {
   if (!Auth.canIam('report', 'read') && !Auth.canIam('report', 'export')) {
-    el.innerHTML = `<div class="card card-pad"><p class="cell-sub">Reports requires <strong>report:read</strong>.</p></div>`;
+    el.innerHTML = `<div class="card card-pad"><p class="cell-sub">${tx('common.needPerm', { code: '<strong>report:read</strong>' })}</p></div>`;
     return;
   }
   const generation=el.dataset.navGen;
@@ -79,7 +79,7 @@ Views.reports = async function (el, initialTab = 'ready') {
           <option value="${esc(c.id)}"${getReportCompany() === c.id ? ' selected' : ''}>${esc(c.name)}</option>
         `).join('')}
       </select>` : ''}
-      <select id="rep-range" class="rep-range" title="KPI window">
+      <select id="rep-range" class="rep-range" title="${esc(t('rep.window'))}" aria-label="${esc(t('rep.window'))}">
         <option value="30">${esc(t('rep.last30'))}</option>
         <option value="90">${esc(t('rep.last90'))}</option>
         <option value="365">${esc(t('rep.last12mo'))}</option>
@@ -114,7 +114,7 @@ Views.reports = async function (el, initialTab = 'ready') {
       </div>
       <div id="rep-preset-grid" class="rep-preset-grid"></div>
       ${presetReports.length === 0
-        ? `<div class="card card-pad"><p class="cell-sub">No preset reports for your permissions. You need <strong>report:read</strong> plus the matching module read (e.g. <strong>maintenance:read</strong> for repair reports).</p></div>`
+        ? `<div class="card card-pad"><p class="cell-sub">${esc(t('rep.noneAllowed'))}</p></div>`
         : ''}
     </div>
 
@@ -741,7 +741,7 @@ async function scanWithCamera(onCode, opts = {}) {
       if (name === 'NotAllowedError' || name === 'NotFoundError' || name === 'NotReadableError' || name === 'SecurityError') {
         return scanWithPhoto(onCode, opts);
       }
-      toast('Camera access failed — type the tag or serial, or try again', 'error');
+      toast(t('scan.camFailed'), 'error');
       return;
     }
   }

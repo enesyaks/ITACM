@@ -460,17 +460,17 @@ function pickEmployee(title, onPick) {
     title,
     body: `
       <div class="search-box"><span class="ms">search</span>
-        <input id="pe-search" placeholder="Search by name, email or department…" autocomplete="off"></div>
+        <input id="pe-search" placeholder="${esc(t('common.searchEmployee'))}" autocomplete="off"></div>
       <div id="pe-list" style="max-height:300px;overflow-y:auto;margin-top:10px">
-        <div class="cell-sub">Type at least 2 characters to search…</div>
+        <div class="cell-sub">${esc(t('common.typeTwo'))}</div>
       </div>`,
-    foot: '<button class="btn btn-outline" data-close>Cancel</button>',
+    foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>`,
     onMount(overlay) {
       const inp = $('#pe-search', overlay);
       const list = $('#pe-list', overlay);
       let timer = null;
       const render = (emps) => {
-        list.innerHTML = emps.length === 0 ? '<div class="cell-sub">No matching employees.</div>' :
+        list.innerHTML = emps.length === 0 ? `<div class="cell-sub">${esc(t('common.noMatches'))}</div>` :
           emps.map((p) => `
           <div class="emp-option" data-pe="${esc(p.id)}" data-pename="${esc(p.fullName)}">
             <span class="avatar">${esc(initials(p.fullName))}</span>
@@ -486,7 +486,7 @@ function pickEmployee(title, onPick) {
       inp.addEventListener('input', () => {
         clearTimeout(timer);
         const term = inp.value.trim();
-        if (term.length < 2) { list.innerHTML = '<div class="cell-sub">Type at least 2 characters to search…</div>'; return; }
+        if (term.length < 2) { list.innerHTML = `<div class="cell-sub">${esc(t('common.typeTwo'))}</div>`; return; }
         timer = setTimeout(async () => {
           try { render(employeeList(await api(`/employees?status=Active&limit=30&search=${encodeURIComponent(term)}`)).items); }
           catch { render([]); }
@@ -874,7 +874,7 @@ async function readInventoryFile(file) {
 
 function showImportModal(onDone) {
   if (!Auth.canIam('asset', 'import')) {
-    toast('Import requires asset:import permission', 'error');
+    toast(tx('common.needPerm', { code: 'asset:import' }), 'error');
     return;
   }
   if (!(Auth.profile && (Auth.profile.role === 'Owner' || Auth.profile.role === 'Admin'))) {

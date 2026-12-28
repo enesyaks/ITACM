@@ -423,7 +423,7 @@ function hrReviewSummary(r) {
   const labels = {approved:'hr.statusAcknowledged', pending:'hr.statusPending', cancelled:'hr.statusCancelled', rejected:'ch.status.rejected'};
   return (r.reviewers || []).map(a => `<div class="hr-verdict"><span class="ms" aria-hidden="true">${a.status==='approved'?'check_circle':a.status==='pending'?'schedule':'cancel'}</span>${esc(a.name)} · ${esc(t(labels[a.status]))}</div>`).join('')
     + (r.orgPlan?.rows?.length && (r.transferAt || r.transferredAt) ? `<div class="hr-verdict"><span class="ms">account_tree</span>${esc(t('nav.org'))} · ${esc(new Date(r.transferredAt || r.transferAt).toLocaleString())} ${r.transferredAt?'✓':''}</div>` : '')
-    + (r.actingReviewAt ? `<div class="cell-sub">${esc(window.i18nLang?.()==='tr'?'Vekâlet kontrolü':'Acting review')} · ${esc(new Date(r.actingReviewAt).toLocaleString())}</div>` : '')
+    + (r.actingReviewAt ? `<div class="cell-sub">${esc(t('dash.actingReview'))} · ${esc(new Date(r.actingReviewAt).toLocaleString())}</div>` : '')
     + (r.exitError ? `<div class="form-error">${esc(r.exitError)}</div>` : r.preparedBy && !r.fulfilledAt ? `<div class="cell-sub">${esc(t('dash.scheduled'))}</div>` : '');
 }
 

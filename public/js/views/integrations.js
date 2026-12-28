@@ -1,7 +1,7 @@
 /** Owner Integrations: SMTP, API keys, webhooks, custom fields, sync docs. */
 Views.integrations = async function (el, params = Object.fromEntries(new URLSearchParams(location.hash.split('?')[1]))) {
   if (!Auth.can('canAccessIntegrations') && !Auth.canIam('integration', 'read') && !Auth.canIam('integration', 'update') && !Auth.canIam('integration', 'manage')) {
-    el.innerHTML = `<div class="card card-pad"><p class="cell-sub">Integrations requires <strong>integration:read</strong>.</p></div>`;
+    el.innerHTML = `<div class="card card-pad"><p class="cell-sub">${tx('int.needRead', { code: '<strong>integration:read</strong>' })}</p></div>`;
     return;
   }
   const canManage = Auth.canIam('integration', 'manage');
@@ -31,7 +31,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   const tpls = emailTemplates || {};
   const tplKeys = Object.keys(tpls);
   const verificationLabels = {handover_reminder:'receiptReminder',handover_confirm:'receipt',handover_accepted:'accepted',handover_disputed:'dispute',license_employee:'licenses',license_manager:'licenses',equipment_manager:'teamCheck',verification_start:'check',verification_reminder:'remind',verification_overdue:'late'};
-  const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (tpls[k] && tpls[k].label) || k;
+  const tplLabel = (k) => verificationLabels[k] ? t('vf.' + verificationLabels[k]) : (t('tpl.' + k) !== 'tpl.' + k ? t('tpl.' + k) : (tpls[k] && tpls[k].label) || k);
   const tplPhOf = (k) => (tpls[k] && tpls[k].placeholders) || [];
   const emptyTpl = { subject: '', bodyHtml: '', bodyText: '', isCustom: false };
   const tplKey = tpls.onboarding_welcome ? 'onboarding_welcome' : tplKeys[0] || '';
@@ -41,6 +41,11 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   const smtp = mail.smtp || {};
   const notify = mail.notify || {};
   const webhookList = Array.isArray(hooks) ? hooks : [];
+  const keepHint = `<span class="ob-hint">${esc(t('int.keepBlank'))}</span>`;
+  // Day 0 is a Sunday, as the server counts them.
+  const weekdays = Array.from({ length: 7 }, (_, d) => new Intl.DateTimeFormat(i18nLang(), { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2023, 0, 1 + d)));
+  const cfEntities = { asset: t('nav.hardware'), employee: t('nav.employees'), contract: t('providers.tabContracts') };
+  const cfType = (type) => (['text', 'number', 'date', 'select'].includes(type) ? t('int.cf.t.' + type) : type);
   const inputDis = readOnly ? ' disabled' : '';
   const chkDis = readOnly ? ' disabled' : '';
 
@@ -72,15 +77,15 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   }
 
   function renderCfTable(entity, defs) {
-    if (!defs.length) return `<p class="cell-sub">No custom fields for ${entity}.</p>`;
+    if (!defs.length) return `<p class="cell-sub">${esc(t('int.cf.none'))}</p>`;
     return `<div class="table-wrap"><table class="data"><thead><tr>
-      <th>Key</th><th>Label</th><th>Type</th><th>Options</th>${canManage ? '<th></th>' : ''}</tr></thead><tbody>
+      <th>${esc(t('int.cf.key'))}</th><th>${esc(t('hw.d.label'))}</th><th>${esc(t('hr.type'))}</th><th>${esc(t('int.cf.options'))}</th>${canManage ? '<th></th>' : ''}</tr></thead><tbody>
       ${defs.map((d) => `<tr>
         <td class="mono">${esc(d.fieldKey)}</td>
         <td>${esc(d.label)}</td>
-        <td>${esc(d.fieldType)}${d.required ? ' *' : ''}</td>
+        <td>${esc(cfType(d.fieldType))}${d.required ? ' *' : ''}</td>
         <td class="cell-sub">${(d.options && d.options.length) ? esc(d.options.join(', ')) : '—'}</td>
-        ${canManage ? `<td class="actions"><button class="btn btn-outline btn-sm" data-cf-del="${esc(entity)}:${esc(d.fieldKey)}">Delete</button></td>` : ''}
+        ${canManage ? `<td class="actions"><button class="btn btn-outline btn-sm" data-cf-del="${esc(entity)}:${esc(d.fieldKey)}">${esc(t('common.delete'))}</button></td>` : ''}
       </tr>`).join('')}
       </tbody></table></div>`;
   }
@@ -101,27 +106,26 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       <section class="card card-pad int-pane" data-int="ai" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px"><span class="ms ms-sm" style="vertical-align:-3px">auto_awesome</span> ${esc(t('ai.title'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
-          Multi-provider ask-and-get assistant (Ollama local-first, then DeepSeek / OpenAI / Anthropic / Groq…).
-          Tools are read-only and respect IAM. Open with the sparkles button or <kbd>Cmd/Ctrl+J</kbd>.
+          ${tx('int.ai.hint', { key: '<kbd>Cmd/Ctrl+J</kbd>' })}
         </p>
-        ${aiCfg.apiKeyCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">Saved AI API key could not be read — enter it again and Save.</p>` : ''}
+        ${aiCfg.apiKeyCorrupt ? `<p class="notice notice-rose" style="margin-bottom:12px">${esc(t('int.ai.keyLost'))}</p>` : ''}
         <div class="form-grid">
-          <div class="form-field"><label>Enabled</label>
-            <label class="chk" style="margin-top:8px"><input type="checkbox" id="int-ai-enabled" ${aiCfg.enabled ? 'checked' : ''}${chkDis}> On</label>
+          <div class="form-field"><label>${esc(t('common.status'))}</label>
+            <label class="chk" style="margin-top:8px"><input type="checkbox" id="int-ai-enabled" ${aiCfg.enabled ? 'checked' : ''}${chkDis}> ${esc(t('int.st.on'))}</label>
           </div>
-          <div class="form-field"><label>Provider</label>
+          <div class="form-field"><label>${esc(t('ctr.f.provider'))}</label>
             <select id="int-ai-provider"${inputDis}>${aiProviderOpts}</select>
           </div>
-          <div class="form-field"><label>Model</label>
+          <div class="form-field"><label>${esc(t('asset.f.model'))}</label>
             <input id="int-ai-model" value="${esc(aiCfg.model || '')}" placeholder="llama3.1 / deepseek-chat"${inputDis}>
           </div>
-          <div class="form-field"><label>Base URL</label>
+          <div class="form-field"><label>${esc(t('int.ai.baseUrl'))}</label>
             <input id="int-ai-base" value="${esc(aiCfg.baseUrl || '')}" placeholder="http://127.0.0.1:11434"${inputDis}>
           </div>
-          <div class="form-field"><label>API key ${aiCfg.apiKeyConfigured ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : '<span class="ob-hint">(not needed for local Ollama)</span>'}</label>
+          <div class="form-field"><label>${esc(t('int.apiKey'))} ${aiCfg.apiKeyConfigured ? keepHint : `<span class="ob-hint">${esc(t('int.ai.noKey'))}</span>`}</label>
             ${readOnly && aiCfg.apiKeyConfigured
               ? secretLocked('••••••••••••', true)
-              : `<input id="int-ai-key" type="password" value="" placeholder="${aiCfg.apiKeyConfigured ? '••••••••  leave blank to keep' : 'sk-…'}" autocomplete="new-password"${inputDis}>`}
+              : `<input id="int-ai-key" type="password" value="" placeholder="${aiCfg.apiKeyConfigured ? '••••••••' : 'sk-…'}" autocomplete="new-password"${inputDis}>`}
           </div>
         </div>
         ${aiCfg.enabled ? `<p class="notice" style="margin:12px 0 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
@@ -129,9 +133,9 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           <button type="button" class="btn btn-primary btn-sm" id="int-ai-open">${esc(t('ai.openChat'))}</button>
         </p>` : `<p class="cell-sub" style="margin:12px 0 0">${esc(t('ai.launcherHintOff'))}</p>`}
         ${canManage ? `<div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-          <button class="btn btn-primary" id="int-ai-save">Save AI</button>
-          <button class="btn btn-outline" id="int-ai-test">Test connection</button>
-          <button class="btn btn-outline" id="int-ai-clear" style="margin-left:auto;color:var(--rose,#be123c)">Clear AI</button>
+          <button class="btn btn-primary" id="int-ai-save">${esc(t('common.save'))}</button>
+          <button class="btn btn-outline" id="int-ai-test">${esc(t('int.inbound.test'))}</button>
+          <button class="btn btn-outline" id="int-ai-clear" style="margin-left:auto;color:var(--rose,#be123c)">${esc(t('int.clear'))}</button>
         </div>` : ''}
       </section>
 
@@ -147,21 +151,21 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
               <option value="oauth2_delegated" ${smtp.authMethod === 'oauth2_delegated' ? 'selected' : ''}>${esc(t('int.mail.authConnected'))}</option>
             </select>
             <span class="ob-hint">${esc(t('int.mail.authHint'))}</span></div>
-          <div class="form-field"><label>Host</label><input id="int-smtp-host" value="${esc(smtp.host || '')}" placeholder="smtp.mail.me.com"${inputDis}></div>
-          <div class="form-field"><label>Port</label><input id="int-smtp-port" type="number" value="${esc(smtp.port || 587)}"${inputDis}></div>
-          <div class="form-field"><label>User</label><input id="int-smtp-user" value="${esc(smtp.user || '')}" autocomplete="off"${inputDis}></div>
-          <div class="form-field"><label>Password ${smtp.passConfigured || smtp.pass ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : ''}</label>
+          <div class="form-field"><label>${esc(t('int.smtp.host'))}</label><input id="int-smtp-host" value="${esc(smtp.host || '')}" placeholder="smtp.mail.me.com"${inputDis}></div>
+          <div class="form-field"><label>${esc(t('int.inbound.port'))}</label><input id="int-smtp-port" type="number" value="${esc(smtp.port || 587)}"${inputDis}></div>
+          <div class="form-field"><label>${esc(t('int.smtp.user'))}</label><input id="int-smtp-user" value="${esc(smtp.user || '')}" autocomplete="off"${inputDis}></div>
+          <div class="form-field"><label>${esc(t('login.password'))} ${smtp.passConfigured || smtp.pass ? keepHint : ''}</label>
             ${readOnly && (smtp.passConfigured || smtp.pass)
               ? secretLocked('••••••••••••')
-              : `<input id="int-smtp-pass" type="password" value="" placeholder="${smtp.passConfigured || smtp.pass ? '••••••••  leave blank to keep' : 'app-specific password'}" autocomplete="new-password"${inputDis}>`}
+              : `<input id="int-smtp-pass" type="password" value="" placeholder="${smtp.passConfigured || smtp.pass ? '••••••••' : t('int.smtp.appPass')}" autocomplete="new-password"${inputDis}>`}
           </div>
-          <div class="form-field"><label>From</label><input id="int-smtp-from" value="${esc(smtp.from || '')}" placeholder="itacm@company.com"${inputDis}></div>
+          <div class="form-field"><label>${esc(t('int.smtp.from'))}</label><input id="int-smtp-from" value="${esc(smtp.from || '')}" placeholder="itacm@company.com"${inputDis}></div>
           <div class="form-field full" style="border-top:1px dashed var(--outline-variant,#ccc);padding-top:10px"><label>${esc(t('int.mail.oauthTenant'))}</label>
             <input id="int-smtp-oauth-tenant" value="${esc(smtp.oauthTenant || '')}" placeholder="contoso.onmicrosoft.com" autocomplete="off"${inputDis}>
             <span class="ob-hint">${esc(t('int.mail.oauthHint'))}</span></div>
           <div class="form-field"><label>${esc(t('int.mail.oauthClient'))}</label>
             <input id="int-smtp-oauth-client" value="${esc(smtp.oauthClientId || '')}" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off"${inputDis}></div>
-          <div class="form-field"><label>${esc(t('int.mail.oauthSecret'))} ${smtp.oauthSecretConfigured ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : ''}</label>
+          <div class="form-field"><label>${esc(t('int.mail.oauthSecret'))} ${smtp.oauthSecretConfigured ? keepHint : ''}</label>
             <input id="int-smtp-oauth-secret" type="password" value="" placeholder="${smtp.oauthSecretConfigured ? '••••••••' : ''}" autocomplete="new-password"${inputDis}></div>
           <div class="form-field"><label>${esc(t('ops.recipients'))}</label>
             <input id="int-notify-to" value="${esc((notify.to || []).join(', '))}" placeholder="ops@company.com"${inputDis}></div>
@@ -169,11 +173,11 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
             <input id="int-notify-appurl" type="url" value="${esc(notify.appUrl || '')}" placeholder="https://itacm.company.com"${inputDis}></div>
           <div class="form-field full" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
             <label><input type="checkbox" id="int-notify-on" ${notify.enabled ? 'checked' : ''}${chkDis}> ${esc(t('ops.mailMaster'))}</label>
-            <label title="Only for servers that require implicit TLS on 465. Leave off for iCloud (587)."><input type="checkbox" id="int-smtp-secure" ${smtp.secure ? 'checked' : ''}${chkDis}> TLS (port 465)</label>
+            <label title="${esc(t('int.smtp.tlsHint'))}"><input type="checkbox" id="int-smtp-secure" ${smtp.secure ? 'checked' : ''}${chkDis}> ${esc(t('int.smtp.tls'))}</label>
             <label><input type="checkbox" id="int-notify-invite" ${notify.receiptInvite ? 'checked' : ''}${chkDis}> ${esc(t('vf.invite'))}</label>
             <label><input type="checkbox" id="int-notify-results" ${notify.receiptResults ? 'checked' : ''}${chkDis}> ${esc(t('vf.results'))}</label>
-            <label><input type="checkbox" id="int-notify-ho" ${notify.handoverCompleted ? 'checked' : ''}${chkDis}> Email on handover</label>
-            <label title="Notify the requester and assignee on replies, status changes and assignment."><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> ${esc(t('ops.ticketMail'))}</label>
+            <label><input type="checkbox" id="int-notify-ho" ${notify.handoverCompleted ? 'checked' : ''}${chkDis}> ${esc(t('int.smtp.handover'))}</label>
+            <label title="${esc(t('int.smtp.ticketHint'))}"><input type="checkbox" id="int-notify-tickets" ${notify.ticketUpdates ? 'checked' : ''}${chkDis}> ${esc(t('ops.ticketMail'))}</label>
           </div>
           ${plainChoice('smtp', smtp.allowPlain)}
           <div class="form-field full ops-mail">
@@ -193,32 +197,31 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
             </label>
           </div>
           <div class="form-field full" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center">
-            <label style="display:flex;align-items:center;gap:6px">Auto-send
+            <label style="display:flex;align-items:center;gap:6px">${esc(t('int.digest.auto'))}
               <select id="int-notify-schedule"${inputDis}>
-                <option value="off" ${notify.schedule !== 'daily' && notify.schedule !== 'weekly' ? 'selected' : ''}>Off (manual)</option>
-                <option value="daily" ${notify.schedule === 'daily' ? 'selected' : ''}>Daily</option>
-                <option value="weekly" ${notify.schedule === 'weekly' ? 'selected' : ''}>Weekly</option>
+                <option value="off" ${notify.schedule !== 'daily' && notify.schedule !== 'weekly' ? 'selected' : ''}>${esc(t('int.digest.off'))}</option>
+                <option value="daily" ${notify.schedule === 'daily' ? 'selected' : ''}>${esc(t('int.digest.daily'))}</option>
+                <option value="weekly" ${notify.schedule === 'weekly' ? 'selected' : ''}>${esc(t('int.digest.weekly'))}</option>
               </select>
             </label>
-            <label style="display:flex;align-items:center;gap:6px" id="int-notify-weekday-wrap">Day
+            <label style="display:flex;align-items:center;gap:6px" id="int-notify-weekday-wrap">${esc(t('v120.day'))}
               <select id="int-notify-weekday"${inputDis}>
-                ${['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-                  .map((d, i) => `<option value="${i}" ${Number(notify.weekday) === i ? 'selected' : ''}>${d}</option>`).join('')}
+                ${weekdays.map((d, i) => `<option value="${i}" ${Number(notify.weekday) === i ? 'selected' : ''}>${esc(d)}</option>`).join('')}
               </select>
             </label>
-            <label style="display:flex;align-items:center;gap:6px">at
+            <label style="display:flex;align-items:center;gap:6px">${esc(t('int.digest.hour'))}
               <select id="int-notify-hour"${inputDis}>
                 ${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${Number(notify.hour) === h || (notify.hour == null && h === 8) ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}
               </select>
             </label>
-            <span class="cell-sub" style="margin:0">server time</span>
+            <span class="cell-sub" style="margin:0">${esc(t('int.digest.server'))}</span>
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
-          ${canManage ? `<button class="btn btn-primary" id="int-smtp-save">Save SMTP</button>
-          <button class="btn btn-outline" id="int-outbox">${esc(t('live.mail'))}</button><button class="btn btn-outline" id="int-smtp-test">Send test email</button>
-          <button class="btn btn-outline" id="int-smtp-clear" style="margin-left:auto;color:var(--rose,#be123c)">Clear SMTP &amp; recipients</button>` : ''}
-          ${canManage ? `<button class="btn btn-outline" id="int-digest">Run digest now</button>` : ''}
+          ${canManage ? `<button class="btn btn-primary" id="int-smtp-save">${esc(t('common.save'))}</button>
+          <button class="btn btn-outline" id="int-outbox">${esc(t('live.mail'))}</button><button class="btn btn-outline" id="int-smtp-test">${esc(t('int.smtp.testSend'))}</button>
+          <button class="btn btn-outline" id="int-smtp-clear" style="margin-left:auto;color:var(--rose,#be123c)">${esc(t('int.smtp.clear'))}</button>` : ''}
+          ${canManage ? `<button class="btn btn-outline" id="int-digest">${esc(t('int.digest.now'))}</button>` : ''}
         </div>
       </section>
 
@@ -233,12 +236,12 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
             </div></div>
           <div class="form-field full"><label>${esc(t('int.sso.issuer') || 'Issuer URL')}</label>
             <input id="int-sso-issuer" value="${esc(sso.issuer || '')}" placeholder="https://accounts.google.com"${inputDis}></div>
-          <div class="form-field"><label>Client ID</label>
+          <div class="form-field"><label>${esc(t('int.clientId'))}</label>
             <input id="int-sso-client" value="${esc(sso.clientId || '')}" autocomplete="off"${inputDis}></div>
-          <div class="form-field"><label>Client secret ${sso.secretConfigured ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : ''}</label>
+          <div class="form-field"><label>${esc(t('int.clientSecret'))} ${sso.secretConfigured ? keepHint : ''}</label>
             ${readOnly && sso.secretConfigured
               ? secretLocked('••••••••••••', true)
-              : `<input id="int-sso-secret" type="password" value="" placeholder="${sso.secretConfigured ? '••••••••  leave blank to keep' : 'client secret'}" autocomplete="new-password"${inputDis}>`}
+              : `<input id="int-sso-secret" type="password" value="" placeholder="${sso.secretConfigured ? '••••••••' : t('int.clientSecret')}" autocomplete="new-password"${inputDis}>`}
           </div>
           <div class="form-field"><label>${esc(t('int.sso.domains') || 'Allowed email domains (comma-separated, optional)')}</label>
             <input id="int-sso-domains" value="${esc((sso.allowedDomains || []).join(', '))}" placeholder="company.com"${inputDis}></div>
@@ -362,13 +365,13 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
               <input value="${esc(moApps.redirectUri || '')}" readonly id="int-mo-redirect" style="font-family:ui-monospace,monospace;font-size:12px">
               <span class="ob-hint">${esc(t('int.mo.redirectHint'))}</span></div>
             <div class="form-field full"><strong>Microsoft</strong></div>
-            <div class="form-field"><label>Client ID</label><input id="int-mo-ms-client" value="${esc((moApps.microsoft || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
+            <div class="form-field"><label>${esc(t('int.clientId'))}</label><input id="int-mo-ms-client" value="${esc((moApps.microsoft || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
             <div class="form-field"><label>${esc(t('int.mo.tenant'))}</label><input id="int-mo-ms-tenant" value="${esc((moApps.microsoft || {}).tenant || '')}" placeholder="common" autocomplete="off"${inputDis}></div>
-            <div class="form-field full"><label>Client secret ${(moApps.microsoft || {}).hasSecret ? `<span class="ob-hint">${esc(t('int.inbound.keep'))}</span>` : ''}</label>
+            <div class="form-field full"><label>${esc(t('int.clientSecret'))} ${(moApps.microsoft || {}).hasSecret ? `<span class="ob-hint">${esc(t('int.inbound.keep'))}</span>` : ''}</label>
               <input id="int-mo-ms-secret" type="password" value="" placeholder="${(moApps.microsoft || {}).hasSecret ? '••••••••' : ''}" autocomplete="new-password"${inputDis}></div>
             <div class="form-field full"><strong>Google</strong></div>
-            <div class="form-field"><label>Client ID</label><input id="int-mo-g-client" value="${esc((moApps.google || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
-            <div class="form-field"><label>Client secret ${(moApps.google || {}).hasSecret ? `<span class="ob-hint">${esc(t('int.inbound.keep'))}</span>` : ''}</label>
+            <div class="form-field"><label>${esc(t('int.clientId'))}</label><input id="int-mo-g-client" value="${esc((moApps.google || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
+            <div class="form-field"><label>${esc(t('int.clientSecret'))} ${(moApps.google || {}).hasSecret ? `<span class="ob-hint">${esc(t('int.inbound.keep'))}</span>` : ''}</label>
               <input id="int-mo-g-secret" type="password" value="" placeholder="${(moApps.google || {}).hasSecret ? '••••••••' : ''}" autocomplete="new-password"${inputDis}></div>
           </div>
           ${canManage ? `<button class="btn btn-outline" id="int-mo-apps-save" style="margin-top:10px">${esc(t('common.save'))}</button>` : ''}
@@ -438,45 +441,45 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
       <section class="card card-pad int-pane" data-int="templates" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('integration.emailTemplates') || 'Email templates')}</h3>
         <p class="cell-sub" style="margin:0 0 12px">${esc(t('integration.emailTemplatesHint') || 'Edit the onboarding welcome and web-access emails. Placeholders are replaced when sending.')}</p>
-        ${!smtp.host ? '<p class="notice notice-amber" style="margin-bottom:12px">SMTP host is not configured — save SMTP before sending.</p>' : ''}
+        ${!smtp.host ? `<p class="notice notice-amber" style="margin-bottom:12px">${esc(t('int.tpl.noSmtp'))}</p>` : ''}
         <div class="form-grid">
-          <div class="form-field"><label>Template</label>
+          <div class="form-field"><label>${esc(t('imp.stepTemplate'))}</label>
             <select id="int-tpl-key" ${inputDis}>
               ${tplKeys.map((k) => `<option value="${esc(k)}" ${k === tplKey ? 'selected' : ''}>${esc(tplLabel(k))}</option>`).join('')}
             </select>
           </div>
-          <div class="form-field full"><label>Subject</label>
+          <div class="form-field full"><label>${esc(t('integration.emailTemplateSubject'))}</label>
             <input id="int-tpl-subject" value="${esc(tpl.subject || '')}" ${inputDis}></div>
-          <div class="form-field full"><label>Body (HTML)</label>
+          <div class="form-field full"><label>${esc(t('int.tpl.html'))}</label>
             <textarea id="int-tpl-html" rows="10" style="font-family:ui-monospace,monospace;font-size:12px" ${inputDis}>${esc(tpl.bodyHtml || '')}</textarea></div>
-          <div class="form-field full"><label>Body (text)</label>
+          <div class="form-field full"><label>${esc(t('int.tpl.text'))}</label>
             <textarea id="int-tpl-text" rows="8" style="font-family:ui-monospace,monospace;font-size:12px" ${inputDis}>${esc(tpl.bodyText || '')}</textarea></div>
           <div class="form-field full">
-            <p class="cell-sub" style="margin:0" id="int-tpl-ph">Placeholders:
+            <p class="cell-sub" style="margin:0" id="int-tpl-ph">${esc(t('int.tpl.vars'))}
               ${phList.map((p) => '<code>{{' + p + '}}</code>').join(' ')}
             </p>
-            <p class="ob-hint" style="margin:6px 0 0" id="int-tpl-custom">${tpl.isCustom ? 'Custom override saved' : 'Using built-in default'}</p>
+            <p class="ob-hint" style="margin:6px 0 0" id="int-tpl-custom">${esc(t(tpl.isCustom ? 'int.tpl.custom' : 'int.tpl.builtin'))}</p>
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
           <button type="button" class="btn btn-outline" id="int-tpl-preview">${esc(t('integration.emailTemplatePreview') || 'Preview')}</button>
-          ${canManage ? '<button class="btn btn-primary" id="int-tpl-save">Save template</button><button class="btn btn-outline" id="int-tpl-reset">Reset to default</button>' : ''}
+          ${canManage ? `<button class="btn btn-primary" id="int-tpl-save">${esc(t('common.save'))}</button><button class="btn btn-outline" id="int-tpl-reset">${esc(t('int.tpl.reset'))}</button>` : ''}
         </div>
       </section>
 
       <section class="card card-pad int-pane" data-int="apikeys" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('int.h.apikeys'))}</h3>
-        <p class="cell-sub" style="margin:0 0 12px">Use <code>Authorization: Bearer itacm_…</code> or <code>X-Api-Key</code> for HR / discovery sync.</p>
+        <p class="cell-sub" style="margin:0 0 12px">${tx('int.key.hint', { a: '<code dir="ltr">Authorization: Bearer itacm_…</code>', b: '<code dir="ltr">X-Api-Key</code>' })}</p>
         ${canManage ? `<div class="form-grid" style="margin-bottom:12px">
-          <div class="form-field"><label>Name</label><input id="int-key-name" placeholder="HR sync"></div>
-          <div class="form-field"><label>Role</label>
+          <div class="form-field"><label>${esc(t('prov.f.name'))}</label><input id="int-key-name" placeholder="HR sync"></div>
+          <div class="form-field"><label>${esc(t('usr.colRole'))}</label>
             <select id="int-key-role">${['Helpdesk', 'Admin', 'Viewer'].map((r) => `<option value="${r}">${esc(roleLabel(r))}</option>`).join('')}</select></div>
         </div>
-        <button class="btn btn-primary btn-sm" id="int-key-create">Create key</button>` : ''}
+        <button class="btn btn-primary btn-sm" id="int-key-create">${esc(t('int.key.create'))}</button>` : ''}
         <div class="table-wrap" style="margin-top:12px"><table class="data">
-          <thead><tr><th>Name</th><th>Prefix</th><th>Role</th><th>Last used</th>${canManage ? '<th></th>' : ''}</tr></thead>
+          <thead><tr><th>${esc(t('prov.f.name'))}</th><th>${esc(t('int.key.prefix'))}</th><th>${esc(t('usr.colRole'))}</th><th>${esc(t('cf.apiKey.used'))}</th>${canManage ? '<th></th>' : ''}</tr></thead>
           <tbody>
-            ${(keys || []).length === 0 ? `<tr><td colspan="${canManage ? 5 : 4}" class="table-empty">No keys yet.</td></tr>` :
+            ${(keys || []).length === 0 ? `<tr><td colspan="${canManage ? 5 : 4}" class="table-empty">${esc(t('int.key.none'))}</td></tr>` :
               keys.map((k) => `<tr style="${k.revokedAt && !k.revokedReason ? 'opacity:.5' : ''}">
                 <td><div>${esc(k.name)}${keyStopped(k)}</div></td>
                 <td class="mono">${readOnly && k.keyPrefix
@@ -484,7 +487,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
                   : `${esc(k.keyPrefix)}…`}</td>
                 <td>${esc(roleLabel(k.role))}</td>
                 <td class="cell-sub">${k.lastUsedAt ? fmtDate(k.lastUsedAt) : '—'}</td>
-                ${canManage ? `<td class="actions">${!k.revokedAt ? `<button class="btn btn-outline btn-sm" data-key-revoke="${esc(k.id)}">Revoke</button>` : 'revoked'}</td>` : ''}
+                ${canManage ? `<td class="actions">${!k.revokedAt ? `<button class="btn btn-outline btn-sm" data-key-revoke="${esc(k.id)}">${esc(t('common.revoke'))}</button>` : esc(t('int.key.revoked'))}</td>` : ''}
               </tr>`).join('')}
           </tbody>
         </table></div>
@@ -492,54 +495,50 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
 
       <section class="card card-pad int-pane" data-int="webhooks" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">Webhooks</h3>
-        <p class="cell-sub" style="margin:0 0 12px">Events: <code>handover.completed</code>, <code>employee.offboarded</code>, <code>asset.updated</code>, <code>license.expiring_digest</code>. HMAC in <code>X-ITACM-Signature</code>.</p>
+        <p class="cell-sub" style="margin:0 0 12px">${esc(t('int.hook.events'))}: <code>handover.completed</code>, <code>employee.offboarded</code>, <code>asset.updated</code>, <code>license.expiring_digest</code>. ${esc(t('int.hook.signature'))} <code>X-ITACM-Signature</code></p>
         <div id="int-hooks">
           ${webhookList.map((w, i) => `
             <div class="form-grid hook-row" data-i="${i}" style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border,#e8e6f0)">
               <div class="form-field"><label>URL</label><input data-h="url" value="${esc(w.url || '')}"${inputDis}></div>
-              <div class="form-field"><label>Secret ${w.hasSecret || w.secret ? '<span class="ob-hint">(saved — leave blank to keep)</span>' : ''}</label>
+              <div class="form-field"><label>${esc(t('int.hook.secret'))} ${w.hasSecret || w.secret ? keepHint : ''}</label>
                 ${readOnly && (w.hasSecret || w.secret)
                   ? secretLocked('••••••••••••')
-                  : `<input data-h="secret" type="password" value="" placeholder="${w.hasSecret || w.secret ? '••••••••  leave blank to keep' : 'auto if empty'}" autocomplete="new-password"${inputDis}>`}
+                  : `<input data-h="secret" type="password" value="" placeholder="${w.hasSecret || w.secret ? '••••••••' : esc(t('int.hook.auto'))}" autocomplete="new-password"${inputDis}>`}
               </div>
-              <div class="form-field full"><label>Events (comma)</label>
+              <div class="form-field full"><label>${esc(t('int.hook.eventsComma'))}</label>
                 <input data-h="events" value="${esc((w.events || []).join(', '))}"${inputDis}></div>
-              <label><input type="checkbox" data-h="active" ${w.active !== false ? 'checked' : ''}${chkDis}> Active</label>
+              <label><input type="checkbox" data-h="active" ${w.active !== false ? 'checked' : ''}${chkDis}> ${esc(t('status.active'))}</label>
               <input type="hidden" data-h="id" value="${esc(w.id || '')}">
-            </div>`).join('') || '<p class="cell-sub">No webhooks — add one below.</p>'}
+            </div>`).join('') || `<p class="cell-sub">${esc(t('int.hook.none'))}</p>`}
         </div>
         ${canManage ? `<div style="display:flex;gap:8px;margin-top:8px">
-          <button class="btn btn-outline btn-sm" id="int-hook-add">Add webhook</button>
-          <button class="btn btn-primary btn-sm" id="int-hook-save">Save webhooks</button>
+          <button class="btn btn-outline btn-sm" id="int-hook-add">${esc(t('int.hook.add'))}</button>
+          <button class="btn btn-primary btn-sm" id="int-hook-save">${esc(t('common.save'))}</button>
         </div>` : ''}
       </section>
 
       <section class="card card-pad int-pane" data-int="customfields" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">${esc(t('hw.d.secCustom'))}</h3>
         <p class="cell-sub" style="margin:0 0 12px">
-          Fields you add here appear on the matching create/edit forms:
-          <strong>asset</strong> → Hardware / Network device form,
-          <strong>employee</strong> → employee form,
-          <strong>contract</strong> → provider contract form.
-          Values are saved per record.
+          ${esc(t('int.cf.hint'))}
         </p>
         ${canManage ? `<div class="form-grid" style="margin-bottom:12px">
-          <div class="form-field"><label>Entity</label>
-            <select id="int-cf-entity"><option value="asset">asset</option><option value="employee">employee</option><option value="contract">contract</option></select></div>
-          <div class="form-field"><label>Key</label><input id="int-cf-key" placeholder="cost_center"></div>
-          <div class="form-field"><label>Label</label><input id="int-cf-label" placeholder="Cost center"></div>
-          <div class="form-field"><label>Type</label>
-            <select id="int-cf-type"><option>text</option><option>number</option><option>date</option><option>select</option></select></div>
+          <div class="form-field"><label>${esc(t('iam.colResource'))}</label>
+            <select id="int-cf-entity">${Object.entries(cfEntities).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></div>
+          <div class="form-field"><label>${esc(t('int.cf.key'))}</label><input id="int-cf-key" placeholder="cost_center"></div>
+          <div class="form-field"><label>${esc(t('hw.d.label'))}</label><input id="int-cf-label" placeholder="Cost center"></div>
+          <div class="form-field"><label>${esc(t('hr.type'))}</label>
+            <select id="int-cf-type">${['text', 'number', 'date', 'select'].map((k) => `<option value="${k}">${esc(cfType(k))}</option>`).join('')}</select></div>
           <div class="form-field full" id="int-cf-options-wrap" style="display:none">
-            <label>Select options <span class="ob-hint">(comma-separated — required for dropdown)</span></label>
+            <label>${esc(t('int.cf.options'))} <span class="ob-hint">${esc(t('int.cf.optionsHint'))}</span></label>
             <input id="int-cf-options" placeholder="Alpha, Beta, Gamma">
           </div>
         </div>
-        <button class="btn btn-primary btn-sm" id="int-cf-add">Add field</button>` : ''}
+        <button class="btn btn-primary btn-sm" id="int-cf-add">${esc(t('int.cf.add'))}</button>` : ''}
         <div style="margin-top:16px">
-          <h4>Assets</h4>${renderCfTable('asset', cfAsset || [])}
-          <h4 style="margin-top:12px">Employees</h4>${renderCfTable('employee', cfEmp || [])}
-          <h4 style="margin-top:12px">Contracts</h4>${renderCfTable('contract', cfContract || [])}
+          <h4>${esc(cfEntities.asset)}</h4>${renderCfTable('asset', cfAsset || [])}
+          <h4 style="margin-top:12px">${esc(cfEntities.employee)}</h4>${renderCfTable('employee', cfEmp || [])}
+          <h4 style="margin-top:12px">${esc(cfEntities.contract)}</h4>${renderCfTable('contract', cfContract || [])}
         </div>
       </section>
 
@@ -606,8 +605,8 @@ POST /api/integrations/sync/assets
 POST /api/integrations/sync/software-installs
 { "items": [{ "softwareName":"Microsoft 365", "hostname":"LAP-01", "assetTag":"IT-1", "version":"16" }] }
 
-GET /api/integrations/licenses/:id/sam
-  (SAM button on Licenses appears only after sync data exists for that software)</pre>
+GET /api/integrations/licenses/:id/sam</pre>
+        <p class="cell-sub" style="margin:8px 0 0">${esc(t('int.syncSam'))}</p>
       </section>
     </div>`;
 
@@ -665,7 +664,7 @@ GET /api/integrations/licenses/:id/sam
       templates: { state: customTpls ? 'on' : 'off', label: String(tplKeys.length), detail: customTpls ? `${customTpls} ${t('int.st.customized') || 'customized'}` : (t('int.st.defaults') || 'all default') },
       apikeys: { state: liveKeys ? 'on' : 'off', label: String(liveKeys), detail: liveKeys ? (t('int.st.active') || 'active') : (t('int.st.none') || 'Not set up') },
       webhooks: { state: activeHooks ? 'on' : 'off', label: String(webhookList.length), detail: activeHooks ? `${activeHooks} ${t('int.st.active') || 'active'}` : (t('int.st.none') || 'Not set up') },
-      customfields: { state: cfCount ? 'on' : 'off', label: String(cfCount), detail: `${cfAsset.length} asset · ${cfEmp.length} employee · ${cfContract.length} contract` },
+      customfields: { state: cfCount ? 'on' : 'off', label: String(cfCount), detail: `${cfEntities.asset}: ${cfAsset.length} · ${cfEntities.employee}: ${cfEmp.length} · ${cfEntities.contract}: ${cfContract.length}` },
       migration: { state: 'idle', label: t('int.st.tool') || 'Tool', detail: t('int.st.exportImport') || 'export / import' },
       updates: { state: 'idle', label: t('int.st.tool') || 'Tool', detail: t('int.st.checkVersion') || 'version check' },
       ocr: { state: 'idle', label: t('int.st.tool') || 'Tool', detail: 'OCR' },
@@ -929,8 +928,8 @@ GET /api/integrations/licenses/:id/sam
       const data = await api('/ai/test', { method: 'POST', body: {} });
       const models = (data.models || []).slice(0, 8).join(', ');
       toast(data.ok
-        ? `Connected${models ? ` — models: ${models}` : ''}`
-        : 'Probe finished', 'success');
+        ? `${t('int.ldap.testOk')}${models ? ` · ${models}` : ''}`
+        : t('int.ai.probe'), 'success');
       if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
@@ -1489,7 +1488,7 @@ GET /api/integrations/licenses/:id/sam
   $('#int-digest', el)?.addEventListener('click', async () => {
     try {
       const r = await api('/integrations/notifications/digest', { method: 'POST', body: {} });
-      toast(r.skipped ? `Digest skipped: ${r.reason}` : `Digest sent (${r.alertItems} items)`, r.skipped ? 'info' : 'success');
+      toast(r.skipped ? t('int.digest.skipped') : tx('int.digest.sent', { n: r.alertItems }), r.skipped ? 'info' : 'success');
     } catch (err) { toast(err.message, 'error'); }
   });
 
@@ -1611,9 +1610,9 @@ GET /api/integrations/licenses/:id/sam
     $('#int-tpl-html', el).value = cur.bodyHtml || '';
     $('#int-tpl-text', el).value = cur.bodyText || '';
     const ph = $('#int-tpl-ph', el);
-    if (ph) ph.innerHTML = 'Placeholders: ' + tplPhOf(k).map((p) => '<code>{{' + esc(p) + '}}</code>').join(' ');
+    if (ph) ph.innerHTML = esc(t('int.tpl.vars')) + ' ' + tplPhOf(k).map((p) => '<code>{{' + esc(p) + '}}</code>').join(' ');
     const ch = $('#int-tpl-custom', el);
-    if (ch) ch.textContent = cur.isCustom ? 'Custom override saved' : 'Using built-in default';
+    if (ch) ch.textContent = t(cur.isCustom ? 'int.tpl.custom' : 'int.tpl.builtin');
   });
 
   $('#int-tpl-preview', el)?.addEventListener('click', () => {
@@ -1680,9 +1679,9 @@ GET /api/integrations/licenses/:id/sam
         </div>
         <div style="display:flex;gap:8px;margin-bottom:12px">
           <button type="button" class="btn btn-primary btn-sm" id="tpl-prev-html">HTML</button>
-          <button type="button" class="btn btn-outline btn-sm" id="tpl-prev-text">Text</button>
+          <button type="button" class="btn btn-outline btn-sm" id="tpl-prev-text">${esc(t('int.cf.t.text'))}</button>
         </div>
-        <iframe id="tpl-prev-frame" title="HTML preview" sandbox
+        <iframe id="tpl-prev-frame" title="${esc(t('int.prev.html'))}" sandbox
           style="width:100%;height:360px;border:1px solid var(--border,#e8e6f0);border-radius:8px;background:#fff"></iframe>
         <pre id="tpl-prev-textpane" class="mono" hidden
           style="white-space:pre-wrap;font-size:12px;background:var(--surface-low);padding:12px;border-radius:8px;max-height:360px;overflow:auto;margin:0">${esc(bodyText)}</pre>`,
@@ -1744,10 +1743,10 @@ GET /api/integrations/licenses/:id/sam
       });
       await navigator.clipboard.writeText(data.apiKey).catch(() => {});
       openModal({
-        title: 'API key created',
-        body: `<p>Copy now — it will not be shown again:</p>
+        title: t('int.key.created'),
+        body: `<p>${esc(t('int.key.copyNow'))}</p>
                <pre class="mono" style="word-break:break-all;padding:12px;background:var(--surface-low);border-radius:8px">${esc(data.apiKey)}</pre>`,
-        foot: '<button class="btn btn-primary" data-close>Done</button>',
+        foot: `<button class="btn btn-primary" data-close>${esc(t('common.done'))}</button>`,
       });
       Views.integrations(el);
     } catch (err) { toast(err.message, 'error'); }
@@ -1770,9 +1769,9 @@ GET /api/integrations/licenses/:id/sam
     row.style.cssText = 'margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #e8e6f0';
     row.innerHTML = `
       <div class="form-field"><label>URL</label><input data-h="url" placeholder="https://hooks.example/itacm"></div>
-      <div class="form-field"><label>Secret</label><input data-h="secret" placeholder="auto if empty"></div>
-      <div class="form-field full"><label>Events</label><input data-h="events" value="handover.completed"></div>
-      <label><input type="checkbox" data-h="active" checked> Active</label>
+      <div class="form-field"><label>${esc(t('int.hook.secret'))}</label><input data-h="secret" placeholder="${esc(t('int.hook.auto'))}"></div>
+      <div class="form-field full"><label>${esc(t('int.hook.events'))}</label><input data-h="events" value="handover.completed"></div>
+      <label><input type="checkbox" data-h="active" checked> ${esc(t('status.active'))}</label>
       <input type="hidden" data-h="id" value="">`;
     box.appendChild(row);
   });

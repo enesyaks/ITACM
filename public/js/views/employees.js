@@ -777,7 +777,7 @@ async function showEmployeeDetail(emp, stacked = false) {
             <span class="mono">${esc(ev.label)}</span>
             ${ev.ref ? `<small class="cell-sub">${esc(ev.ref)}</small>` : ''}
             <span class="cell-sub">${t('common.by')} ${esc(ev.by || '—')}</span>
-            ${ev.notes ? `<span class="cell-sub" style="flex-basis:100%;padding-left:2px">↳ ${esc(ev.notes)}</span>` : ''}
+            ${ev.notes ? `<span class="cell-sub" style="flex-basis:100%;padding-left:2px">↳ ${esc(auditText(ev.notes, 'asset_history'))}</span>` : ''}
           </div>`).join('') + '</div>'}
       </div>` : ''}
 

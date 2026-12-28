@@ -70,8 +70,141 @@ function auditHeadline(ev) {
     }
     return explain;
   }
-  return summary;
+  return auditText(summary, ev.bucket);
 }
+
+/* Stored summaries are English and stay that way (search, export and the API read them as they are).
+ * The screen translates them while reading, so rows written years ago are translated too.
+ * Each entry: shape, aud.* key, and how to show a slot that is itself a fixed word. */
+const auditHrType = (v) => t(v === 'offboard' ? 'aud.offboard' : 'aud.onboard');
+const AUDIT_LINES = [
+  [/^Sign-in(?:: | · )(.+)$/, 'signIn'], [/^Session verified$/, () => auditLookup('audit.title.', 'auth.verify_token')],
+  [/^Created IT user ?(.*)$/, 'userCreate'], [/^Role → (.+)$/, 'role', { 1: (v) => roleLabel(v) }],
+  [/^User status changed$/, 'userStatus'], [/^Deleted IT user$/, 'userDelete'],
+  [/^Created asset ?(.*)$/, 'assetCreate'], [/^Updated placement ?(.*)$/, 'placement'], [/^Scrapped asset ?(.*)$/, 'assetScrap'],
+  [/^Updated asset ?(.*)$/, 'assetUpdate'], [/^Deleted \/ scrapped asset$/, 'assetDelete'], [/^Returned asset to stock$/, 'assetReturn'],
+  [/^Created employee ?(.*)$/, 'empCreate'], [/^Updated employee ?(.*)$/, 'empUpdate'],
+  [/^Completed employee offboarding$/, 'offboarded'], [/^Offboarded (.+) → Inactive$/, 'offboardedInactive'], [/^Offboarded (.+)$/, 'offboarded'],
+  [/^Exit scheduled · (.+)$/, 'exitPlanned'], [/^Scheduled onboarding(?: for (.+))?$/, 'onbPlanned'],
+  [/^Completed onboarding zimmet(?: for (.+))?$/, 'onbDone'], [/^Cancelled onboarding(?: for (.+))?$/, 'onbCancel'],
+  [/^Uploaded employee document$/, 'empDocUp'], [/^Deleted employee document$/, 'empDocDel'],
+  [/^Executed handover \(zimmet\)$/, () => t('nav.m.handover')], [/^Handover · employee$/, () => t('nav.m.handover')], [/^Handover · (.+)$/, 'handover'],
+  [/^Sent to repair: ?(.*)$/, 'repairSent'], [/^Closed repair$/, 'repairClosed'], [/^Added repair note$/, 'repairNote'],
+  [/^Uploaded repair document()$/, 'repairDoc'], [/^Repair doc · (.+)$/, 'repairDoc'], [/^Document · (.+)$/, 'doc'],
+  [/^Created license ?(.*)$/, 'licCreate'], [/^Updated license(?: \/ purchase link)?$/, 'licUpdate'], [/^Renewed license to new date$/, 'licUpdate'],
+  [/^Renewed license to (.+)$/, 'licRenew'], [/^Cancelled license$/, 'licCancel'], [/^Uploaded license document ?(.*)$/, 'licDoc'],
+  [/^Created line ?(.*)$/, 'lineCreate'], [/^Assigned mobile line$/, 'lineAssign'], [/^Transferred mobile line$/, 'lineTransfer'], [/^Unassigned mobile line$/, 'lineUnassign'],
+  [/^Assigned (?:software license()|(?!→)(.+))$/, 'licAssign'], [/^Revoked (?:software license()|(.+))$/, 'licRevoke'],
+  [/^Created consumable ?(.*)$/, 'conCreate'], [/^Adjusted consumable stock$/, 'conAdjust'],
+  [/^Catalog: (.+)$/, 'catalog'], [/^Catalog delete: (.+)$/, 'catalogDel'],
+  [/^Opened stock count session$/, 'countOpen'], [/^Scanned (.+)$/, 'countScan'], [/^Closed stock count$/, 'countClose'],
+  [/^Imported inventory from Excel\/CSV \((\d+) row\(s\) submitted\)$/, 'import'],
+  [/^Analyzed (\d+) historical zimmet PDF\(s\) for import$/, 'pdfRead'], [/^Attached (\d+) historical zimmet form\(s\) to employee profiles$/, 'pdfDone'],
+  [/^Discarded a staged zimmet import batch$/, 'pdfDrop'], [/^Updated settings \/ branding$/, 'settings'], [/^Completed workspace setup$/, 'setup'],
+  [/^HR (onboard|offboard) request for (.+?) (?:on|effective) (\S+)$/, 'hrNew', { 1: auditHrType }],
+  [/^Acknowledged HR (onboard|offboard) request for (.+)$/, 'hrAck', { 1: auditHrType }],
+  [/^Cancelled HR (onboard|offboard) request for (.+)$/, 'hrCancel', { 1: auditHrType }],
+  [/^Opened (\S+-\d+): (.+)$/, 'tkOpen'], [/^Closed (\S+-\d+) as spam$/, 'tkSpam'], [/^Updated (\S+-\d+)$/, 'tkUpdate'],
+  [/^Blocked inbound sender (.+) \(from (\S+)\)$/, 'tkBlock'], [/^Linked (.+) to (\S+)$/, 'tkLink'], [/^Unlinked (\S+) from (\S+)$/, 'tkUnlink'],
+  [/^(\S+(?:, \S+)*) (new|open|in_progress|pending|resolved|closed|cancelled) with (\S+)$/, (m) => `${m[1]}: ${t('sto.withTicket').replace('{1}', () => t('tk.status.' + m[2])).replace('{2}', () => m[3])}`],
+  [/^(\S+) sold after approval$/, 'sold'], [/^(\S+) scrapped after approval$/, 'scrapped'],
+  [/^Account locked after (\d+) failed login attempts: (.+)$/, 'locked'], [/^(\S+) signed in via SSO$/, 'sso'], [/^Portal invitation sent$/, 'invite'],
+  [/^Database backup created and verified \((.+)\)$/, 'bkDone'], [/^Backup failed()$/, 'bkFail'], [/^Database backup could not be verified: (.+)$/, 'bkUnchecked'],
+  [/^Remote copy failed\. Local backup retained$/, 'bkRemote'], [/^Remote copy completed on a later attempt$/, 'bkLater'],
+  [/^AI assistant settings updated$/, 'aiSaved'], [/^AI assistant settings cleared$/, 'aiCleared'], [/^AI query \([^)]*\): ([\s\S]*)$/, 'aiAsk'],
+  [/^Directory sync: (\d+) created, (\d+) updated, (\d+) deactivated, (\d+) skipped$/, 'dirSync'],
+  [/^Directory sync \(preview\): (\d+) created, (\d+) updated, (\d+) deactivated, (\d+) skipped$/, 'dirPreview'],
+  [/^Directory sync disabled (\d+) portal login\(s\) for people no longer in the directory(.*)$/, 'dirOff'],
+  [/^Directory sync created the Portal login (.+)$/, 'dirPortal'], [/^Directory sync created the (\S+) account (.+)$/, 'dirUser', { 1: (v) => roleLabel(v) }],
+  [/^Directory sync changed (\S+) from (\S+) to (\S+)$/, 'dirRole', { 2: (v) => roleLabel(v), 3: (v) => roleLabel(v) }],
+  [/^(.+) · employee\.handover\.proposed$/, 'orgPlan'], [/^(.+) · employee\.handover\.scheduled$/, 'orgPlanned'],
+  [/^(.+) · employee\.handover\.applied$/, 'orgDone'], [/^(.+) · employee\.handover\.confirmed$/, 'orgOk'],
+  [/^existing user promoted to Owner; (.+) stepped down to Admin$/, 'ownerUp'], [/^new Owner; (.+) stepped down to Admin$/, 'ownerUp'],
+  [/^to (\S+); Owner -> Admin$/, 'ownerDown'], [/^role was (\S+)$/, 'roleWas', { 1: (v) => roleLabel(v) }], [/^→ (Owner|Admin|Helpdesk|Viewer|Portal|HR)$/, 'role', { 1: (v) => roleLabel(v) }],
+  [/^disabled$/, 'accOff'], [/^enabled$/, 'accOn'], [/^deleted$/, 'userDelete'], [/^role_changed()$/, 'role'],
+  [/^portal_access_granted$/, 'portalOn'], [/^portal_access_reset$/, 'portalReset'], [/^portal_access_revoked$/, 'portalOff'],
+];
+
+/* History notes are joined with " · "; each piece is read on its own. */
+const AUDIT_NOTES = [
+  [/^Offboard return$/, 'exReturn'], [/^Offboard unassign$/, 'exReturn'], [/^Offboard sold$/, 'exSold'], [/^Offboard scrap$/, 'exScrap'],
+  [/^Offboard (?:transfer to|→) (.+)$/, 'exTo'], [/^Offboard (?:transfer )?from (.+)$/, 'exFrom'],
+  [/^Offboard cleared responsible \(was (.+)\)$/, 'respWas'], [/^Offboard responsible: (.+) → (.+)$/, 'respFrom'],
+  [/^Removed as responsible \(offboard → (.+)\)$/, 'exTo'], [/^Removed as responsible$/, 'respOff'],
+  [/^(?:Approved sale|Sold after approval)$/, 'saleOk'], [/^(?:Approved scrap|Scrapped after approval)$/, 'scrapOk'],
+  [/^Onboarding reserve$/, 'onbHold'], [/^(?:Onboarding release|Removed from onboarding|Onboarding cancelled)$/, 'onbFree'],
+  [/^Scrapped after repair\. ?([\s\S]*)$/, 'repairScrap'], [/^Returned from (.+?)\. ?([\s\S]*)$/, 'repairBack'],
+  [/^Migrated from Excel(?: import)?$/, 'fromExcel'], [/^linked licenses updated$/, 'licLinks'], [/^İptal edildi$/, 'lineCancel'],
+];
+
+const AUDIT_FIELDS = {
+  brand: 'asset.f.brand', model: 'asset.f.model', serial: 'asset.f.serial', category: 'asset.f.category', location: 'asset.f.location', notes: 'asset.f.secNotes',
+  role: 'usr.colRole', status: 'common.status', owner: 'aud.f.responsible', responsible: 'aud.f.responsible', rack: 'aud.f.rack', 'u start': 'aud.f.uStart',
+  'u size': 'aud.f.uSize', firmware: 'aud.f.firmware', 'mgmt ip': 'aud.f.mgmtIp', tag: 'aud.f.tag',
+  price: 'aud.f.price', 'approved by': 'aud.f.approvedBy', buyer: 'aud.f.buyer', date: 'int.cf.t.date',
+};
+
+function auditFieldLabel(name) {
+  const key = AUDIT_FIELDS[String(name).trim().toLowerCase()] || SERVER_WORDS.field[name];
+  return key ? t(key) : null;
+}
+
+/** The first shape that fits, filled in; null when none does. An empty slot takes its colon or brackets with it. */
+function auditMatch(shapes, raw) {
+  for (const [shape, key, show = {}] of shapes) {
+    const m = shape.exec(raw);
+    if (!m) continue;
+    if (typeof key === 'function') return key(m) || null;
+    const slots = m.slice(1).filter((v, i, all) => v !== undefined || all.length === 1);
+    return t('aud.' + key).replace(/(\s*[:：]\s*)?\s?([(（]?)\{(\d)\}([)）]?)/g, (all, colon = '', open, n, close) => {
+      const value = slots[n - 1];
+      if (!value) return '';
+      const shown = show[n] ? show[n](value) : value.trim();
+      return all.slice(0, all.indexOf('{')) + shown + close;
+    }).trim();
+  }
+  return null;
+}
+
+function auditNotePart(part, history) {
+  const hit = auditMatch(AUDIT_NOTES, part) || (history ? null : auditMatch(AUDIT_LINES, part));
+  if (hit) return hit;
+  const change = /^(?:([^:]{1,48}):\s*)?(.*?)\s*→\s*(.+)$/.exec(part);
+  if (change) {
+    const [, field, from, to] = change;
+    if (!field) return from in STATUS_I18N && to in STATUS_I18N ? `${statusLabel(from)} → ${statusLabel(to)}` : part;
+    const label = auditFieldLabel(field);
+    return label ? `${label}: ${from} → ${to}` : part;
+  }
+  const value = /^([^:]{1,48}):\s*(.+)$/.exec(part) || /^(location|owner) (.+)$/.exec(part);
+  const label = value && auditFieldLabel(value[1]);
+  return label ? `${label}: ${value[2]}` : part;
+}
+
+/** One stored summary or note in the reader's language. What people typed, and anything unknown, comes back unchanged.
+ *  History rows mix fixed words with free notes, so only their known pieces are read. */
+function auditText(line, bucket) {
+  const raw = String(line ?? '');
+  if (bucket === 'asset_history' || bucket === 'line_history') return raw.split(' · ').map((part) => auditNotePart(part, true)).join(' · ');
+  const whole = auditMatch(AUDIT_LINES, raw);
+  if (whole) return whole;
+  const stored = storedText(raw);
+  if (stored !== raw) return stored;
+  // "HW-1042: Rule name — assigned": a ticket rule, whose changes have their own shapes.
+  const rule = /^(\S+-\d+): (.+?) — (.+)$/.exec(raw);
+  if (rule) return `${rule[1]}: ${rule[2]} — ${storedText(rule[3])}`;
+  return raw.split(' · ').map((part) => auditNotePart(part)).join(' · ');
+}
+
+const AUDIT_BUCKETS = {
+  system: 'audit.srcSystem', asset_history: 'audit.srcAssetHistory', line_history: 'nav.lines', login: 'audit.srcLogin',
+  user_admin: 'nav.users', handover: 'nav.m.handover', license: 'nav.software', documents: 'audit.srcDocuments',
+  asset: 'nav.hardware', assets: 'nav.hardware', employee: 'audit.employee', employees: 'nav.employees', users: 'nav.users', user: 'usr.colUser',
+  auth: 'audit.srcAuth', licenses: 'nav.software', line: 'nav.lines', lines: 'nav.lines', maintenance: 'nav.maintenance', consumables: 'nav.consumables',
+  stockcount: 'nav.stockcount', catalog: 'nav.catalog', import: 'audit.srcImport', settings: 'common.settings', document: 'audit.srcDocuments',
+  onboarding: 'mail.kind.onboarding', ticket: 'nav.tickets', integration: 'nav.integrations', ai: 'iam.resource.ai',
+};
+const auditPlace = (v) => (AUDIT_BUCKETS[v] ? t(AUDIT_BUCKETS[v]) : v);
 
 function auditHttpTone(status) {
   const n = Number(status);
@@ -112,7 +245,7 @@ function auditBucketMeta(b) {
 
 function auditBucketPill(b) {
   const m = auditBucketMeta(b);
-  return `<span class="pill ${m.pill}">${esc(b || '—')}</span>`;
+  return `<span class="pill ${m.pill}">${esc(auditPlace(b) || '—')}</span>`;
 }
 
 function auditRelatedSection(ev) {
@@ -176,8 +309,8 @@ function auditContextRows(ev) {
   const rows = [];
   if (!hasRelated && (ev.entityLabel || ev.entityType)) {
     const label = ev.entityLabel && ev.entityLabel !== ev.entityType
-      ? `${ev.entityType || ''} · ${ev.entityLabel}`.replace(/^ · /, '')
-      : (ev.entityLabel || ev.entityType || '—');
+      ? [auditPlace(ev.entityType), ev.entityLabel].filter(Boolean).join(' · ')
+      : (auditPlace(ev.entityLabel || ev.entityType) || '—');
     rows.push({
       icon: 'sell',
       label: t('audit.entity'),
@@ -187,7 +320,7 @@ function auditContextRows(ev) {
   }
 
   const d = ev.details || {};
-  if (d.notes) rows.push({ icon: 'sticky_note_2', label: t('audit.notes'), value: d.notes, hint: t('audit.hint.notes') });
+  if (d.notes) rows.push({ icon: 'sticky_note_2', label: t('audit.notes'), value: auditText(d.notes, ev.bucket), hint: t('audit.hint.notes') });
   if (d.softwareName) rows.push({ icon: 'workspace_premium', label: t('audit.software'), value: d.softwareName, hint: t('audit.hint.software') });
   if (d.targetEmail) {
     rows.push({
@@ -197,7 +330,7 @@ function auditContextRows(ev) {
       hint: t('audit.hint.target'),
     });
   }
-  if (d.detail) rows.push({ icon: 'notes', label: t('audit.detailNote'), value: d.detail, hint: t('audit.hint.detail') });
+  if (d.detail) rows.push({ icon: 'notes', label: t('audit.detailNote'), value: auditText(d.detail, ev.bucket), hint: t('audit.hint.detail') });
   if (d.documentType) rows.push({ icon: 'description', label: t('audit.docType'), value: d.documentType, hint: t('audit.hint.docType') });
   if (d.templateId) rows.push({ icon: 'article', label: t('audit.template'), value: d.templateId, hint: t('audit.hint.template') });
   if (d.filename) rows.push({ icon: 'attach_file', label: t('audit.filename'), value: d.filename, hint: t('audit.hint.filename'), mono: true });
@@ -292,11 +425,11 @@ function auditChangesSection(ev) {
       <div class="audit-diff">
         ${rows.map((r) => `
           <div class="audit-diff-row">
-            <div class="audit-diff-field">${esc(auditPrettyField(r.field))}</div>
+            <div class="audit-diff-field">${esc(auditFieldLabel(r.field) || auditPrettyField(r.field))}</div>
             <div class="audit-diff-values">
-              ${r.from != null ? `<span class="audit-diff-old">${esc(r.from || '—')}</span>
+              ${r.from != null ? `<span class="audit-diff-old">${esc(statusLabel(r.from) || '—')}</span>
                 <span class="ms audit-diff-arrow">arrow_forward</span>` : ''}
-              <span class="audit-diff-new">${esc(r.to || '—')}</span>
+              <span class="audit-diff-new">${esc(statusLabel(r.to) || '—')}</span>
             </div>
           </div>`).join('')}
       </div>
@@ -340,7 +473,7 @@ async function showAuditDetail(bucket, id) {
       : t('audit.source');
     const resultValue = httpStatus != null
       ? `${httpStatus}${httpTone === 'ok' ? ' · OK' : ''}`
-      : (ev.source || ev.bucket || '—');
+      : (auditPlace(ev.source || ev.bucket) || '—');
 
     const factsHtml = [
       auditFact('schedule', t('audit.when'), fmtDateTime(ev.timestamp), t('audit.hint.when')),
@@ -510,7 +643,7 @@ Views.audit = async function (el, params = {}) {
           <input type="date" id="audit-to" value="${esc(params.to || '')}" title="${esc(t('audit.to'))}">
         </div>
         <button class="btn btn-outline" id="audit-apply"><span class="ms">filter_list</span> ${esc(t('audit.apply'))}</button>
-        ${hasFilters ? `<button type="button" class="btn btn-outline" id="audit-clear" title="Clear filters"><span class="ms">close</span></button>` : ''}
+        ${hasFilters ? `<button type="button" class="btn btn-outline" id="audit-clear" title="${esc(t('common.clearFilters'))}" aria-label="${esc(t('common.clearFilters'))}"><span class="ms">close</span></button>` : ''}
       </div>
     </div>
 
@@ -565,7 +698,7 @@ Views.audit = async function (el, params = {}) {
                     <span class="audit-actor-name">${esc(x.actorName || '—')}</span>
                   </div>
                 </td>
-                <td class="audit-entity">${esc(x.entityLabel || x.entityType || '—')}</td>
+                <td class="audit-entity">${esc(x.entityLabel || auditPlace(x.entityType) || '—')}</td>
                 <td class="audit-go"><span class="ms">chevron_right</span></td>
               </tr>`;
             }).join('')}
