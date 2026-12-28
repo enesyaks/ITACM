@@ -15,6 +15,8 @@
  * for personal Outlook.com — a password simply will not connect there anymore.
  */
 
+const { HttpError } = require('./httpError');
+
 const PROVIDERS = {
   // Microsoft 365 / Exchange Online, app-only. The IMAP.AccessAsApp /
   // SMTP.SendAsApp permissions are granted to the registered app and scoped to
@@ -43,6 +45,26 @@ const PROVIDERS = {
     smtpPort: 587,
   },
 };
+
+// Microsoft's own mail servers, by full name: worldwide, US Government (GCC High,
+// DoD) and China (21Vianet).
+const MICROSOFT_MAIL_HOSTS = new Set([
+  'outlook.office365.com', 'outlook.office.com', 'smtp.office365.com', 'smtp-mail.outlook.com',
+  'outlook.office365.us', 'smtp.office365.us', 'outlook-dod.office365.us', 'webmail.apps.mil',
+  'partner.outlook.cn', 'smtp.partner.outlook.cn', 'smtp.office365.cn',
+]);
+
+/**
+ * The server a Microsoft token may be sent to. Whoever receives the token can
+ * read the mailbox, so any other name is refused. Call it before asking for the
+ * token. '' stays '' and means the default server.
+ */
+function microsoftMailHost(host) {
+  const name = String(host || '').trim().toLowerCase();
+  if (!name || MICROSOFT_MAIL_HOSTS.has(name)) return name;
+  throw HttpError.badRequest('Microsoft sign-in only works with Microsoft mail servers. Leave the server empty to use the default one, or choose password sign-in for another server',
+    { code: 'mail_microsoft_host' });
+}
 
 /** Build the provider's consent URL for the delegated "connect mailbox" flow. */
 function buildAuthorizeUrl({ provider, tenant, clientId, redirectUri, state }) {
@@ -156,6 +178,6 @@ function forgetMailToken({ provider, tenant, clientId } = {}) {
 }
 
 module.exports = {
-  getMailToken, forgetMailToken, PROVIDERS,
+  getMailToken, forgetMailToken, microsoftMailHost, PROVIDERS,
   buildAuthorizeUrl, exchangeCode, getAccessTokenFromRefresh, emailFromIdToken,
 };

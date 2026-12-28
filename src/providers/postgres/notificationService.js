@@ -17,6 +17,7 @@ const {
   DEFAULT_ACCESS,
 } = require('../../utils/emailTemplates');
 const { shouldRunDigest, ymd } = require('../../utils/digestSchedule');
+const { getMailToken, microsoftMailHost } = require('../../utils/mailOAuth');
 const { storedAllowPlain, requestedAllowPlain, canReuseSecret } = require('../../utils/mailTls');
 
 /**
@@ -309,7 +310,8 @@ async function prepareSmtp(smtp) {
     user: String(smtp.user || '').slice(0, 200),
     from: String(smtp.from || '').slice(0, 200),
   });
-  normalized.allowPlain = requestedAllowPlain(smtp, normalized, cur.smtp || {});
+  if (authMethod === 'oauth2_ms') microsoftMailHost(normalized.host);
+  normalized.allowPlain = authMethod !== 'oauth2_ms' && requestedAllowPlain(smtp, normalized, cur.smtp || {});
   if (authMethod === 'password' && cur.smtp?.pass && isBlankOrMaskedPass(typedPass) && !canReuseSecret(normalized, cur.smtp)) {
     throw HttpError.badRequest('Re-enter the SMTP password when changing the server or account, or when allowing an unencrypted connection', { code: 'secret_again' });
   }
@@ -438,8 +440,9 @@ function buildTransport(smtp, accessToken) {
     host: n.host,
     port,
     secure,
-    // Without implicit TLS, STARTTLS is required unless plain was chosen.
-    requireTLS: !secure && !smtp.allowPlain,
+    // Without implicit TLS, STARTTLS is required unless plain was chosen. A token
+    // never travels in the clear.
+    requireTLS: !secure && (oauth || !smtp.allowPlain),
     auth,
     // Kept short so an unreachable/misconfigured server fails fast on the
     // interactive paths (grant portal access, test email) instead of leaving
@@ -544,6 +547,10 @@ async function transmit({ topic, to, subject, text, html, attachments, replyTo, 
   const delegated = smtp.authMethod === 'oauth2_delegated';
   const oauth = smtp.authMethod === 'oauth2_ms';
   if (!oauth && !delegated && !smtp.host) throw HttpError.badRequest('SMTP host is required — save SMTP settings first', { code: 'server_required' });
+  if (oauth) {
+    try { microsoftMailHost(smtp.host); }
+    catch (err) { throw Object.assign(err, { failure: { code: 'MICROSOFT_HOST', temporary: false } }); }
+  }
   if (smtp.host) await beforeConnect(() => assertSmtpHostSafe(smtp.host));
   let accessToken;
   let txSmtp = smtp;
@@ -557,7 +564,6 @@ async function transmit({ topic, to, subject, text, html, attachments, replyTo, 
     if (!smtp.oauthTenant || !smtp.oauthClientId || !smtp.oauthClientSecret) {
       throw HttpError.badRequest('Microsoft OAuth2 needs tenant, client ID and client secret — set them in Integrations → Email and Save', { code: 'oauth_fields' });
     }
-    const { getMailToken } = require('../../utils/mailOAuth');
     accessToken = await beforeConnect(() => getMailToken({
       provider: 'microsoft', tenant: smtp.oauthTenant,
       clientId: smtp.oauthClientId, clientSecret: smtp.oauthClientSecret,

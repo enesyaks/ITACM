@@ -16,6 +16,7 @@ const { parseBlocklist, isBlockedSender, bulkReason, isAutomatic } = require('..
 const { stripQuotedReply } = require('../../utils/mailQuote');
 const { htmlToText, MAIL_PARSE_OPTIONS, TRUNCATED_NOTE } = require('../../utils/htmlToText');
 const { sniffType, safeFilename, MAX_BYTES } = require('../../utils/uploadGuard');
+const { microsoftMailHost } = require('../../utils/mailOAuth');
 const { storedAllowPlain, requestedAllowPlain, canReuseSecret } = require('../../utils/mailTls');
 
 const REF_RE = /\[((?:REQ|INC)-\d+)\]/i;
@@ -318,12 +319,13 @@ async function saveConfig(input = {}) {
   if (authMethod === 'password' && !host && !cur.host && !cur.enabled && (cur.authMethod || 'password') === 'password') {
     throw HttpError.badRequest('IMAP host is required', { code: 'server_required' });
   }
+  if (input.enabled && authMethod === 'oauth2_ms') microsoftMailHost(host);
   if (host) await assertImapHostSafe(host);
   const next = {
     host, port: clampPort(input.port), secure: input.secure != null ? !!input.secure : true,
     user: String(input.user || '').trim().slice(0, 200),
   };
-  next.allowPlain = requestedAllowPlain(input, next, cur);
+  next.allowPlain = authMethod !== 'oauth2_ms' && requestedAllowPlain(input, next, cur);
   if (authMethod === 'password' && cur.pass && isBlankOrMasked(input.pass) && host && !canReuseSecret(next, cur)) {
     throw HttpError.badRequest('Re-enter the IMAP password when changing the server or account, or when allowing an unencrypted connection', { code: 'secret_again' });
   }
@@ -407,14 +409,16 @@ async function buildImapClient(cfg) {
     });
   }
   if (cfg.authMethod === 'oauth2_ms') {
+    const host = microsoftMailHost(cfg.host);
     const { getMailToken, PROVIDERS } = require('../../utils/mailOAuth');
     const accessToken = await getMailToken({
       provider: 'microsoft', tenant: cfg.oauthTenant,
       clientId: cfg.oauthClientId, clientSecret: cfg.oauthClientSecret,
     });
     return new ImapFlow({
-      ...base, ...starttls,
-      host: cfg.host || PROVIDERS.microsoft.imapHost,
+      ...base,
+      ...(cfg.secure === false ? { doSTARTTLS: true } : {}), // the token never travels in the clear
+      host: host || PROVIDERS.microsoft.imapHost,
       port: cfg.port || PROVIDERS.microsoft.imapPort,
       secure: cfg.secure != null ? cfg.secure : true,
       auth: { user: cfg.user, accessToken },
@@ -453,18 +457,17 @@ async function resolveProbeConfig(overrides = {}) {
   } else if (authMethod === 'oauth2_ms') {
     // OAuth2 secrets are never taken from the caller for a test — they always come
     // from what is stored, so a client secret can't be probed against an
-    // attacker-chosen tenant. The token is minted by Microsoft, not sent to any
-    // caller-specified host, so there's no host-exfiltration concern here.
+    // attacker-chosen tenant. The token is sent to the server named here, so
+    // that has to be one of Microsoft's.
     cfg = {
       authMethod, user, folder,
-      host: o.host != null ? String(o.host).trim() : stored.host,
+      host: microsoftMailHost(o.host != null ? o.host : stored.host),
       port: clampPort(o.port != null ? o.port : stored.port),
       secure: o.secure != null ? !!o.secure : stored.secure,
       oauthTenant: stored.oauthTenant,
       oauthClientId: stored.oauthClientId,
       oauthClientSecret: stored.oauthClientSecret,
     };
-    cfg.allowPlain = requestedAllowPlain(o, cfg, stored);
     if (cfg.host) await assertImapHostSafe(cfg.host);
     if (!cfg.oauthTenant || !cfg.oauthClientId || !cfg.oauthClientSecret) {
       throw HttpError.badRequest('Save the Microsoft OAuth2 tenant, client ID and secret before testing', { code: 'oauth_fields' });
@@ -993,6 +996,7 @@ async function pollMailbox() {
   if (!cfg.enabled) return { skipped: true, reason: 'disabled' };
   if (cfg.authMethod === 'password' && (!cfg.host || !cfg.user)) return { skipped: true, reason: 'disabled' };
   if (cfg.authMethod === 'oauth2_ms' && !cfg.user) return { skipped: true, reason: 'disabled' };
+  if (cfg.authMethod === 'oauth2_ms') microsoftMailHost(cfg.host);
   try { await assertImapHostSafe(cfg.host); }
   catch (err) { return { skipped: true, reason: 'unsafe host: ' + (err.message || 'blocked') }; }
   const client = await buildImapClient(cfg);
@@ -1144,6 +1148,7 @@ async function releaseMail(id) {
     || (cfg.authMethod === 'password' && cfg.host && cfg.user)
   );
   if (!configured) throw HttpError.badRequest('Email-to-ticket is not configured', { code: 'server_required' });
+  if (cfg.authMethod === 'oauth2_ms') microsoftMailHost(cfg.host);
   await assertImapHostSafe(cfg.host);
   const client = await buildImapClient(cfg);
   client.on('error', () => {});
