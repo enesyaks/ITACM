@@ -189,4 +189,11 @@ async function failInterrupted(silentMs){
     WHERE outcome='running' AND updated_at<=now()-$1*interval '1 millisecond'`,[silentMs]);
   return rowCount>0;
 }
-module.exports={lastRun,reasonOf,remoteFailure,settle,keepAlive,failInterrupted,clientFor,read,view,configure,destination,permitted,uploadPair,record,test};
+/** Drop a running mark that came with a restored dump; the history before it stays. */
+async function forgetRunning(silentMs=0){
+  const old="outcome='running' AND updated_at<=now()-$1*interval '1 millisecond'";
+  await query(`DELETE FROM backup_status WHERE ${old} AND history='[]'::jsonb`,[silentMs]);
+  await query(`UPDATE backup_status SET outcome=history->0->>'outcome',updated_at=(history->0->>'at')::timestamptz
+    WHERE ${old}`,[silentMs]);
+}
+module.exports={forgetRunning,lastRun,reasonOf,remoteFailure,settle,keepAlive,failInterrupted,clientFor,read,view,configure,destination,permitted,uploadPair,record,test};

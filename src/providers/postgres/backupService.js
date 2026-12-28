@@ -33,6 +33,8 @@ const RETRY_MINUTES = [5, 15, 45, 120, 240];
 // A running backup shows signs of life every 30 s; after this much silence its process is gone.
 const BEAT_MS = 30 * 1000;
 const SILENT_MS = 3 * 60 * 1000;
+// The status goes silent together with the files; judge it first, while they still show what happened.
+const STATUS_SILENT_MS = SILENT_MS - 2 * BEAT_MS;
 
 function backupDir() {
   return config.backup.dir || path.join(config.dataDir, 'backups');
@@ -164,7 +166,8 @@ async function runBackup(scheduled=false) {
     targetService.keepAlive().catch(()=>{});
   },BEAT_MS);
   try {
-    await targetService.failInterrupted(0);
+    // A younger mark may belong to another live process.
+    await targetService.failInterrupted(STATUS_SILENT_MS);
     const policy=await targetService.read();
     run.revision=policy.revision;
     run.provider=policy.locked?null:policy.target?.provider||'local';
@@ -233,25 +236,38 @@ async function runBackup(scheduled=false) {
  * Clean up after a process that died during a backup. Another live copy of the
  * app keeps touching its own files and status, so those are left alone.
  */
+const undeletable = new Set();
 async function recoverInterrupted() {
   if (running) return;
   const dir = backupDir(), groups = new Map();
+  const { history: [last] = [] } = await targetService.lastRun();
+  let trace = false; // did that backup run on this server?
   for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (isOwn(name) && Number(OWN_RE.exec(name)[5]) > Date.parse(last?.at || 0)) trace = true;
     const m = /^(.+)\.(?:sql|documents\.tar)\.gz\.partial$/.exec(name);
     if (!m || !isOwn(m[1] + '.sql.gz')) continue;
     const at = fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.mtimeMs || 0;
     groups.set(m[1], Math.max(groups.get(m[1]) || 0, at));
   }
+  // A dump always holds the mark of the run that made it. After a restore there is no
+  // trace of that run here, so the mark is dropped without an alarm.
+  if (!trace && !groups.size) await targetService.forgetRunning(STATUS_SILENT_MS);
+  else if (await targetService.failInterrupted(STATUS_SILENT_MS))
+    await require('./backupAlerts').notify('failed').catch(()=>console.warn('[backup] alert delivery failed'));
   for (const [name, at] of groups) {
     if (Date.now() - at < SILENT_MS) continue;
     const file = path.join(dir, name);
     const leftovers = ['.sql.gz.partial', '.documents.tar.gz.partial'];
     if (!fs.existsSync(file + '.sql.gz')) leftovers.push('.documents.tar.gz');
-    for (const ext of leftovers) fs.rmSync(file + ext, { force: true });
-    console.warn('[backup] removed the remains of an interrupted backup');
+    try {
+      for (const ext of leftovers) fs.rmSync(file + ext, { force: true });
+      console.warn('[backup] removed the remains of an interrupted backup');
+    } catch (err) {
+      // Read-only or protected folder: say it once, and never hold up the next backup.
+      if (!undeletable.has(name)) console.warn(`[backup] cannot remove ${name}.*.partial (${err.code})`);
+      undeletable.add(name);
+    }
   }
-  if (await targetService.failInterrupted(SILENT_MS))
-    await require('./backupAlerts').notify('failed').catch(()=>console.warn('[backup] alert delivery failed'));
 }
 
 /** Upload the newest pair again when only its remote copy is missing. */
@@ -262,6 +278,7 @@ async function retryRemote(policy, now) {
   const file = path.join(backupDir(), entry.file);
   const st = fs.statSync(file, { throwIfNoEntry: false });
   if (!st || !pairInfo({ path: file, bytes: st.size }).complete) return null;
+  if (running) return null; // a manual backup may have started during the queries above
   running = true;
   try {
     const patch = { retries: (entry.retries || 0) + 1, triedAt: now.toISOString() };
@@ -282,7 +299,9 @@ async function retryRemote(policy, now) {
 /** Called every scheduler tick; runs a backup only when one is due. */
 async function runIfDue(now = new Date()) {
   if(running)return null;
-  await recoverInterrupted();
+  await recoverInterrupted().catch(err=>console.warn('[backup] clean-up failed:',err.message));
+  // Another process, or one that died a moment ago: look again on the next tick.
+  if((await targetService.lastRun()).outcome==='running')return null;
   const policy=await targetService.read();
   if(!policy.enabled||running||Date.now()<retryAfter)return retryRemote(policy,now);
   const latest = listBackups().find(f=>isOwn(f.name)&&pairInfo(f).complete);

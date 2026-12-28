@@ -426,7 +426,9 @@ async function extractArchive(archivePath, workDir) {
 }
 
 async function restoreDatabase(sqlGzPath) {
-  const psql = spawn('psql',['-X','-v','ON_ERROR_STOP=1','--single-transaction','-f','-',config.databaseUrl],
+  const psql = spawn('psql',['-X','-v','ON_ERROR_STOP=1',
+    // Line number and SQLSTATE only: a full message can quote the row it failed on.
+    '-v','VERBOSITY=sqlstate','-v','SHOW_CONTEXT=never','--single-transaction','-f','-',config.databaseUrl],
     {stdio:['pipe','ignore','pipe'],env:{...process.env,PGCONNECT_TIMEOUT:'15',PGOPTIONS:'-c lock_timeout=15000'}});
   let stderr='';
   psql.stderr.on('data',c=>{if(stderr.length<1200)stderr+=c;});
@@ -520,10 +522,7 @@ async function importFromArchive(archivePath, setupToken) {
       throw HttpError.badRequest('The document archive is missing from the package',{code:'package_documents'});
     await restoreDocuments(docsGz,()=>restoreDatabase(sqlGz));
     // A scheduled dump captures its own in-progress marker on the source server.
-    await query(`UPDATE backup_status SET outcome=history->0->>'outcome',
-      updated_at=(history->0->>'at')::timestamptz
-      WHERE outcome='running' AND jsonb_array_length(history)>0`).catch(()=>{});
-    await query("DELETE FROM backup_status WHERE outcome='running' AND history='[]'::jsonb").catch(()=>{});
+    await require('./backupTarget').forgetRunning().catch(()=>{});
     return {
       success: true,
       jwtSecretRequired: true,

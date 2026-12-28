@@ -12,7 +12,7 @@ test('backup repairs (024)',db.skipReason?{skip:db.skipReason}:{},async t=>{
   // Stand-ins for the PostgreSQL tools, so the test needs only the database.
   const bin=fs.mkdtempSync(path.join(os.tmpdir(),'pg-tools-'));
   fs.writeFileSync(path.join(bin,'pg_dump'),'#!/bin/sh\necho "-- PostgreSQL database dump"\n',{mode:0o755});
-  fs.writeFileSync(path.join(bin,'psql'),'#!/bin/sh\nif grep -q BROKEN_SQL; then echo "ERROR: syntax" >&2; exit 3; fi\nexit 0\n',{mode:0o755});
+  fs.writeFileSync(path.join(bin,'psql'),'#!/bin/sh\nif grep -q BROKEN_SQL; then case "$*" in *VERBOSITY=sqlstate*) echo "ERROR:  23505" >&2;; *) echo "DETAIL:  Key (email)=(gizli@test.local)" >&2;; esac; exit 3; fi\nexit 0\n',{mode:0o755});
   process.env.PATH=bin+path.delimiter+process.env.PATH;
   await db.setup();
   t.after(async()=>{await db.teardown();fs.rmSync(bin,{recursive:true,force:true});});
@@ -71,6 +71,68 @@ test('backup repairs (024)',db.skipReason?{skip:db.skipReason}:{},async t=>{
     assert.equal(row.outcome,'failed');
     assert.equal(row.history.filter(h=>h.reason==='backup.why.interrupted').length,1);
     fs.rmSync(foreign);
+  });
+
+  await t.test('RV: remains that cannot be deleted do not stop the scheduled backup',async s=>{
+    s.mock.method(target,'read',async()=>({...policy,target:null}));
+    for(const f of fs.readdirSync(dir))fs.rmSync(path.join(dir,f));
+    const stuck=own(Date.now()-60*min,'sql.gz.partial'),other=own(Date.now()-50*min,'sql.gz.partial');
+    for(const f of [stuck,other]){fs.writeFileSync(f,'x');age(f,50);}
+    const rm=fs.rmSync;
+    s.mock.method(fs,'rmSync',(f,o)=>{if(f===stuck)throw Object.assign(new Error('EPERM'),{code:'EPERM'});return rm(f,o);});
+    assert.equal((await backup.runIfDue())?.ok,true);
+    assert.equal(fs.existsSync(other),false,'the others still go');
+    s.mock.restoreAll();rm(stuck);
+  });
+
+  await t.test('RV: a manual backup that starts during the retry check is not doubled',async s=>{
+    s.mock.method(target,'read',async()=>policy);
+    let release,active=0,most=0;
+    const gate=new Promise(r=>{release=r;});
+    s.mock.method(target,'uploadPair',async()=>{throw Object.assign(new Error('x'),{code:'ECONNREFUSED'});});
+    await backup.runBackup(true);
+    s.mock.method(target,'uploadPair',async()=>{active++;most=Math.max(most,active);await gate;active--;});
+    const lastRun=target.lastRun;let manual;
+    s.mock.method(target,'lastRun',async()=>{const r=await lastRun();manual??=backup.runBackup();return r;});
+    const retry=backup.runIfDue(new Date(Date.now()+6*min));
+    setTimeout(release,400);
+    await retry;
+    assert.equal((await backup.runBackup()).skipped,'in-progress','the manual run still holds the lock');
+    await manual;
+    assert.equal(most,1);
+  });
+
+  await t.test('RV: another live process is neither called interrupted nor doubled',async s=>{
+    s.mock.method(target,'read',async()=>({...policy,target:null}));
+    for(const f of fs.readdirSync(dir))fs.rmSync(path.join(dir,f));
+    const count=async()=>(await last()).history.filter(h=>h.reason==='backup.why.interrupted').length;
+    const before=await count();
+    await target.record('running',{started:Date.now()});
+    assert.equal(await backup.runIfDue(),null,'the other process is on it');
+    await backup.runBackup();
+    assert.equal(await count(),before);
+  });
+
+  await t.test('RV: a restored database does not report the source server\'s backup as interrupted',async()=>{
+    for(const f of fs.readdirSync(dir))fs.rmSync(path.join(dir,f));
+    const before=(await last()).history;
+    await target.record('running',{started:Date.now()});
+    await query("UPDATE backup_status SET updated_at=now()-interval '1 day'");
+    const notes=async()=>(await query("SELECT count(*)::int n FROM notifications WHERE type='storage'")).rows[0].n;
+    const n=await notes();
+    await backup.recoverInterrupted();
+    const now=await last();
+    assert.equal(now.outcome,before[0].outcome);
+    assert.deepEqual(now.history,before);
+    assert.equal(await notes(),n);
+  });
+
+  await t.test('RV: a process killed during the upload is still reported',async()=>{
+    for(const e of ['sql.gz','documents.tar.gz'])fs.writeFileSync(own(Date.now(),e),'x');
+    await target.record('running',{started:Date.now()});
+    await query("UPDATE backup_status SET updated_at=now()-interval '10 minutes'");
+    await backup.recoverInterrupted();
+    assert.equal((await last()).history[0].reason,'backup.why.interrupted');
   });
 
   await t.test('M10: a full disk is named',async s=>{
@@ -168,7 +230,12 @@ test('backup repairs (024)',db.skipReason?{skip:db.skipReason}:{},async t=>{
     await refused({docs:gzipSync(noise).subarray(0,900)},'package_damaged');
     await refused({sql:gzipSync(plain+noise).subarray(0,900)},'package_damaged');
     await refused({sql:null},'package_damaged');
+    const warn=s.mock.method(console,'warn',()=>{});
     await refused({sql:gzipSync(plain+'BROKEN_SQL')},'package_database');
+    const logged=JSON.stringify(warn.mock.calls.map(c=>c.arguments));
+    assert.match(logged,/23505/);
+    assert.doesNotMatch(logged,/gizli/,'row values stay out of the log');
+    warn.mock.restore();
     assert.equal((await query('SELECT onboarded FROM app_settings')).rows[0].onboarded,false);
     assert.equal((await migration.importFromArchive(await pack({docs:null}),'tok')).success,true,'no documents at all is fine');
     assert.equal((await migration.importFromArchive(await pack({sql:gzipSync(withFiles)}),'tok')).success,true);
