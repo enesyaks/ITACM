@@ -21,7 +21,7 @@ ITACM, BT ekipleri için kendi sunucunuzda çalışan açık kaynaklı bir uygul
 
 | Bölüm | Modüller |
 | --- | --- |
-| **Varlıklar** | [Envanter](#envanter) · [Satın alma ve yenileme bütçesi](#satın-alma-ve-yenileme-bütçesi) · [Bakım ve veri imhası](#bakım-ve-veri-imhası) · [Tedarikçiler ve sözleşmeler](#tedarikçiler-ve-sözleşmeler) |
+| **Varlıklar** | [Envanter](#envanter) · [Satın alma ve bütçe](#satın-alma-ve-bütçe) · [Bakım ve veri imhası](#bakım-ve-veri-imhası) · [Tedarikçiler ve sözleşmeler](#tedarikçiler-ve-sözleşmeler) |
 | **Kişiler** | [Zimmet ve doğrulama](#zimmet-ve-doğrulama) · [Çalışan portalı](#çalışan-portalı) · [Şirketler ve çalışanlar](#şirketler-ve-çalışanlar) |
 | **Destek** | [Servis masası](#servis-masası) |
 | **Yönetim** | [Raporlar ve takvim](#raporlar-ve-takvim) · [Otomasyon ve asistan](#otomasyon-ve-asistan) · [Yetkiler ve sistem sağlığı](#yetkiler-ve-sistem-sağlığı) |
@@ -76,16 +76,18 @@ Talepler portaldan veya e-postayla açılır ve ilgili cihaza bağlanabilir.
 - **Düzen:** Yinelenen talepleri bağlayın, puan toplayın.
 - **Kayıtlar:** Problem, değişiklik ve bilgi bankası kayıtlarını yönetin.
 
-### Satın alma ve yenileme bütçesi
+### Satın alma ve bütçe
 
 Teklifleri karşılaştırın, onayları departmana ve tutara göre yönlendirin, siparişleri kaydedin.
 
 <p align="center">
-  <a href="docs/screenshots/tr/budget-summary.png"><img src="docs/screenshots/tr/budget-summary.png" width="820" alt="Departman bazında planlanan ve teslim alınan tutarlar"></a>
+  <a href="docs/screenshots/tr/budget-summary.png"><img src="docs/screenshots/tr/budget-summary.png" width="820" alt="Satın alma sayfasında departman bütçeleri ve kalan tutarlar"></a>
 </p>
 
 - **Teslim alma:** Seri numarasıyla tek seferde 100 cihaza kadar; kısmi teslimat da desteklenir.
-- **Yenileme bütçesi (isteğe bağlı):** Departman bazında planlanan ve teslim alınan tutarı karşılaştırır. [Yenileme planını görün](docs/screenshots/tr/renewal-plan.png).
+- **Bütçe:** Departmana yıllık bütçe tanımlayın. Kalan tutar teklifte, onayda ve siparişte görünür; aşımda uyarı çıkar, sipariş durmaz.
+- **Yenileme:** Donanım ile Ağ ve Sunucu listelerinde ömrü dolan cihazları süzün, seçip satın almaya ekleyin. [Yenilenecek cihazları görün](docs/screenshots/tr/renewal-plan.png).
+- **Eski cihazlar:** Yenisi teslim alınınca siparişin altından yenisini zimmetleyin, eskisini geri alın, ardından verisini imha edin veya cihazı satın.
 
 ### Bakım ve veri imhası
 

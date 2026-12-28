@@ -221,6 +221,7 @@ Views.assets = async function (el, params = {}) {
     status: selectedStatus.join(','),
     category: selectedCats.join(','),
     location: selectedLocs.join(','),
+    companyId: selectedCompanies.join(','),
     lifecycle: renewMonths ? '' : params.lifecycle || '',
     renew: renewMonths,
     department: renewDepartment,

@@ -802,7 +802,7 @@ async function showApp() {
     window.__mobileShellReady = true;
     initMobileShell();
   }
-  startInboxStream();
+  LiveInbox.start(refreshNotifBadge);
   NotificationSound.start(Auth.profile);
   refreshNotifBadge();
   renderNav();
@@ -847,7 +847,7 @@ async function showApp() {
 
 function showLogin() {
   document.querySelector('.wt-dialog')?.close();
-  inboxConnection?.abort();
+  LiveInbox.stop();
   NotificationSound.reset();
   notifSequence++;
   _lastNotifUnread=null;
@@ -2755,37 +2755,6 @@ function notifIcon(type) {
 // Poll the unread count, paint the bell badge, and pop a toast when new ones land.
 let _lastNotifUnread = null;
 let notifOwner, notifSequence=0, newestNotice, polling=false;
-let inboxConnection,streaming=false;
-function startInboxStream(){
-  if(typeof TextDecoderStream==='undefined')return;
-  inboxConnection?.abort();
-  const connection=new AbortController();
-  inboxConnection=connection;
-  const {signal}=connection;
-  streaming=false;
-  async function listen(){
-    if(signal.aborted)return;
-    try{
-      const response=await fetch('/api/me/notifications/stream',{signal,headers:{Authorization:'Bearer '+Auth.token}});
-      if(!response.ok || !response.body)throw new Error('Stream unavailable');
-      const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer='';
-      while(!signal.aborted){
-        const {value,done}=await reader.read();
-        if(done)break;
-        buffer+=value;
-        const events=buffer.split('\n\n');
-        buffer=events.pop();
-        if(events.some(e=>e.startsWith('data:'))){
-          streaming=true;
-          await refreshNotifBadge();
-        }
-      }
-    }catch{/* fallback polling continues on unsupported browsers */}
-    if(!signal.aborted){streaming=false;setTimeout(listen,3000);}
-  }
-  listen();
-}
 async function refreshNotifBadge() {
   if (!Auth.profile) return;
   const profile=Auth.profile;
@@ -3927,7 +3896,7 @@ async function init() {
     }
   })();
   setInterval(async()=>{
-    if(streaming || document.hidden || !Auth.profile || polling)return;
+    if(LiveInbox.live || document.hidden || !Auth.profile || polling)return;
     polling=true;
     try{await refreshNotifBadge();}finally{polling=false;}
   },5000);
@@ -3978,7 +3947,7 @@ async function init() {
   }, true);
 
   // First run → onboarding wizard.
-  if (AppConfig.onboarded === false) {
+  if (AppConfig.onboarded === false && !AppConfig.configError) {
     showOnboarding();
     return;
   }
@@ -3990,15 +3959,50 @@ async function init() {
   }
 
   // Resume session if a token is stored and still valid.
-  if (Auth.token) {
-    try {
-      const profile = await api('/auth/verify-token', { method: 'POST' });
-      Auth.save(Auth.token, profile);
-      showApp();
-      return;
-    } catch { Auth.clear(); }
-  }
+  if (Auth.token) return resumeSession();
   showLogin();
+}
+
+/** The server looked at the session and said no. An outage says nothing about it. */
+function sessionRefused(err) {
+  return err.status >= 400 && err.status < 500 && ![408, 429].includes(err.status);
+}
+
+async function resumeSession() {
+  try {
+    const profile = await api('/auth/verify-token', { method: 'POST' });
+    Auth.save(Auth.token, profile);
+  } catch (err) {
+    if (!sessionRefused(err)) return showServerWait();
+    Auth.clear();
+    return showLogin();
+  }
+  return showApp();
+}
+
+/** The server does not answer: keep the session and let the person try again. */
+function showServerWait() {
+  hideBootSplash();
+  document.getElementById('server-wait')?.remove();
+  const box = document.createElement('div');
+  box.id = 'server-wait';
+  box.innerHTML = `<span class="ms" aria-hidden="true">cloud_off</span>
+    <p role="alert">${esc(t('boot.wait'))}</p>
+    <div><button type="button" class="btn btn-primary" data-retry>${esc(t('cf.retry'))}</button>
+    <button type="button" class="btn btn-outline" data-signout>${esc(t('common.signout'))}</button></div>`;
+  document.body.append(box);
+  const retry = box.querySelector('[data-retry]');
+  retry.onclick = async () => {
+    retry.disabled = true;
+    await loadAppConfig();
+    if (typeof refreshLang === 'function') refreshLang();
+    applyStaticI18n();
+    applyBranding();
+    box.remove();
+    await resumeSession();
+  };
+  box.querySelector('[data-signout]').onclick = () => { box.remove(); Auth.clear(); showLogin(); };
+  retry.focus();
 }
 
 // Boot. If init throws before any screen renders, fall back to login so the
