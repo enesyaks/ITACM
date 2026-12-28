@@ -107,13 +107,13 @@ Views.myTickets = async function (el, params) {
       const note=decision==='rejected'?prompt(t('v120.rejection.reason'))?.trim():'';
       if(decision==='rejected'&&!note)return;
     try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision,note } });
-      toast(decision === 'approved' ? t('ch.approved') : t('ch.rejected'), 'success'); Views.myTickets(el);
+      toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success'); closeModal(true); Views.myTickets(el);
     } catch (err) {
       toast(approvalErrorText(err), 'error');
-      if (approvalMoved(err)) Views.myTickets(el);
+      if (approvalMoved(err)) { closeModal(true); Views.myTickets(el); }
     }
   };
-  el.querySelectorAll('.appr-approve').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'approved'); }));
+  el.querySelectorAll('.appr-approve').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); confirmApproval(byApprId.get(b.dataset.id), () => decideAppr(b.dataset.id, 'approved')); }));
   el.querySelectorAll('.appr-reject').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'rejected'); }));
   const byApprId = new Map(approvals.map((a) => [a.id, a]));
   el.querySelectorAll('[data-appr]').forEach((card) => card.addEventListener('click', (e) => {
@@ -156,8 +156,8 @@ Views.myTickets = async function (el, params) {
              <button class="btn btn-outline" id="mtk-appr-reject" style="color:var(--rose-700)"><span class="ms ms-sm">close</span> ${esc(t('ch.reject'))}</button>
              <button class="btn btn-primary" id="mtk-appr-approve"><span class="ms ms-sm">check</span> ${esc(t('ch.approve'))}</button>`,
       onMount(ov) {
-        $('#mtk-appr-approve', ov)?.addEventListener('click', () => { closeModal(); decideAppr(a.id, 'approved'); });
-        $('#mtk-appr-reject', ov)?.addEventListener('click', () => { closeModal(); decideAppr(a.id, 'rejected'); });
+        $('#mtk-appr-approve', ov)?.addEventListener('click', () => confirmApproval(a, () => decideAppr(a.id, 'approved')));
+        $('#mtk-appr-reject', ov)?.addEventListener('click', () => decideAppr(a.id, 'rejected'));
         // Load the ticket's worklog + attachments for the approver — including
         // staff-internal notes/files (IT price research) the requester never sees.
         const dl = (docId) => '/api/me/approvals/' + encodeURIComponent(a.id) + '/documents/' + encodeURIComponent(docId) + '/download';
@@ -205,7 +205,7 @@ Views.myTickets = async function (el, params) {
     // team otherwise prints eight names and buries the shape of the chain.
     const stepLabel = (step) => {
       const names = step.approvers || [];
-      if (!names.length) return t('mtk.apMissing');
+      if (!names.length) return t('mtk.apRequired');
       if (names.length === 1) return names[0];
       const sep = step.mode === 'all' ? ' & ' : ' / ';
       if (names.length <= 2) return names.join(sep);
@@ -650,7 +650,12 @@ Views.myTickets = async function (el, params) {
         </div>`,
       foot: `${open ? `<button class="btn btn-primary" id="ops-jump"><span class="ms">reply</span>${esc(t('mtk.addComment'))}</button>` : ''}<button class="btn btn-outline" data-close>${esc(t('common.close'))}</button>`,
       onMount(ov) {
-        $('#ops-jump',ov)?.addEventListener('click',()=>$('#mtk-d-comment',ov)?.focus());
+        // The footer button writes the reply when there is one, and leads to the box when not.
+        const jump = $('#ops-jump', ov);
+        const ready = () => $('#mtk-d-comment', ov).value.trim() || replyStaged.length;
+        const paintJump = () => { if (jump) jump.lastChild.textContent = t(ready() ? 'tk.post' : 'mtk.addComment'); };
+        jump?.addEventListener('click', () => { if (ready()) $('#mtk-d-post', ov).click(); else $('#mtk-d-comment', ov).focus(); });
+        $('#mtk-d-comment', ov)?.addEventListener('input', paintJump);
         // Comment-linked files download via the portal authed path.
         ov.querySelectorAll('.mtk-cdoc').forEach((a) => a.addEventListener('click', (e) => {
           e.preventDefault(); viewAuthed('/api/me/tickets/' + encodeURIComponent(id) + '/documents/' + a.dataset.cdl + '/download');
@@ -660,6 +665,7 @@ Views.myTickets = async function (el, params) {
         const replyFilesBox = $('#mtk-d-reply-files', ov);
         const renderReplyFiles = () => {
           if (!replyFilesBox) return;
+          paintJump();
           replyFilesBox.innerHTML = replyStaged.map((f, i) => `<div class="mtk-file">
             <span class="ms ms-sm">${f.type.startsWith('image/') ? 'image' : 'description'}</span>
             <span class="mtk-file-name">${esc(f.name)}</span>

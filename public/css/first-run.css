@@ -48,3 +48,4 @@
  #onboarding-screen .onb-nav .btn {flex:1;white-space:normal;height:auto}
  #onboarding-screen .onb-form {max-width:100%;min-width:0}
 }
+#onboarding-screen .onb-field [aria-invalid='true'] {border-color:var(--rose-600,#e11d48);box-shadow:0 0 0 1px var(--rose-600,#e11d48)}

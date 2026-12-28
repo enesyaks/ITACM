@@ -56,7 +56,7 @@ Views.kb = async function (el) {
       <td><div class="cell-title">${esc(a.title)}</div>${a.category ? `<div class="cell-sub">${esc(a.category)}</div>` : ''}</td>
       <td>${a.published ? '<span class="pill pill-emerald">' + esc(t('kb.published')) + '</span>' : '<span class="pill pill-slate">' + esc(t('kb.draft')) + '</span>'}</td>
       <td class="cell-sub">${esc(String(a.views || 0))}</td>
-      <td class="cell-sub tk-date">${esc(String(a.updatedAt || '').slice(0, 10))}</td>
+      <td class="cell-sub tk-date">${esc(deskTime(a.updatedAt,false))}</td>
     </tr>`;
 
   /* On a phone the four-column table stacks into a label/value dump that buries

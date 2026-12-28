@@ -318,7 +318,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
         </div>
 
         ${ldapCfg.lastRun ? `<p class="cell-sub" style="margin:10px 0 0">${esc(t('int.ldap.lastRun'))}:
-          ${esc(String(ldapCfg.lastRun.startedAt).replace('T', ' ').slice(0, 16))} ·
+          ${esc(deskTime(ldapCfg.lastRun.startedAt))} ·
           ${esc(t('int.ldap.created'))} ${esc(String(ldapCfg.lastRun.created))} ·
           ${esc(t('int.ldap.updated'))} ${esc(String(ldapCfg.lastRun.updated))} ·
           ${esc(t('int.ldap.deactivated'))} ${esc(String(ldapCfg.lastRun.deactivated))}
@@ -348,7 +348,7 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           <summary style="cursor:pointer;font-size:13px;color:var(--on-surface-variant,#555)">${esc(t('int.mo.appSettings'))}</summary>
           <div class="form-grid" style="margin-top:10px">
             <div class="form-field full"><label>${esc(t('int.mo.redirectUri'))}</label>
-              <input value="${esc(moApps.redirectUri || '')}" readonly onclick="this.select()" style="font-family:ui-monospace,monospace;font-size:12px">
+              <input value="${esc(moApps.redirectUri || '')}" readonly id="int-mo-redirect" style="font-family:ui-monospace,monospace;font-size:12px">
               <span class="ob-hint">${esc(t('int.mo.redirectHint'))}</span></div>
             <div class="form-field full"><strong>Microsoft</strong></div>
             <div class="form-field"><label>Client ID</label><input id="int-mo-ms-client" value="${esc((moApps.microsoft || {}).clientId || '')}" autocomplete="off"${inputDis}></div>
@@ -1164,6 +1164,7 @@ GET /api/integrations/licenses/:id/sam
     try { await api('/integrations/mail-oauth/disconnect', { method: 'POST' }); toast(t('int.mo.disconnected'), 'success'); Views.integrations(el); }
     catch (err) { toast(err.message, 'error'); }
   });
+  $('#int-mo-redirect', el)?.addEventListener('click', (e) => e.target.select());
   $('#int-mo-apps-save', el)?.addEventListener('click', async () => {
     const btn = $('#int-mo-apps-save', el); btn.disabled = true;
     try {

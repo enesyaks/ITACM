@@ -22,7 +22,16 @@ const chToLocalInput = (iso) => {
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 };
 const chFromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
-const chDt = (v) => chToLocalInput(v).replace('T', ' '); // local wall-clock for display
+const chDt = (v) => (v ? deskTime(v) : '');
+/** Why the server refused a status, in the reader's language. */
+function chRefusal(err, from, to) {
+  if (/^Cannot move a change from/.test(err.message)) {
+    return t('ch.err.move').replace('{from}', chStatusLabel(from)).replace('{to}', chStatusLabel(to));
+  }
+  if (/^Only standard changes can be scheduled/.test(err.message)) return t('ch.err.needsApproval');
+  if (/^Use the approve\/reject action/.test(err.message)) return t('ch.err.useDecision');
+  return err.message;
+}
 
 Views.changes = async function (el) {
   const canCreate = Auth.canIam('change', 'create') || Auth.canIam('change', 'manage');
@@ -173,8 +182,21 @@ Views.changes = async function (el) {
       onMount(ov) {
         const patch = async (body) => {
           try { await api('/changes/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('tk.saved'), 'success'); refresh(); }
-          catch (err) { toast(err.message, 'error'); }
+          catch (err) {
+            toast(body.status ? chRefusal(err, c.status, body.status) : err.message, 'error');
+            restore(body);
+            return;
+          }
+          Object.assign(c, body);
         };
+        // What the server holds goes back into the form when it refuses a value.
+        const shown = { type: 'type', status: 'status', risk: 'risk', assignee: 'assigneeUserId', start: 'scheduledStart',
+          end: 'scheduledEnd', impl: 'implementationPlan', roll: 'rollbackPlan' };
+        const restore = (refused) => Object.entries(shown).forEach(([id, key]) => {
+          if (!(key in refused)) return;
+          const box = $('#ch-d-' + id, ov);
+          if (box) box.value = /^scheduled/.test(key) ? chToLocalInput(c[key]) : c[key] || '';
+        });
         $('#ch-d-type', ov)?.addEventListener('change', (e) => patch({ type: e.target.value }));
         $('#ch-d-status', ov)?.addEventListener('change', (e) => { patch({ status: e.target.value }); });
         $('#ch-d-risk', ov)?.addEventListener('change', (e) => patch({ risk: e.target.value }));

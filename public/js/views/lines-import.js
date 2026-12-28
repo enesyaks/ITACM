@@ -14,7 +14,7 @@ Views.stockcount = async function (el, params = {}) {
     }catch{return [];}
   };
   const store=(id,items)=>items.length?sessionStorage.setItem(key(id),JSON.stringify(items)):sessionStorage.removeItem(key(id));
-  function badge(id){
+  function syncBadge(id){
     if(!alive()||currentOpen!==id)return;
     const n=pending(id).length;
     const box=active.querySelector('[data-sync]');
@@ -27,7 +27,7 @@ Views.stockcount = async function (el, params = {}) {
   const blocked=new Set();
   async function flush(id){
     if(!canDo||syncing||!navigator.onLine||!pending(id).length)return;
-    syncing=true;badge(id);
+    syncing=true;syncBadge(id);
     try{
       while(alive()&&currentOpen===id&&pending(id).length){
         const raw=pending(id)[0];
@@ -41,7 +41,7 @@ Views.stockcount = async function (el, params = {}) {
         if(err.status===409)renderActive(id);
       }
     }
-    finally{syncing=false;badge(currentOpen);}
+    finally{syncing=false;syncBadge(currentOpen);}
   }
   const openId = params.open || (counts.find((c) => c.status === 'open') || {}).id;
 
@@ -128,7 +128,7 @@ Views.stockcount = async function (el, params = {}) {
       </div>`;
 
     if (!canDo) return;
-    badge(id);
+    syncBadge(id);
     active.querySelector('[data-sync] button').onclick=async()=>{blocked.delete(id);await flush(id);if(id===currentOpen)renderActive(id);};
     const submitScan = async (raw) => {
       if (!raw || !raw.trim()) return;
@@ -146,7 +146,7 @@ Views.stockcount = async function (el, params = {}) {
           try{
             const queue=pending(id);
             if(!queue.includes(raw.trim()))store(id,[...queue,raw.trim()]);
-            badge(id);toast(t('v18.queued'),'info');return;
+            syncBadge(id);toast(t('v18.queued'),'info');return;
           }catch{ /* storage unavailable */ }
         }
         toast(err.message, 'error');

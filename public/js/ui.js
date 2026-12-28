@@ -208,6 +208,11 @@ function toast(message, type = 'info') {
 }
 
 /* ---- approval decisions ---- */
+/** Where approvals are switched on, named with the labels those screens carry. */
+function approvalsOffText() {
+  const path = ['nav.tickets', 'common.settings', 'rt.title', 'rt.enableApprovals'].map((k) => t(k)).join(' › ');
+  return t('po.enable').replace('{path}', path);
+}
 // Someone else decided, withdrew or moved the request on while it was on screen.
 const APPROVAL_MOVED = /^(This request has changed in the meantime|This request has already been decided|Already decided|Request closed|Only (a )?pending requests? can be )/;
 /** Is what the screen shows out of date? Any 409 counts, whatever its reason. */
@@ -304,7 +309,12 @@ function openModal({ title, body, foot, drawer = false, wide, xwide, onMount, on
   return overlay;
 }
 /** Close the topmost modal. Pass `all=true` to clear the whole stack (default openModal). */
-function closeModal(all = false) {
+/**
+ * Close the top window, every window (`all`), or one given window (`only`).
+ * Work that may itself open a window must name its own: by the time it ends,
+ * the top one can be the result it just opened.
+ */
+function closeModal(all = false, only = null) {
   const root = $('#modal-root');
   if (!root) return;
   const closeOne = (open) => {
@@ -320,7 +330,9 @@ function closeModal(all = false) {
       previous.focus({ preventScroll: true });
     }
   };
-  if (all) {
+  if (only) {
+    if (only.isConnected) closeOne(only);
+  } else if (all) {
     while (root.firstElementChild) closeOne(root.lastElementChild);
   } else {
     closeOne(root.lastElementChild);
@@ -656,7 +668,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
         btn.disabled = true;
         try {
           await onSubmit(data);
-          closeModal();
+          closeModal(false, overlay);
         } catch (err) {
           btn.disabled = false;
           toast(err.message + (err.details
@@ -928,20 +940,30 @@ function mountCombobox(container, {
   return { getSelected: () => current, getId: () => (current ? idOf(current) : null), setSelected: pick, clear: () => pick(null) };
 }
 
-function confirmModal(message, onYes) {
+/**
+ * Ask before doing something. `onYes` may open a window of its own; only the
+ * question closes afterwards. Options: `html` (extra body, already escaped),
+ * `title`, `okText`, `danger`, `stack` (keep the window underneath open) and
+ * `onCancel` (dismissed without a yes, or the work failed and was given up).
+ */
+function confirmModal(message, onYes, { html = '', title, okText, danger = true, stack = false, onCancel } = {}) {
+  let done = false;
   openModal({
-    title: t('common.confirm'),
-    body: `<p style="margin:0">${esc(message)}</p>`,
+    title: title || t('common.confirm'),
+    stack,
+    onClose: () => { if (!done && onCancel) onCancel(); },
+    body: `${html}<p style="margin:0">${esc(message)}</p>`,
     foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
-           <button class="btn btn-danger" id="confirm-yes">${esc(t('common.confirm'))}</button>`,
+           <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="confirm-yes">${esc(okText || t('common.confirm'))}</button>`,
     onMount(overlay) {
       const yes = $('#confirm-yes', overlay);
       yes.addEventListener('click', async () => {
         const label = yes.innerHTML;
         yes.disabled = true;
         yes.innerHTML = '<span class="btn-spin"></span>' + label;
-        try { await onYes(); closeModal(); }
-        catch (err) { yes.disabled = false; yes.innerHTML = label; toast(err.message, 'error'); }
+        done = true;
+        try { await onYes(); closeModal(false, overlay); }
+        catch (err) { done = false; yes.disabled = false; yes.innerHTML = label; toast(err.message, 'error'); }
       });
     },
   });

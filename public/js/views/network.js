@@ -400,6 +400,7 @@ Views.network = async function (el, params = {}) {
     if (e.target.closest('#net-views')) return;
     const openId = e.target.closest('[data-open]')?.dataset.open;
     const btn = e.target.closest('button');
+    if (!btn && e.target.closest('[data-row-stop]')) return;
     if (btn?.dataset.place && canEdit) {
       const device = assetItems.find((x) => x.id === btn.dataset.place);
       if (device) openPlacementModal(device, employees, refresh);
@@ -536,11 +537,11 @@ function renderListTable(items, canEdit, cols) {
       ${items.length === 0
         ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t('network.empty'))}</td></tr>`
         : items.map((x) => `<tr tabindex="0" data-enter-open class="net-row" data-open="${esc(x.id)}">
-            <td class="net-col-check" onclick="event.stopPropagation()">
+            <td class="net-col-check" data-row-stop>
               <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" style="width:15px;height:15px" ${!canEdit ? 'disabled' : ''}>
             </td>
             ${cols.bodyCells(x)}
-            <td class="actions net-col-actions" onclick="event.stopPropagation()">
+            <td class="actions net-col-actions" data-row-stop>
               ${canEdit ? `<button class="btn btn-primary btn-sm" data-place="${esc(x.id)}" title="${esc(t('network.setPlacement'))}">
                 <span class="ms">location_on</span></button>` : ''}
               <button class="btn btn-outline btn-sm" data-view="${esc(x.id)}"><span class="ms">visibility</span></button>

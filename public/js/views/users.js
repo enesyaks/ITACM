@@ -1175,9 +1175,24 @@ Views.users = async function (el) {
     });
   });
 
+  // Giving up your own role, or taking Owner from somebody, cannot be undone by
+  // the person it happened to: ask first, and put the old role back on a no.
+  const roleBefore = new Map([...el.querySelectorAll('select[data-role]')].map((s) => [s, s.value]));
   el.querySelectorAll('select[data-role]').forEach((s) => s.addEventListener('change', async () => {
+    const from = roleBefore.get(s);
+    const mine = s.dataset.role === (Auth.profile && Auth.profile.uid);
+    if (mine || from === 'Owner') {
+      const ask = t(mine ? 'usr.ownRoleConfirm' : 'usr.ownerRoleConfirm')
+        .replace('{name}', () => s.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim())
+        .replace('{from}', from).replace('{to}', s.value);
+      const sure = await new Promise((resolve) => {
+        confirmModal(ask, () => resolve(true), { onCancel: () => resolve(false) });
+      });
+      if (!sure) { s.value = from; return; }
+    }
     try {
       await api(`/auth/users/${s.dataset.role}/role`, { method: 'PUT', body: { role: s.value } });
+      roleBefore.set(s, s.value);
       toast('Role updated', 'success');
     } catch (err) {
       toast(err.message, 'error');
@@ -1235,6 +1250,13 @@ Views.users = async function (el) {
   // Owner-only account administration: disable/enable and delete (audited).
   el.querySelectorAll('button[data-toggle-status]').forEach((b) => b.addEventListener('click', async () => {
     const next = b.dataset.cur === 'Disabled' ? 'Active' : 'Disabled';
+    if (next === 'Disabled') {
+      const name = b.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim();
+      const sure = await new Promise((resolve) => {
+        confirmModal(t('usr.disableConfirm').replace('{name}', () => name), () => resolve(true), { onCancel: () => resolve(false) });
+      });
+      if (!sure) return;
+    }
     try {
       await api(`/auth/users/${b.dataset.toggleStatus}/status`, { method: 'PUT', body: { status: next } });
       toast(next === 'Disabled' ? 'Account disabled — sign-in blocked' : 'Account re-enabled', 'success');

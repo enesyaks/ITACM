@@ -44,6 +44,22 @@ function ticketApprovalSummary(ticket) {
     </span></span>`;
 }
 
+/** What an approver is about to agree to; shared by the ticket detail and the portal. */
+function confirmApproval(a, onYes) {
+  const amount = a.payload && a.payload.amount;
+  const steps = Array.isArray(a.levels) ? a.levels.length : 0;
+  const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
+  confirmModal(t('mtk.apConfirm'), onYes, {
+    title: t('mtk.apGeneric'), okText: t('ch.approve'), danger: false, stack: true,
+    html: `<p style="margin:0 0 12px"><strong>${esc(a.summary || a.resourceRef || '')}</strong></p>
+      <div class="form-grid" style="margin-bottom:14px">
+        ${row(t('tk.requester'), a.requesterName || '—')}
+        ${amount != null ? row(t('mtk.amount').replace('₺', a.payload.currency || 'TRY'), fmtMoney(amount, a.payload.currency || 'TRY')) : ''}
+        ${steps > 1 ? row(t('tk.approval'), `${(a.currentLevel || 0) + 1} / ${steps}`) : ''}
+      </div>`,
+  });
+}
+
 /* Approval decision trail. `history` = [{ at, decision, deciderName, approverName, note }].
    Shared by the staff and portal ticket detail; returns '' when there's nothing to show. */
 function renderApprovalTimeline(history) {
@@ -54,7 +70,7 @@ function renderApprovalTimeline(history) {
     const icon = kind === 'ok' ? 'check_circle' : kind === 'esc' ? 'trending_up' : 'cancel';
     const pill = kind === 'ok' ? 'pill-emerald' : kind === 'esc' ? 'pill-amber' : 'pill-rose';
     const label = kind === 'ok' ? t('mtk.apApproved') : kind === 'esc' ? t('mtk.apEscalated') : t('mtk.apRejected');
-    const when = String(h.at || '').replace('T', ' ').slice(0, 16);
+    const when = deskTime(h.at);
     const who = h.deciderName || h.approverName || '—';
     const asSlot = h.approverName && h.deciderName && h.approverName !== h.deciderName ? ` <span class="cell-sub">(${esc(t('mtk.apFor'))} ${esc(h.approverName)})</span>` : '';
     return `<li class="tk-appr-ev">
@@ -1147,11 +1163,11 @@ Views.tickets = async function (el, params = {}) {
           <td>${prPill(r.priority)}</td><td>${fmtH(r.resolutionHours)}</td>
           <td>${r.slaMet == null ? '—' : (r.slaMet ? `<span class="pill pill-emerald">${esc(t('tk.sla.met'))}</span>` : `<span class="pill pill-rose">${esc(t('tk.sla.breached'))}</span>`)}</td>
           <td>${r.csatRating ? '★'.repeat(r.csatRating) : '—'}</td>
-          <td class="cell-sub">${esc(String(r.resolvedAt || '').slice(0, 10))}</td></tr>`).join('');
+          <td class="cell-sub">${esc(deskTime(r.resolvedAt,false))}</td></tr>`).join('');
       const openRows = data.open.map((r) => `<tr data-open="${esc(r.id || '')}" style="cursor:pointer">
           <td class="mono">${esc(r.number)}</td><td><div class="cell-title">${esc(r.subject)}</div></td>
           <td>${prPill(r.priority)}</td><td>${pill(TK_STATUS_PILL[r.status], tkStatusLabel(r.status))}</td>
-          <td class="cell-sub">${esc(String(r.createdAt || '').slice(0, 10))}</td></tr>`).join('');
+          <td class="cell-sub">${esc(deskTime(r.createdAt,false))}</td></tr>`).join('');
       openModal({
         title: `${data.agent} · ${data.from} → ${data.to}`,
         xwide: true,
@@ -1629,7 +1645,7 @@ Views.tickets = async function (el, params = {}) {
       const a = (r && r.actions) || {};
       const conds = (r && r.conditions && r.conditions.length) ? r.conditions : [{ field: 'subject', op: 'contains', value: '' }];
       const stats = (r && r.matchCount)
-        ? `<span class="cell-sub tr-stat"><span class="ms ms-sm">check_circle</span> ${esc(String(r.matchCount))} ${esc(t('atr.matches'))}${r.lastMatchedAt ? ' · ' + esc(String(r.lastMatchedAt).replace('T', ' ').slice(0, 16)) : ''}</span>`
+        ? `<span class="cell-sub tr-stat"><span class="ms ms-sm">check_circle</span> ${esc(String(r.matchCount))} ${esc(t('atr.matches'))}${r.lastMatchedAt ? ' · ' + esc(deskTime(r.lastMatchedAt)) : ''}</span>`
         : `<span class="cell-sub tr-stat">${esc(t('atr.neverMatched'))}</span>`;
       return `<div class="rt-card tr-card" data-id="${esc((r && r.id) || '')}">
         <div class="rt-card-head">
@@ -2221,11 +2237,11 @@ Views.tickets = async function (el, params = {}) {
       <div class="tk-comment${c.internal ? ' tk-internal' : ''}">
         <div class="tk-comment-head"><strong>${esc(c.authorName || '')}</strong>
           ${c.staffOnly ? `<span class="pill pill-slate"><span class="ms ms-sm" style="vertical-align:-2px">engineering</span> ${esc(t('tk.visStaff'))}</span>` : (c.internal ? `<span class="pill pill-amber"><span class="ms ms-sm" style="vertical-align:-2px">shield_person</span> ${esc(t('tk.visInternal'))}</span>` : '')}
-          <span class="cell-sub">${esc(String(c.createdAt || '').replace('T', ' ').slice(0, 16))}</span></div>
+          <span class="cell-sub">${esc(deskTime(c.createdAt))}</span></div>
         <div>${esc(c.body).replace(/\n/g, '<br>')}</div>
         ${commentDocs(c.documents)}
       </div>`).join('') || `<p class="cell-sub">${esc(t('tk.noComments'))}</p>`;
-    const activity = (tk.activity || []).map((a) => `<li><span class="cell-sub">${esc(String(a.createdAt || '').replace('T', ' ').slice(0, 16))}</span> · ${esc(a.actorName || '')} — ${esc(a.action)}${a.detail ? ' (' + esc(a.detail) + ')' : ''}</li>`).join('');
+    const activity = (tk.activity || []).map((a) => `<li><span class="cell-sub">${esc(deskTime(a.createdAt))}</span> · ${esc(a.actorName || '')} — ${esc(a.action)}${a.detail ? ' (' + esc(a.detail) + ')' : ''}</li>`).join('');
 
     // Duplicates. The same problem arrives twice all the time — someone writes
     // in again after hearing nothing, four people report one dead printer — so
@@ -2237,7 +2253,7 @@ Views.tickets = async function (el, params = {}) {
         <span class="tkd-lnk-no mono" data-open="${esc(x.id)}">${esc(x.number)}</span>
         <span class="tkd-lnk-subj" data-open="${esc(x.id)}">${esc(x.subject)}</span>
         ${pill(TK_STATUS_PILL[x.status] || 'pill-slate', tkStatusLabel(x.status))}
-        <span class="cell-sub">${esc(String(x.createdAt || '').slice(0, 10))}</span>
+        <span class="cell-sub">${esc(deskTime(x.createdAt,false))}</span>
         ${tail}
       </div>`;
     const dupSection = (linked.length || candidates.length) ? `<section class="tkd-sec tkd-lnk-sec">
@@ -2355,7 +2371,7 @@ Views.tickets = async function (el, params = {}) {
                   return `<div class="tkd-sim prio-${esc(s.priority || 'medium')}" data-open="${esc(s.id)}">
                     <span class="tkd-sim-no mono">${esc(s.number)}</span>
                     <div class="tkd-sim-main"><div class="tkd-sim-subj">${esc(s.subject)}</div>
-                      <div class="tkd-sim-meta">${pill(TK_STATUS_PILL[s.status] || 'pill-slate', tkStatusLabel(s.status))}${s.sameRequester ? ` <span class="tkd-sim-badge">${esc(t('tk.similarSameUser'))}</span>` : ''}${s.sameCategory ? ` <span class="tkd-sim-badge tkd-sim-badge-cat">${esc(t('tk.similarSameCat'))}</span>` : ''}${s.csatRating ? ` <span class="cell-sub">${'★'.repeat(s.csatRating)}</span>` : ''} <span class="cell-sub">${esc(String(s.createdAt || '').slice(0, 10))}</span></div>
+                      <div class="tkd-sim-meta">${pill(TK_STATUS_PILL[s.status] || 'pill-slate', tkStatusLabel(s.status))}${s.sameRequester ? ` <span class="tkd-sim-badge">${esc(t('tk.similarSameUser'))}</span>` : ''}${s.sameCategory ? ` <span class="tkd-sim-badge tkd-sim-badge-cat">${esc(t('tk.similarSameCat'))}</span>` : ''}${s.csatRating ? ` <span class="cell-sub">${'★'.repeat(s.csatRating)}</span>` : ''} <span class="cell-sub">${esc(deskTime(s.createdAt,false))}</span></div>
                       ${res ? `<div class="tkd-sim-res" title="${esc(res)}"><span class="ms ms-sm">lightbulb</span> <span class="tkd-sim-res-lbl">${esc(t('tk.similarSolution'))}:</span> ${esc(res.slice(0, 160))}${res.length > 160 ? '…' : ''}</div>` : ''}
                     </div>
                     <span class="ms ms-sm tkd-sim-chev">chevron_right</span>
@@ -2585,6 +2601,7 @@ Views.tickets = async function (el, params = {}) {
             if (asgEl && !asgEl.value) need.push([asgEl, t('tk.assignee')]);
             if (need.length) {
               e.target.value = tk.status; // revert
+              syncNote();
               ov.querySelectorAll('.tkd-need').forEach((n) => n.classList.remove('tkd-need'));
               need.forEach(([el]) => { el.classList.add('tkd-need'); });
               need[0][0].focus();
@@ -2606,6 +2623,7 @@ Views.tickets = async function (el, params = {}) {
           const dirty = pending && (next==='cancelled' || pending.value.trim() !== (tk.resolutionNote || '').trim());
           const saved=await patch(dirty ? { status: next, resolutionNote: pending.value.trim() } : { status: next });
           if (saved && dirty) { tk.resolutionNote = pending.value.trim(); const b = $('#tk-d-resnote-save', ov); if (b) b.disabled = true; }
+          syncNote();
         });
         // Clear the required-field highlight once the user fills one in.
         ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) e.target.classList.remove('tkd-need'); }));
@@ -2656,18 +2674,18 @@ Views.tickets = async function (el, params = {}) {
       if(decision==='rejected'&&!note)return;
           try {
             await api('/me/approvals/' + encodeURIComponent(myAppr.id) + '/decide', { method: 'POST', body: { decision,note } });
-            toast(decision === 'approved' ? t('ch.approved') : t('ch.rejected'), 'success');
+            toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
             if (typeof refreshNotifBadge === 'function') refreshNotifBadge();
-            closeModal();
+            closeModal(false, ov);
             setTimeout(() => openTicket(id, opts), 0);
           } catch (err) {
             toast(approvalErrorText(err), 'error');
             if (!approvalMoved(err)) return;
-            closeModal();
+            closeModal(false, ov);
             setTimeout(() => openTicket(id, opts), 0);
           }
         };
-        $('#tk-d-appr-approve', ov)?.addEventListener('click', () => decideAppr('approved'));
+        $('#tk-d-appr-approve', ov)?.addEventListener('click', () => confirmApproval(myAppr, () => decideAppr('approved')));
         $('#tk-d-appr-reject', ov)?.addEventListener('click', () => decideAppr('rejected'));
         $('#tk-d-impact', ov)?.addEventListener('change', (e) => patch({ impact: e.target.value || null }));
         $('#tk-d-urgency', ov)?.addEventListener('change', (e) => patch({ urgency: e.target.value || null }));
@@ -2682,17 +2700,33 @@ Views.tickets = async function (el, params = {}) {
         // be enough to file it, and clicking away was enough to send it.
         const noteEl = $('#tk-d-resnote', ov);
         const noteBtn = $('#tk-d-resnote-save', ov);
+        let syncNote = () => {};
         if (noteEl && noteBtn) {
           const saved = () => (tk.resolutionNote || '').trim();
-          const sync = () => { noteBtn.disabled = noteEl.value.trim() === saved(); };
+          const finished = () => ['resolved', 'closed', 'cancelled'].includes(tk.status);
+          const sync = () => {
+            const text = noteEl.value.trim();
+            noteBtn.disabled = text === saved() && (finished() || !text);
+          };
+          syncNote = sync;
           noteEl.addEventListener('input', sync);
           noteBtn.addEventListener('click', async () => {
             noteBtn.disabled = true;
             const text = noteEl.value.trim();
+            // Sending the solution is what resolves the ticket: go through the
+            // status box, which checks the required fields and carries the note.
+            const status = $('#tk-d-status', ov);
+            const resolves = text && !finished();
+            if (resolves && mayMove(tk.status, 'resolved', tk.approvalStatus)) {
+              status.value = 'resolved';
+              status.dispatchEvent(new Event('change'));
+              return;
+            }
             try {
               await api('/tickets/' + encodeURIComponent(id), { method: 'PATCH', body: { resolutionNote: text } });
               tk.resolutionNote = text; // the button stays quiet until it changes again
-              toast(t('tk.saved'), 'success');
+              toast(resolves ? t('tk.noteOnly').replace('{status}', tkStatusLabel(tk.status)) : t('tk.saved'), resolves ? 'warning' : 'success');
+              sync();
               refresh();
             } catch (err) { toast(err.message, 'error'); noteBtn.disabled = false; }
           });

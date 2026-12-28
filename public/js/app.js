@@ -1961,12 +1961,20 @@ function validateObStep(step) {
   const f = $('#onboarding-form').elements;
   const fail = (msg, el) => {
     if (err) { err.textContent = msg; err.classList.remove('hidden'); }
-    if (el) { try { el.focus(); } catch (e) { /* ignore */ } }
+    if (el) {
+      el.setAttribute('aria-invalid', 'true');
+      if (err) el.setAttribute('aria-describedby', err.id);
+      el.addEventListener('input', () => { clear(el); if (err) err.classList.add('hidden'); }, { once: true });
+      try { el.focus(); } catch (e) { /* ignore */ }
+    }
     return false;
   };
+  const clear = (el) => { el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby'); };
+  const required = (label) => t('ob.err.required').replace('{field}', label);
+  $('#onboarding-form').querySelectorAll('[aria-invalid]').forEach(clear);
   if (err) err.classList.add('hidden');
   if (step === 0) {
-    if (!f.companyName.value.trim()) return fail(t('ob.companyNameLabel')+' *', f.companyName);
+    if (!f.companyName.value.trim()) return fail(required(t('ob.companyNameLabel')), f.companyName);
     if (f.assetTagPrefix) {
       const p = f.assetTagPrefix.value.trim();
       if (p && !/^[A-Za-z0-9]{1,12}$/.test(p)) {
@@ -1974,9 +1982,9 @@ function validateObStep(step) {
       }
     }
   } else if (step === 2) {
-    if (!f.adminUsername.value.trim()) return fail(t('ob.displayName')+' *', f.adminUsername);
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail(t('login.email')+' · owner@example.com', f.adminEmail);
-    if ((f.adminPassword.value || '').length < 8) return fail(t('login.password')+' '+t('ob.passwordHint'), f.adminPassword);
+    if (!f.adminUsername.value.trim()) return fail(required(t('ob.displayName')), f.adminUsername);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.adminEmail.value.trim())) return fail(t('ob.err.email'), f.adminEmail);
+    if ((f.adminPassword.value || '').length < 8) return fail(t('ob.err.password'), f.adminPassword);
     if (f.adminPassword.value!==f.adminConfirm.value)return fail(t('account.pwdMismatch'),f.adminConfirm);
     if (!obSetupToken && !(f.setupToken && f.setupToken.value.trim())) {
       const wrap = $('#ob-setup-key-wrap');

@@ -150,6 +150,11 @@ Views.automation=async function(el){
       if(mode==='save')dirty=false;
       stale=false;
       paint();
+      if(mode==='preview'){
+        const n=data.pending.reduce((sum,r)=>sum+r.total,0);
+        toast(n?t('ops.previewDone').replace('{n}',n):t('ops.previewNone'),n?'success':'info');
+        get('[data-au-list]').closest('section').scrollIntoView({behavior:'smooth',block:'center'});
+      }
     }catch(e){toast(t(e.message),'error');}
     finally{form.inert=false;}
   }
