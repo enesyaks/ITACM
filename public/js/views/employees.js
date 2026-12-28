@@ -218,6 +218,7 @@ Views.employees = async function (el, params = {}) {
     const withAssets = summary ? summary.withAssets : items.filter((x) => x.activeAssetCount > 0).length;
     const coverage = total ? Math.round((withAssets / total) * 1000) / 10 : 0;
     const inactive = summary ? summary.inactive : items.filter((x) => x.status === 'Inactive').length;
+    const toRecover = summary ? summary.inactiveWithAssets : items.filter((x) => x.status === 'Inactive' && x.activeAssetCount > 0).length;
     const activeCount = summary ? summary.active : (total - inactive);
     host.innerHTML = `
       <div class="grid grid-4" style="margin-bottom:20px">
@@ -237,7 +238,7 @@ Views.employees = async function (el, params = {}) {
         <div class="card card-pad metric">
           <div class="metric-top"><h3 class="card-title">${esc(t('common.inactive'))}</h3>${iconChip('person_off', 'rose')}</div>
           <div class="metric-value">${inactive.toLocaleString()}</div>
-          <div class="metric-trend ${inactive ? 'trend-down' : 'trend-flat'}">${inactive ? esc(t('common.assetsToRecover')) : '—'}</div>
+          <div class="metric-trend ${toRecover ? 'trend-down' : 'trend-flat'}">${toRecover ? esc(t('common.assetsToRecover')) : '—'}</div>
         </div>
       </div>`;
   }
@@ -392,15 +393,11 @@ function reportPortalGrantResult(r) {
   }
   const email = (r.user && r.user.email) || '';
   if (r.tempPassword) {
-    const why = r.emailError
-      || (r.emailStatus === 'failed'
-        ? (t('emp.grantEmailFailed') || 'Email could not be sent.')
-        : (t('emp.grantSmtpOff') || 'SMTP is not configured.'));
-    showPortalCredentials({ why, email, password: r.tempPassword });
+    showPortalCredentials({ why: mailNotSentText(r), email, password: r.tempPassword });
     toast(t('emp.portalNoEmail'), 'warning');
     return true;
   }
-  toast(r.emailError || t('emp.portalNoEmail'), 'warning');
+  toast(t('emp.portalNoEmail') + (r.emailError ? ` (${r.emailError})` : ''), 'warning');
 }
 
 /**

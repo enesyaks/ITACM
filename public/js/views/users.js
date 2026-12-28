@@ -1015,8 +1015,7 @@ Views.users = async function (el) {
       return;
     }
     if (r.tempPassword) {
-      const why = r.emailError
-        || (r.emailStatus === 'failed' ? 'Email could not be sent.' : 'SMTP is not configured.');
+      const why = mailNotSentText(r);
       // Reuse the same one-time credentials modal the employee grant-access flow uses.
       if (typeof showPortalCredentials === 'function') {
         const tr = (typeof window.i18nLang === 'function' && window.i18nLang() === 'tr');

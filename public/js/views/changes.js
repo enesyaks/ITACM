@@ -212,7 +212,21 @@ Views.changes = async function (el) {
             closeModal(); toast(decision === 'approve' ? t('ch.approved') : t('ch.rejected'), 'success'); refresh();
           } catch (err) { toast(err.message, 'error'); }
         };
-        $('#ch-approve', ov)?.addEventListener('click', () => decide('approve'));
+        // Approving starts real work, so show once more what is being approved, as it stands in the window.
+        $('#ch-approve', ov)?.addEventListener('click', async () => {
+          const shown = (sel) => $(sel, ov).selectedOptions?.[0]?.textContent || '—';
+          const when = (sel) => { const v = $(sel, ov).value; return v ? deskTime(chFromLocalInput(v)) : '—'; };
+          const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
+          const yes = await askConfirm(t('mtk.apConfirm'), {
+            title: t('mtk.apGeneric'), okText: t('ch.approve'),
+            html: `<p style="margin:0 0 12px"><strong>${esc(`${c.number} · ${c.title}`)}</strong></p>
+              <div class="form-grid" style="margin-bottom:14px">
+                ${row(t('tk.type'), shown('#ch-d-type'))}${row(t('ch.risk'), shown('#ch-d-risk'))}
+                ${row(t('ch.start'), when('#ch-d-start'))}${row(t('ch.end'), when('#ch-d-end'))}
+              </div>`,
+          });
+          if (yes) decide('approve');
+        });
         $('#ch-reject', ov)?.addEventListener('click', () => decide('reject'));
       },
     });

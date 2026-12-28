@@ -197,3 +197,25 @@ test('the reporting chart scrolls to the card it is drawn with (G63)', () => {
   assert.match(code, /class="org-tree-wrap"/);
   assert.match(code, /const chart = el\.querySelector\('\.org-tree-wrap'\)/);
 });
+
+test('refusals fetched without api() are shown in the reader\u2019s language too (server texts)', () => {
+  for (const file of scripts()) {
+    if (/ack\.js|activate\.js|js\/api\.js/.test(file)) continue; // stand-alone pages, and api() itself
+    assert.doesNotMatch(read(file), /new Error\([^\n]*(?:json|\bj|\)\))\.error\s*(?:\|\||\))/, file);
+  }
+});
+
+test('a mail failure is explained first, the technical cause follows', () => {
+  const code = read('js/ui.js');
+  const at = code.indexOf('function mailNotSentText(');
+  const ctx = { t: (key) => key };
+  vm.runInNewContext(`${code.slice(at, code.indexOf('\n}\n', at) + 2)}\nthis.why = mailNotSentText;`, ctx);
+  assert.equal(ctx.why({ emailStatus: 'failed', emailError: 'ECONNREFUSED' }), 'emp.grantEmailFailed (ECONNREFUSED)');
+  assert.equal(ctx.why({ emailStatus: 'skipped' }), 'emp.grantSmtpOff');
+  for (const file of ['js/views/users.js', 'js/views/employees.js']) assert.match(read(file), /mailNotSentText\(r\)/, file);
+});
+
+test('approving a change asks first', () => {
+  const code = read('js/views/changes.js');
+  assert.match(code, /'#ch-approve', ov\)\?\.addEventListener\('click', async \(\) => \{[\s\S]*?await askConfirm\([\s\S]*?if \(yes\) decide\('approve'\)/);
+});

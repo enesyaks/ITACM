@@ -32,6 +32,9 @@ async function plan(user,{tag,title,day}){
   if(!validDate(day)||typeof title!=='string'||!title.trim()||title.length>140||typeof tag!=='string')throw HttpError.badRequest('Invalid maintenance plan');
   const r=await query(`INSERT INTO it_plans(asset_id,planned,title,created_by)
     SELECT id,$2,$3,$4 FROM assets WHERE asset_tag=$1 AND status NOT IN ('Sold','Scrap') ON CONFLICT DO NOTHING`,[tag.trim(),day,title.trim(),user.uid]);
-  if(!r.rowCount)throw HttpError.conflict('Unknown asset or duplicate plan');
+  if(r.rowCount)return;
+  const known=await query("SELECT 1 FROM assets WHERE asset_tag=$1 AND status NOT IN ('Sold','Scrap')",[tag.trim()]);
+  if(!known.rowCount)throw HttpError.conflict('No asset in use has this tag',{code:'maintenance_asset_unknown',value:tag.trim()});
+  throw HttpError.conflict('This asset already has the same maintenance on that day',{code:'maintenance_duplicate'});
 }
 module.exports={events,plan,validDate};

@@ -30,7 +30,9 @@ function tkActivityText({ action, detail }) {
   const label = TK_ACTS.includes(action) ? t('tk.act.' + action) : action;
   if (!detail || TK_ACTS_PLAIN.includes(action)) return label;
   const known = (prefix, code) => { const key = prefix + code, text = t(key); return text === key ? code : text; };
-  let text = detail;
+  // Sentences the server wrote; the lines below are for the bare codes.
+  let text = storedText(detail);
+  if (text !== detail) return `${label} (${text})`;
   if (action === 'created') text = detail.split(' · ').map((x, i) => known(i ? 'tk.priority.' : 'tk.type.', x)).join(' · ');
   else if (action === 'status' || action === 'priority') text = detail.split(' → ').map((x) => known(`tk.${action}.`, x)).join(' → ');
   return `${label} (${text})`;
@@ -194,7 +196,8 @@ Views.tickets = async function (el, params = {}) {
   if(el.dataset.navGen!==generation)return;
   let transitions = workflow?.transitions;
   const mayMove = (from,to,approval) => (from===to || (!transitions || transitions[from]?.includes(to))
-    && ((!approval || approval === 'approved') || !['resolved','closed'].includes(to)));
+    && ((!approval || approval === 'approved') || !['resolved','closed'].includes(to))
+    && (from===to || !['pending','waiting'].includes(approval) || to!=='in_progress'));
   let templates = (Array.isArray(tplRes) ? tplRes : []).filter((tp) => tp.enabled !== false);
   const problemsList = Array.isArray(problemsRes) ? problemsRes : [];
   const probLabel = (p) => `${p.number} · ${p.title}`;
@@ -401,7 +404,10 @@ Views.tickets = async function (el, params = {}) {
     const card = id && el.querySelector(`.tk-card[data-id="${id}"]`);
     if (!canUpdate || !card || card.dataset.status === to || !mayMove(card.dataset.status,to,card.dataset.approval)) return;
     if(card.dataset.saving)return;
-    if(to==='cancelled')return bulkApply({status:to},tkStatusLabel(to),$('#tk-bulk',el),[visibleTickets.find(x=>x.id===id)].filter(Boolean));
+    const dropped=visibleTickets.find(x=>x.id===id);
+    // These need words from the person moving the card, so ask before it moves.
+    if(to==='cancelled'||(dropped&&needsResolution(dropped,to)&&!(dropped.resolutionCode&&dropped.resolutionNote)))
+      return bulkApply({status:to},tkStatusLabel(to),$('#tk-bulk',el),[dropped].filter(Boolean));
     card.dataset.saving='1';
     const prevBody = card.parentNode;
     col.appendChild(card); card.dataset.status = to; updateCounts(); // optimistic
@@ -454,6 +460,8 @@ Views.tickets = async function (el, params = {}) {
     $('#tk-bulk-clear', box)?.addEventListener('click', () => { selected.clear(); el.querySelectorAll('.tk-sel, #tk-sel-all').forEach((cb) => { cb.checked = cb.indeterminate = false; }); renderBulk(); });
   }
 
+  const needsResolution = (tk, to) => ['resolved','closed'].includes(to) && !['resolved','closed'].includes(tk.status);
+
   function bulkApply(patch, label, slot, specific) {
     const targets = specific || visibleTickets.filter(tk => selected.has(tk.id));
     if(patch.status && targets.some(tk=>!mayMove(tk.status,patch.status,tk.approvalStatus))){
@@ -463,13 +471,16 @@ Views.tickets = async function (el, params = {}) {
     const title = t('tk.bulkReview').replace('{n}', targets.length);
     const before = tk => patch.status ? tkStatusLabel(tk.status)
       : patch.priority ? tkPriorityLabel(tk.priority) : tk.assigneeName || t('tk.unassigned');
+    const askCode = targets.some(tk => needsResolution(tk, patch.status));
     openModal({
       title,
       body: `<ul class="bulk-preview">${targets.map(tk => `<li>
         <strong>${esc(tk.number)}</strong><span>${esc(tk.subject)}</span>
         <span>${esc(before(tk))} → <strong>${esc(label)}</strong></span>
       </li>`).join('')}</ul>
-      <label class="vf-confirm">${esc(t(patch.status==='cancelled'?'hr.cancelReasonPh':'live.reason'))} *
+      ${askCode ? `<div class="form-field" style="margin:14px 0"><label for="tk-bulk-rescode">${esc(t('tk.resolutionCode'))} *</label>
+        <select required id="tk-bulk-rescode"><option value="">—</option>${TK_RESOLUTION_CODES.map(rc => `<option value="${rc}">${esc(t('tk.rescode.' + rc))}</option>`).join('')}</select></div>` : ''}
+      <label class="vf-confirm">${esc(t(patch.status==='cancelled'?'hr.cancelReasonPh':askCode?'tk.resolutionNote':'live.reason'))} *
         <textarea required id="tk-cancel-note" maxlength="8000" rows="3"></textarea></label>`,
       foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
         <button class="btn btn-primary" id="tk-bulk-confirm">${esc(t('common.confirm'))}</button>`,
@@ -478,12 +489,16 @@ Views.tickets = async function (el, params = {}) {
         if(reason){
           const ok=$('#tk-bulk-confirm',overlay);
           ok.disabled=true;
-          reason.oninput=()=>{
+          const code=$('#tk-bulk-rescode',overlay);
+          const sync=()=>{
             patch.batchReason=reason.value.trim();
             if(['cancelled','resolved','closed'].includes(patch.status))patch.resolutionNote=patch.batchReason;
-            ok.disabled=!patch.batchReason;
+            if(code)patch.resolutionCode=code.value;
+            ok.disabled=!patch.batchReason||(!!code&&!code.value);
           };
-          reason.focus();
+          reason.oninput=sync;
+          if(code)code.onchange=sync;
+          (code||reason).focus();
         }
         $('#tk-bulk-confirm',overlay).onclick = () => runBatch({
           title: label, targets, reason:patch.batchReason,slot, refresh:()=>refresh(page), identify: tk => tk.number,
@@ -835,7 +850,7 @@ Views.tickets = async function (el, params = {}) {
           <div class="rt-sec-head"><span class="rt-lbl">${esc(t('rt.chainLabel'))}</span>
             <span class="rt-sec-hint">${esc(t('rt.dragHint'))}</span></div>
           <div class="rt-chain">${chain.map((tok) => stepRowHtml(tok, threshold)).join('')}</div>
-          <p class="rt-chain-empty${chain.length ? ' is-hidden' : ''}">${esc(t('rt.chainEmpty'))}</p>
+          <p class="rt-chain-empty"${chain.length ? ' hidden' : ''}>${esc(t('rt.chainEmpty'))}</p>
           <button class="btn btn-outline btn-sm rt-addstep" type="button"><span class="ms ms-sm">add</span> ${esc(t('rt.addStep'))}</button>
         </div>
       </div>`;
@@ -878,7 +893,7 @@ Views.tickets = async function (el, params = {}) {
           cards.forEach((c) => {
             const steps = [...c.querySelectorAll('.rt-chain .rt-step')];
             steps.forEach((s, i) => { const n = s.querySelector('.rt-step-no'); if (n) n.textContent = i + 1; });
-            const empty = c.querySelector('.rt-chain-empty'); if (empty) empty.classList.toggle('is-hidden', steps.length > 0);
+            const empty = c.querySelector('.rt-chain-empty'); if (empty) empty.hidden = steps.length > 0;
           });
         };
         // Mount a person picker on any emp step that doesn't have one yet.
@@ -2427,11 +2442,11 @@ Views.tickets = async function (el, params = {}) {
               ${canLinkProblem ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('pr.problemLink'))}</span>
                 <div id="tk-d-problem-host"></div></div>`
               : (tk.problemNumber ? `<div class="tkd-prop"><span class="tkd-plabel">${esc(t('pr.problemLink'))}</span><div class="mono">${esc(tk.problemNumber)}</div></div>` : '')}
-              <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.resolutionCode'))}</span>
+              <div class="tkd-prop"><span class="tkd-plabel req">${esc(t('tk.resolutionCode'))}</span>
                 <select id="tk-d-rescode" ${canUpdate ? '' : 'disabled'}><option value="">—</option>${TK_RESOLUTION_CODES.map((rc) => `<option value="${rc}"${rc === tk.resolutionCode ? ' selected' : ''}>${esc(t('tk.rescode.' + rc))}</option>`).join('')}</select></div>
               <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.csat'))}</span>
                 <div class="tkd-val">${tk.csatRating ? `${tkStars(tk.csatRating)}${tk.csatComment ? ` <span class="cell-sub">“${esc(tk.csatComment)}”</span>` : ''}` : `<span class="cell-sub">${esc(t('tk.csatNone'))}</span>`}</div></div>
-              <div class="tkd-prop"><span class="tkd-plabel">${esc(t('tk.resolutionNote'))}</span>
+              <div class="tkd-prop"><span class="tkd-plabel req">${esc(t('tk.resolutionNote'))}</span>
                 <textarea id="tk-d-resnote" maxlength="8000" rows="2" ${canUpdate ? '' : 'disabled'} placeholder="${esc(t('tk.resolutionNotePh'))}">${esc(tk.resolutionNote || '')}</textarea>
                 ${canUpdate ? `<button type="button" class="btn btn-primary btn-sm tkd-resnote-save" id="tk-d-resnote-save" disabled>${esc(t('tk.resolutionNoteSave'))}</button>` : ''}</div>
               ${canUpdate ? `<button type="button" ${['resolved','closed','cancelled'].includes(tk.status)?'hidden':''} class="btn btn-outline btn-sm tkd-spam" id="tk-d-spam">
@@ -2616,6 +2631,12 @@ Views.tickets = async function (el, params = {}) {
             if (impactEl && !impactEl.value) need.push([impactEl, t('tk.impact')]);
             if (catEl && !catEl.value) need.push([catEl, t('tk.category')]);
             if (asgEl && !asgEl.value) need.push([asgEl, t('tk.assignee')]);
+            if (needsResolution(tk, next)) {
+              const codeEl = $('#tk-d-rescode', ov);
+              const solution = $('#tk-d-resnote', ov);
+              if (codeEl && !codeEl.value) need.push([codeEl, t('tk.resolutionCode')]);
+              if (solution && !solution.value.trim()) need.push([solution, t('tk.resolutionNote')]);
+            }
             if (need.length) {
               e.target.value = tk.status; // revert
               syncNote();
@@ -2643,7 +2664,7 @@ Views.tickets = async function (el, params = {}) {
           syncNote();
         });
         // Clear the required-field highlight once the user fills one in.
-        ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) { e.target.classList.remove('tkd-need'); e.target.removeAttribute('aria-invalid'); } }));
+        ['#tk-d-impact', '#tk-d-cat', '#tk-d-assignee', '#tk-d-rescode', '#tk-d-resnote'].forEach((sel) => $(sel, ov)?.addEventListener('change', (e) => { if (e.target.value) { e.target.classList.remove('tkd-need'); e.target.removeAttribute('aria-invalid'); } }));
         $('#tk-d-send-approval', ov)?.addEventListener('click', () => {
           formModal({
             title: t('tk.sendToApproval'),

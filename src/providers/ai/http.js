@@ -115,9 +115,9 @@ async function aiFetch({
 
     req.on('timeout', () => {
       req.destroy();
-      fail(HttpError.badGateway('AI provider timed out'));
+      fail(HttpError.badGateway('AI provider timed out', { code: 'server_unreachable' }));
     });
-    req.on('error', (err) => fail(HttpError.badGateway(`AI provider unreachable: ${err.message}`)));
+    req.on('error', (err) => fail(HttpError.badGateway(`AI provider unreachable: ${err.message}`, { code: 'server_unreachable' })));
 
     if (signal) {
       if (signal.aborted) {
@@ -167,9 +167,9 @@ async function* aiStreamLines(opts) {
     }, resolve);
     req.on('timeout', () => {
       req.destroy();
-      reject(HttpError.badGateway('AI provider timed out'));
+      reject(HttpError.badGateway('AI provider timed out', { code: 'server_unreachable' }));
     });
-    req.on('error', (err) => reject(HttpError.badGateway(`AI provider unreachable: ${err.message}`)));
+    req.on('error', (err) => reject(HttpError.badGateway(`AI provider unreachable: ${err.message}`, { code: 'server_unreachable' })));
     if (opts.signal) {
       if (opts.signal.aborted) {
         req.destroy();

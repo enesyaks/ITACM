@@ -46,7 +46,7 @@ async function nextNumber() {
 
 async function createChange(body, user) {
   const title = String((body && body.title) || '').trim().slice(0, 300);
-  if (!title) throw HttpError.badRequest('A title is required');
+  if (!title) throw HttpError.badRequest('A title is required', { code: 'title_required' });
   const description = String((body && body.description) || '').trim().slice(0, 8000);
   const type = TYPES.has(body && body.type) ? body.type : 'normal';
   const risk = RISKS.has(body && body.risk) ? body.risk : 'medium';
@@ -98,7 +98,7 @@ async function updateChange(id, patch, user) {
   const set = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
   const text = (v, max) => (v ? String(v).trim().slice(0, max) : null);
 
-  if (patch.title !== undefined) { const tt = text(patch.title, 300); if (!tt) throw HttpError.badRequest('A title is required'); set('title', tt); }
+  if (patch.title !== undefined) { const tt = text(patch.title, 300); if (!tt) throw HttpError.badRequest('A title is required', { code: 'title_required' }); set('title', tt); }
   if (patch.description !== undefined) set('description', text(patch.description, 8000));
   if (patch.implementationPlan !== undefined) set('implementation_plan', text(patch.implementationPlan, 8000));
   if (patch.rollbackPlan !== undefined) set('rollback_plan', text(patch.rollbackPlan, 8000));
@@ -112,10 +112,19 @@ async function updateChange(id, patch, user) {
   if (patch.scheduledStart !== undefined) set('scheduled_start', patch.scheduledStart ? new Date(patch.scheduledStart) : null);
   if (patch.scheduledEnd !== undefined) set('scheduled_end', patch.scheduledEnd ? new Date(patch.scheduledEnd) : null);
 
+  if (patch.scheduledStart !== undefined || patch.scheduledEnd !== undefined) {
+    const at = (value, saved) => (value === undefined ? saved : value && new Date(value));
+    const start = at(patch.scheduledStart, cur.scheduled_start);
+    const end = at(patch.scheduledEnd, cur.scheduled_end);
+    if (start && end && end < start) {
+      throw HttpError.badRequest('The planned end cannot be before the planned start', { code: 'change_end_before_start' });
+    }
+  }
+
   if (patch.status !== undefined && patch.status !== cur.status) {
     if (!STATUSES.has(patch.status)) throw HttpError.badRequest('Invalid status');
     const allowed = TRANSITIONS[cur.status] || [];
-    if (!allowed.includes(patch.status)) throw HttpError.badRequest(`Cannot move a change from "${cur.status}" to "${patch.status}"`);
+    if (!allowed.includes(patch.status)) throw HttpError.badRequest(`Cannot move a change from "${cur.status}" to "${patch.status}"`, { code: 'status_move', entity: 'change', from: cur.status, to: patch.status });
     // Only standard (pre-authorized) changes may skip approval and schedule from draft.
     if (patch.status === 'scheduled' && cur.status === 'draft' && cur.type !== 'standard') {
       throw HttpError.badRequest('Only standard changes can be scheduled without approval');

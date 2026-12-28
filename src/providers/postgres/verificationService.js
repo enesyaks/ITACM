@@ -458,7 +458,7 @@ async function decide(id,body,user,scope){
       if(current.status==='new')await desk.updateTicket(ticket.id,{status:'open'},user);
       const patch={status:reclaim?'resolved':'pending'};
       {
-        if(reclaim)patch.resolutionNote=text;
+        if(reclaim)Object.assign(patch,{resolutionCode:'fixed',resolutionNote:text});
         if(!current.assignee_user_id && await can('ticket','assign'))patch.assigneeUserId=user.uid;
         if(!current.impact)patch.impact='medium';
         if(!current.category){
@@ -481,7 +481,7 @@ module.exports = { decide,currentReceipts,remind,setChannel,detail,mine,answer,s
 async function resolveConfirmedTicket(existing,id,label){
   const desk=require('./ticketService');
   try{
-    await desk.updateTicket(existing,{status:'resolved',resolutionNote:label+' · '+'Teslim onaylandı'},
+    await desk.updateTicket(existing,{status:'resolved',resolutionCode:'fixed',resolutionNote:label+' · '+'Teslim onaylandı'},
       {username:'ITACM'}, {confirmedUnit:id});
   }catch(err){
     console.warn('[verification] manual ticket review needed',existing,err.message);

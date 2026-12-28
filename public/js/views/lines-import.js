@@ -421,7 +421,7 @@ Views.stockcount = async function (el, params = {}) {
       ],
       submitLabel: 'stock.startCount',
       async onSubmit(d) {
-        const c = await api('/counts', { method: 'POST', body: { name: d.name, companyId:d.companyId||null, location: d.location || null } });
+        const c = await api('/counts', { method: 'POST', body: { name: d.name?.trim() || defaultCountName(), companyId:d.companyId||null, location: d.location || null } });
         toast(t('stock.startedToast').replace('{name}', () => c.name), 'success');
         Views.stockcount(el, { open: c.id });
       },
@@ -502,6 +502,9 @@ function pickEmployee(title, onPick) {
  * run of digits is regrouped, and only into shapes we can actually recognise;
  * anything else comes back untouched rather than mangled.
  */
+/** The name of a count nobody named: the reader's language and their own date, not the server's. */
+const defaultCountName = () => t('sc.defaultName').replace('{date}', fmtDate(new Date()));
+
 function fmtPhone(raw) {
   const s = String(raw == null ? '' : raw).trim();
   if (!s || /\s/.test(s)) return s;

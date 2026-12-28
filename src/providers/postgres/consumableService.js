@@ -35,7 +35,7 @@ async function listConsumables({ companyId } = {}) {
 function stockQuantity(value, field) {
   const n = typeof value === 'string' && value.trim() ? Number(value) : value;
   if (!Number.isInteger(n) || n < 0 || n > 2147483647) {
-    throw HttpError.badRequest(field + ' must be a non-negative 32-bit integer');
+    throw HttpError.badRequest(field + ' must be a non-negative 32-bit integer', { code: 'not_negative', field });
   }
   return n;
 }
@@ -45,7 +45,23 @@ function itemLabel(value) {
   return value.trim();
 }
 
-async function createConsumable({ itemName, totalStock = 0, minimumStockAlertLevel = 0, companyId }) {
+/**
+ * Two cards with one name split the stock between them, so a second one has to
+ * be meant: the caller repeats the request with `allowDuplicate`. The lock makes
+ * two people adding the same name at once take turns.
+ */
+async function assertNewName(t, name, companyId, excludeId = null) {
+  await t.query("SELECT pg_advisory_xact_lock(hashtext('consumable-name'))");
+  const { rows } = await t.query(
+    `SELECT item_name FROM consumables
+      WHERE lower(regexp_replace(btrim(item_name), '\\s+', ' ', 'g')) = lower(regexp_replace($1::text, '\\s+', ' ', 'g'))
+        AND company_id IS NOT DISTINCT FROM $2::uuid AND ($3::uuid IS NULL OR id <> $3) LIMIT 1`,
+    [name, companyId, excludeId]
+  );
+  if (rows[0]) throw HttpError.conflict(`${rows[0].item_name} is already in stock`, { code: 'duplicate_name' });
+}
+
+async function createConsumable({ itemName, totalStock = 0, minimumStockAlertLevel = 0, companyId, allowDuplicate = false }) {
   itemName = itemLabel(itemName);
   totalStock = stockQuantity(totalStock, 'totalStock');
   minimumStockAlertLevel = stockQuantity(minimumStockAlertLevel, 'minimumStockAlertLevel');
@@ -57,12 +73,15 @@ async function createConsumable({ itemName, totalStock = 0, minimumStockAlertLev
     const fallback = await require('./companyService').getDefaultCompany().catch(() => null);
     company = fallback ? fallback.id : null;
   }
-  const { rows } = await query(
-    `INSERT INTO consumables (item_name, total_stock, minimum_stock_alert_level, company_id)
-     VALUES ($1, $2, $3, $4) RETURNING id, item_name AS "itemName"`,
-    [itemName, totalStock, minimumStockAlertLevel, company]
-  );
-  return rows[0];
+  return withTransaction(async (t) => {
+    if (allowDuplicate !== true) await assertNewName(t, itemName, company);
+    const { rows } = await t.query(
+      `INSERT INTO consumables (item_name, total_stock, minimum_stock_alert_level, company_id)
+       VALUES ($1, $2, $3, $4) RETURNING id, item_name AS "itemName"`,
+      [itemName, totalStock, minimumStockAlertLevel, company]
+    );
+    return rows[0];
+  });
 }
 
 async function adjustStock(consumableId, delta) {
@@ -119,12 +138,20 @@ async function updateConsumable(consumableId, body = {}) {
     params.push(stockQuantity(body.expectedStock, 'expectedStock'));
     guard += ` AND total_stock = $${params.length}`;
   }
-  const { rows } = await query(
-    `UPDATE consumables SET ${set.join(', ')} WHERE id = $1${guard}
-     RETURNING id, item_name AS "itemName", total_stock AS "totalStock",
-               minimum_stock_alert_level AS "minimumStockAlertLevel"`,
-    params
-  );
+  const { rows } = await withTransaction(async (t) => {
+    if (body.itemName !== undefined && body.allowDuplicate !== true) {
+      const { rows: [cur] } = await t.query('SELECT item_name, company_id FROM consumables WHERE id = $1', [consumableId]);
+      if (cur && cur.item_name !== itemLabel(body.itemName)) {
+        await assertNewName(t, itemLabel(body.itemName), cur.company_id, consumableId);
+      }
+    }
+    return t.query(
+      `UPDATE consumables SET ${set.join(', ')} WHERE id = $1${guard}
+       RETURNING id, item_name AS "itemName", total_stock AS "totalStock",
+                 minimum_stock_alert_level AS "minimumStockAlertLevel"`,
+      params
+    );
+  });
   if (!rows[0] && guard && (await query('SELECT 1 FROM consumables WHERE id=$1', [consumableId])).rowCount) {
     throw HttpError.conflict('Stock changed. Refresh before saving.', { code: 'stale_edit' });
   }

@@ -113,11 +113,11 @@ async function saveSsoConfig(input, user = null) {
 
   if (enabled) {
     if (!issuer || !clientId || !redirectUri) {
-      throw HttpError.badRequest('SSO needs an issuer, a client ID and a redirect URI');
+      throw HttpError.badRequest('SSO needs an issuer, a client ID and a redirect URI', { code: 'sso_fields' });
     }
-    if (!nextSecret) throw HttpError.badRequest('SSO needs a client secret');
-    if (!/^https:\/\//i.test(issuer)) throw HttpError.badRequest('SSO issuer must be an https URL');
-    try { void new URL(redirectUri); } catch { throw HttpError.badRequest('Redirect URI must be a full URL'); }
+    if (!nextSecret) throw HttpError.badRequest('SSO needs a client secret', { code: 'sso_fields' });
+    if (!/^https:\/\//i.test(issuer)) throw HttpError.badRequest('SSO issuer must be an https URL', { code: 'https_required' });
+    try { void new URL(redirectUri); } catch { throw HttpError.badRequest('Redirect URI must be a full URL', { code: 'url_invalid' }); }
   }
 
   const payload = {

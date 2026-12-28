@@ -387,8 +387,8 @@ async function getPermissionGroup(groupId) {
  */
 async function createPermissionGroup({ name, description }, actor) {
   const nm = String(name || '').trim().slice(0, 80);
-  if (!nm) throw HttpError.badRequest('Group name is required (max 80 chars)');
-  if (nm.length < 2) throw HttpError.badRequest('Group name must be at least 2 characters');
+  if (!nm) throw HttpError.badRequest('Group name is required (max 80 chars)', { code: 'name_required', max: 80 });
+  if (nm.length < 2) throw HttpError.badRequest('Group name must be at least 2 characters', { code: 'name_short', min: 2 });
 
   const desc = String(description || '').trim().slice(0, 500);
 
@@ -401,7 +401,7 @@ async function createPermissionGroup({ name, description }, actor) {
     );
     return rows[0];
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`Permission group "${nm}" already exists`);
+    if (err.code === '23505') throw HttpError.conflict(`Permission group "${nm}" already exists`, { code: 'name_exists', value: nm });
     throw err;
   }
 }
@@ -414,7 +414,7 @@ async function updatePermissionGroup(groupId, { name, description }, actor) {
   if (!existing) throw HttpError.notFound('Permission group not found');
 
   if (existing.is_system && name && name !== existing.name) {
-    throw HttpError.badRequest('Cannot rename system permission groups');
+    throw HttpError.badRequest('Cannot rename system permission groups', { code: 'group_system' });
   }
 
   const nm = name ? String(name).trim().slice(0, 80) : existing.name;
@@ -436,7 +436,7 @@ async function updatePermissionGroup(groupId, { name, description }, actor) {
  */
 async function deletePermissionGroup(groupId, actor) {
   if (isSystemGroup(groupId)) {
-    throw HttpError.badRequest('Cannot delete system permission groups');
+    throw HttpError.badRequest('Cannot delete system permission groups', { code: 'group_system' });
   }
 
   // Deleting a group hands its members the defaults of their role, so it lifts

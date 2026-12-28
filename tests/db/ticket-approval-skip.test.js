@@ -27,6 +27,10 @@ test('ticket approval skip reasons', db.skipReason ? { skip: db.skipReason } : {
   } = await query('SELECT id, username, email FROM users ORDER BY created_at LIMIT 1');
   const ACTOR = { uid: owner.id, id: owner.id, username: owner.username, email: owner.email, role: 'Owner' };
 
+  // These cases are about a step nobody can take, so the Owner is not available
+  // to stand in either (that rule is covered in approval-owner.test.js).
+  await query("INSERT INTO employees(full_name,email,status) VALUES ('Owner',$1,'Inactive')", [owner.email]);
+
   const {
     rows: [tpl],
   } = await query(
@@ -164,7 +168,7 @@ test('ticket approval skip reasons', db.skipReason ? { skip: db.skipReason } : {
       master.id,
       owner.id,
     ]);
-    await svc.updateTicket(master.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(master.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     assert.equal((await svc.getTicket(tk.id, ACTOR)).status, 'new');
     await assert.rejects(svc.markSpam(tk.id, {}, ACTOR), /Approval required/);
     const {

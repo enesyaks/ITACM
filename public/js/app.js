@@ -2282,7 +2282,7 @@ async function submitObMigrate(host) {
     let json = {};
     try { json = await res.json(); } catch { /* non-json */ }
     if (!res.ok || json.success === false) {
-      throw new Error((json && json.error) || `Import failed (${res.status})`);
+      throw new Error(serverText(json?.error, json?.details) || `${t('common.error')} (${res.status})`);
     }
     toast(t('ob.migrateDone'), 'success');
     await loadAppConfig();
@@ -2498,7 +2498,7 @@ function bindOnboarding() {
         body: JSON.stringify(body),
       });
       const json = await res.json();
-      if (!res.ok || json.success === false) throw new Error(json.error || 'Setup failed');
+      if (!res.ok || json.success === false) throw new Error(serverText(json.error, json.details) || `${t('common.error')} (${res.status})`);
 
       // Only offer the tour after a completed setup and the Owner's login checks.
       try {
@@ -2825,7 +2825,7 @@ async function showNotifications(previous=null) {
     id: `inapp:${n.id}`,
     icon: notifIcon(n.type),
     tone: n.readAt ? 'slate' : 'indigo',
-    text: notificationTitle(n) + (n.body ? ` — ${n.body}` : ''),
+    text: notificationTitle(n) + (n.body ? ` — ${notificationBody(n)}` : ''),
     go: n.link || null,
     unread: !n.readAt,
   }));

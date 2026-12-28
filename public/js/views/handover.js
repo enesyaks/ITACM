@@ -1106,10 +1106,7 @@ async function printHandover(h) {
           const resp = await fetch(`/api/handovers/${h.id}/pdf?lang=${encodeURIComponent(lang)}${tplQ}`, {
             headers: { Authorization: 'Bearer ' + Auth.token },
           });
-          if (!resp.ok) {
-            const j = await resp.json().catch(() => ({}));
-            throw new Error(j.error || 'PDF could not be generated');
-          }
+          if (!resp.ok) throw new Error(await refusalText(resp));
           const blob = await resp.blob();
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);

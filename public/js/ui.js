@@ -192,6 +192,10 @@ function fmtDate(v) {
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);
   return isNaN(d) ? '—' : d.toLocaleDateString(i18nLang(), typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? {timeZone:'UTC'} : undefined);
 }
+/** Today as YYYY-MM-DD where the reader is; toISOString() would give the UTC day. */
+function localDay(d = new Date()) {
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+}
 function fmtDateTime(v) {
   if (!v) return '—';
   const d = typeof v === 'object' && v._seconds ? new Date(v._seconds * 1000) : new Date(v);
@@ -344,7 +348,7 @@ function closeModal(all = false, only = null) {
 async function downloadAuthed(url) {
   try {
     const resp = await fetch(url, { headers: { Authorization: 'Bearer ' + Auth.token } });
-    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Download failed');
+    if (!resp.ok) throw new Error(await refusalText(resp));
     const blob = await resp.blob();
     const objUrl = URL.createObjectURL(blob);
     const dl = document.createElement('a');
@@ -436,7 +440,7 @@ async function viewAuthed(url, title) {
   try {
     const sep = url.includes('?') ? '&' : '?';
     const resp = await fetch(url + sep + 'view=1', { headers: { Authorization: 'Bearer ' + Auth.token } });
-    if (!resp.ok) throw new Error((await resp.json().catch(() => ({}))).error || 'Could not open the document');
+    if (!resp.ok) throw new Error(await refusalText(resp));
     const blob = await resp.blob();
     const headerMime = (resp.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     const cd = resp.headers.get('Content-Disposition') || '';
@@ -671,7 +675,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
           closeModal(false, overlay);
         } catch (err) {
           btn.disabled = false;
-          toast(err.message + (err.details
+          toast(err.message + (Array.isArray(err.details)
             ? ' — ' + err.details.map((d) => d.reason || JSON.stringify(d)).join('; ')
             : ''), 'error');
           const box = $('#modal-form-error', overlay);
@@ -967,6 +971,18 @@ function confirmModal(message, onYes, { html = '', title, okText, danger = true,
       });
     },
   });
+}
+
+/** Why a direct fetch() was refused, in the reader's language; api() does this by itself. */
+async function refusalText(resp) {
+  const body = await resp.json().catch(() => ({}));
+  return serverText(body.error, body.details) || `${t('common.error')} (${resp.status})`;
+}
+
+/** Why sign-in details were not mailed: a sentence first, then the mail server's own words. */
+function mailNotSentText(result) {
+  if (result.emailStatus !== 'failed') return t('emp.grantSmtpOff');
+  return t('emp.grantEmailFailed') + (result.emailError ? ` (${result.emailError})` : '');
 }
 
 /**

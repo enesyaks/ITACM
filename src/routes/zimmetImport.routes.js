@@ -26,14 +26,14 @@ router.use(authenticate);
 /** POST /api/import/zimmet/analyze — split + match, stage a batch (no attach). */
 router.post('/analyze', gate, bigJson, asyncHandler(async (req, res) => {
   const rawFiles = Array.isArray(req.body && req.body.files) ? req.body.files : [];
-  if (!rawFiles.length) throw HttpError.badRequest('Provide at least one PDF file');
+  if (!rawFiles.length) throw HttpError.badRequest('Provide at least one PDF file', { code: 'files_none' });
   if (rawFiles.length > zimmetImportService.MAX_FILES) {
-    throw HttpError.badRequest(`Too many files (max ${zimmetImportService.MAX_FILES})`);
+    throw HttpError.badRequest(`Too many files (max ${zimmetImportService.MAX_FILES})`, { code: 'files_many', max: zimmetImportService.MAX_FILES });
   }
   const files = [];
   for (const f of rawFiles) {
     const { buffer, mime, filename } = await validateUpload(f || {});
-    if (mime !== 'application/pdf') throw HttpError.badRequest(`${filename}: only PDF files are supported`);
+    if (mime !== 'application/pdf') throw HttpError.badRequest(`${filename}: only PDF files are supported`, { code: 'file_not_pdf', value: filename });
     files.push({ filename, buffer });
   }
   res.status(201).json({ success: true, data: await zimmetImportService.analyze(files, req.user) });

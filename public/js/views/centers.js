@@ -129,7 +129,7 @@ Views.calendar=async function(el){
   };
   get('[data-plan]')?.addEventListener('click',()=>formModal({title:labels.maintenance,fields:[
     {name:'tag',label:t('asset.f.assetTag'),required:true},{name:'title',label:t('v120.work'),required:true},{name:'day',type:'date',label:t('hr.eventDate'),required:true,value:iso(focus)}],
-    onSubmit:async body=>{await api('/dashboard/calendar',{method:'POST',body});focus=date(body.day);await load();}}));
+    onSubmit:async body=>{await api('/dashboard/calendar',{method:'POST',body});toast(t('calendar.planSaved'),'success');focus=date(body.day);await load();}}));
   get('[data-export]').onclick=()=>formModal({title:'Outlook · Google Calendar',fields:[{name:'days',label:t('v120.reminder.in.days.before.event.0'),type:'number',value:1}],onSubmit:async d=>{
     if(!Number.isInteger(+d.days)||+d.days<0||+d.days>90)throw Error('0–90');
     save20('itacm.ics',new Blob([calendarFile20(filtered(),labels,+d.days)],{type:'text/calendar'}));

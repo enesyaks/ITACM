@@ -1476,11 +1476,7 @@ GET /api/integrations/licenses/:id/sam
       const res = await fetch('/api/migrations/export', {
         headers: Auth.token ? { Authorization: 'Bearer ' + Auth.token } : {},
       });
-      if (!res.ok) {
-        let msg = 'Export failed';
-        try { const j = await res.json(); msg = j.error || msg; } catch { /* ignore */ }
-        throw new Error(msg);
-      }
+      if (!res.ok) throw new Error(await refusalText(res));
       const blob = await res.blob();
       const cd = res.headers.get('Content-Disposition') || '';
       const m = /filename="?([^";]+)"?/i.exec(cd);

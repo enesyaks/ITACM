@@ -1,6 +1,8 @@
 // Shared by the staff bell and the personal inbox.
+const notificationBody = (n) => (String(n.type).startsWith('approval') ? storedText(n.body) : n.body || '');
 function notificationTitle(n) {
-  const title = n.title || '';
+  // A ticket reply holds what somebody typed, so only approval lines are read as ours.
+  const title = String(n.type).startsWith('approval') ? storedText(n.title) : n.title || '';
   if (n.type==='handover' && title==='reapproved') return t('vf.accepted');
   if (n.type==='handover_dispute') return t('vf.receipt')+' · '+t('vf.dispute');
   if (n.type==='handover' && ['resend','reclaim'].includes(title)) return t('vf.'+title);
@@ -31,7 +33,7 @@ Views.notifications = async function (el) {
   const rowHtml = (n) => `<button class="ops-note ${n.readAt ? '' : 'is-unread'}" data-id="${esc(n.id)}">
     ${iconChip(notifIcon(n.type), n.readAt ? 'slate' : 'indigo')}
     <span><strong>${esc(notificationTitle(n))}</strong>
-      ${n.body ? `<span class="cell-sub">${esc(n.body)}</span>` : ''}
+      ${n.body ? `<span class="cell-sub">${esc(notificationBody(n))}</span>` : ''}
       <time class="cell-sub">${esc(deskTime(n.createdAt))}</time></span>
     ${n.link ? '<span class="ms">chevron_right</span>' : ''}
     </button>`;

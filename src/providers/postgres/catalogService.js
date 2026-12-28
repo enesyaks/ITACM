@@ -36,7 +36,7 @@ function normalizeLifecycleMonths(v) {
 }
 
 async function addCatalogEntry({ category, brand, model, lifecycleMonths }) {
-  if (!category || !brand || !model) throw HttpError.badRequest('category, brand and model are required');
+  if (!category || !brand || !model) throw HttpError.badRequest('category, brand and model are required', { code: 'required_first', fields: ['category', 'brand', 'model'] });
   const months = normalizeLifecycleMonths(lifecycleMonths);
   try {
     const { rows } = await query(
@@ -45,7 +45,7 @@ async function addCatalogEntry({ category, brand, model, lifecycleMonths }) {
     );
     return mapRows(rows)[0];
   } catch (err) {
-    if (err.code === '23505') throw HttpError.conflict(`${brand} ${model} already exists in ${category}`);
+    if (err.code === '23505') throw HttpError.conflict(`${brand} ${model} already exists in ${category}`, { code: 'name_exists', value: `${brand} ${model}` });
     throw err;
   }
 }

@@ -12,6 +12,7 @@
  */
 const { query, withTransaction } = require('./pool');
 const { HttpError } = require('../../utils/httpError');
+const { isFutureDay } = require('../../utils/purchaseDate');
 const { getSettings } = require('./settingsService');
 const { DEFAULT_LOCATIONS } = require('../../utils/defaults');
 
@@ -43,6 +44,7 @@ function resolveLocation(raw, knownLocations) {
       + (knownLocations.length > 8 ? ', …' : '');
     return {
       ok: false,
+      code: 'location_unknown', value: loc, list: hint,
       error: `unknown location "${loc}" — add it in Product Catalog → Locations, or use one of: ${hint}`,
     };
   }
@@ -59,11 +61,11 @@ function parseRow(r, knownLocations = []) {
     cpu: s(r.cpu), ram: s(r.ram), storage: s(r.storage), os: s(r.os),
     location: s(r.location), purchaseDate: s(r.purchaseDate),
   };
-  if (!data.serialNumber) return { ok: false, error: 'serialNumber is required' };
-  if (!data.brand || !data.model) return { ok: false, error: 'brand and model are required' };
+  if (!data.serialNumber) return { ok: false, error: 'serialNumber is required', code: 'required_first', fields: ['serialNumber'] };
+  if (!data.brand || !data.model) return { ok: false, error: 'brand and model are required', code: 'required_first', fields: ['brand', 'model'] };
   if (!data.category) data.category = 'Other';
   const canonical = CATEGORIES.find((c) => c.toLowerCase() === data.category.toLowerCase());
-  if (!canonical) return { ok: false, error: `unknown category "${data.category}" — use one of: ${CATEGORIES.join(', ')}` };
+  if (!canonical) return { ok: false, error: `unknown category "${data.category}" — use one of: ${CATEGORIES.join(', ')}`, code: 'category_unknown', value: data.category, list: CATEGORIES.join(', ') };
   data.category = canonical;
   // Always returns a result object — a bare `null` here would make the
   // `.error` reads below throw on every row that has no IMEI (most of them).
@@ -71,35 +73,36 @@ function parseRow(r, knownLocations = []) {
     if (!raw) return { value: null };
     const digits = raw.replace(/[\s\-]/g, '');
     if (!/^\d{14,16}$/.test(digits)) {
-      return { error: `invalid ${label} "${raw}" — use 14–16 digits` };
+      return { error: `invalid ${label} "${raw}" — use 14–16 digits`, code: 'imei_format', value: raw };
     }
     return { value: digits };
   };
   const i1 = parseImei(data.imei, 'IMEI');
-  if (i1.error) return { ok: false, error: i1.error };
+  if (i1.error) return { ok: false, ...i1 };
   data.imei = i1.value;
   const i2 = parseImei(data.imei2, 'IMEI 2');
-  if (i2.error) return { ok: false, error: i2.error };
+  if (i2.error) return { ok: false, ...i2 };
   data.imei2 = i2.value;
   if (data.imei && data.imei2 && data.imei === data.imei2) {
-    return { ok: false, error: 'IMEI and IMEI 2 must be different' };
+    return { ok: false, error: 'IMEI and IMEI 2 must be different', code: 'imei_same' };
   }
   const loc = resolveLocation(data.location, knownLocations);
   if (!loc.ok) return loc;
   data.location = loc.location || '';
-  if (data.employeeName && !data.employeeEmail) return { ok: false, error: 'employeeEmail is required when employeeName is set (it is the dedupe key)' };
-  if (data.employeeEmail && !EMAIL_RE.test(data.employeeEmail)) return { ok: false, error: `invalid email "${data.employeeEmail}"` };
+  if (data.employeeName && !data.employeeEmail) return { ok: false, error: 'employeeEmail is required when employeeName is set (it is the dedupe key)', code: 'row_email_missing' };
+  if (data.employeeEmail && !EMAIL_RE.test(data.employeeEmail)) return { ok: false, error: `invalid email "${data.employeeEmail}"`, code: 'email_invalid', value: data.employeeEmail };
   if (data.purchaseDate) {
     const d = new Date(data.purchaseDate);
-    if (Number.isNaN(d.getTime())) return { ok: false, error: `unparseable purchaseDate "${data.purchaseDate}" — use YYYY-MM-DD` };
+    if (Number.isNaN(d.getTime())) return { ok: false, error: `unparseable purchaseDate "${data.purchaseDate}" — use YYYY-MM-DD`, code: 'date_invalid', value: data.purchaseDate };
+    if (isFutureDay(d)) return { ok: false, error: `purchaseDate "${data.purchaseDate}" is in the future`, code: 'date_future', value: data.purchaseDate };
     data.purchaseDate = d;
   } else data.purchaseDate = null;
   return { ok: true, data };
 }
 
 async function analyse(rows) {
-  if (!Array.isArray(rows) || !rows.length) throw HttpError.badRequest('rows must be a non-empty array');
-  if (rows.length > MAX_ROWS) throw HttpError.badRequest(`Too many rows — max ${MAX_ROWS} per import`);
+  if (!Array.isArray(rows) || !rows.length) throw HttpError.badRequest('rows must be a non-empty array', { code: 'import_empty' });
+  if (rows.length > MAX_ROWS) throw HttpError.badRequest(`Too many rows — max ${MAX_ROWS} per import`, { code: 'import_many', max: MAX_ROWS });
 
   const knownLocations = await loadKnownLocations();
   const errors = [];
@@ -110,17 +113,17 @@ async function analyse(rows) {
   rows.forEach((raw, i) => {
     const rowNo = i + 2; // +1 for header, +1 for 1-based
     const p = parseRow(raw || {}, knownLocations);
-    if (!p.ok) return errors.push({ row: rowNo, error: p.error });
+    if (!p.ok) { const { ok, ...why } = p; return errors.push({ row: rowNo, ...why }); }
     const snKey = String(p.data.serialNumber || '').trim().toLowerCase();
-    if (seenSerials.has(snKey)) return errors.push({ row: rowNo, error: `duplicate serialNumber "${p.data.serialNumber}" in the file` });
+    if (seenSerials.has(snKey)) return errors.push({ row: rowNo, error: `duplicate serialNumber "${p.data.serialNumber}" in the file`, code: 'file_duplicate', field: 'serialNumber', value: p.data.serialNumber });
     if (p.data.assetTag && seenTags.has(p.data.assetTag)) {
-      return errors.push({ row: rowNo, error: `duplicate assetTag "${p.data.assetTag}" in the file` });
+      return errors.push({ row: rowNo, error: `duplicate assetTag "${p.data.assetTag}" in the file`, code: 'file_duplicate', field: 'assetTag', value: p.data.assetTag });
     }
     // IMEI is uniquely indexed across both columns, so a repeat inside the file
     // would abort the whole commit transaction with a raw constraint error.
     const rowImeis = [p.data.imei, p.data.imei2].filter(Boolean);
     const dupImei = rowImeis.find((v) => seenImeis.has(v));
-    if (dupImei) return errors.push({ row: rowNo, error: `duplicate IMEI "${dupImei}" in the file` });
+    if (dupImei) return errors.push({ row: rowNo, error: `duplicate IMEI "${dupImei}" in the file`, code: 'file_duplicate', field: 'imei', value: dupImei });
 
     seenSerials.add(snKey);
     if (p.data.assetTag) seenTags.add(p.data.assetTag);
@@ -136,7 +139,7 @@ async function analyse(rows) {
     const taken = new Set(hit.map((h) => h.asset_tag));
     for (let i = valid.length - 1; i >= 0; i--) {
       if (valid[i].assetTag && taken.has(valid[i].assetTag)) {
-        errors.push({ row: valid[i].rowNo, error: `assetTag "${valid[i].assetTag}" already exists in the system` });
+        errors.push({ row: valid[i].rowNo, error: `assetTag "${valid[i].assetTag}" already exists in the system`, code: 'system_duplicate', field: 'assetTag', value: valid[i].assetTag });
         valid.splice(i, 1);
       }
     }
@@ -155,6 +158,7 @@ async function analyse(rows) {
           errors.push({
             row: valid[i].rowNo,
             error: `serialNumber "${valid[i].serialNumber}" already exists in the system`,
+            code: 'system_duplicate', field: 'serialNumber', value: valid[i].serialNumber,
           });
           valid.splice(i, 1);
         }
@@ -178,7 +182,7 @@ async function analyse(rows) {
     for (let i = valid.length - 1; i >= 0; i--) {
       const hit = [valid[i].imei, valid[i].imei2].filter(Boolean).find((v) => takenImei.has(v));
       if (hit) {
-        errors.push({ row: valid[i].rowNo, error: `IMEI "${hit}" already exists in the system` });
+        errors.push({ row: valid[i].rowNo, error: `IMEI "${hit}" already exists in the system`, code: 'system_duplicate', field: 'imei', value: hit });
         valid.splice(i, 1);
       }
     }
@@ -237,7 +241,7 @@ async function analyse(rows) {
 async function importInventory(rows, { dryRun = false, transaction = withTransaction } = {}, itUser) {
   const { valid, errors, plan, preview, existingByEmail } = await analyse(rows);
   if (dryRun) return { dryRun: true, ...plan, errors, preview };
-  if (!valid.length) throw HttpError.badRequest('No valid rows to import — fix the errors and retry');
+  if (!valid.length) throw HttpError.badRequest('No valid rows to import — fix the errors and retry', { code: 'import_none_valid' });
 
   const by = [itUser.uid, itUser.username || itUser.email];
 
