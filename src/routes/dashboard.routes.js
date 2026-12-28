@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const { authenticate, requirePermission, requireRole } = require('../middleware/auth');
 const { asyncHandler } = require('../utils/asyncHandler');
+const { HttpError } = require('../utils/httpError');
 const { dashboardService } = require('../services');
 
 /** GET /api/dashboard/stats — metric cards, low-stock + license alerts, recent activity. */
@@ -95,7 +96,7 @@ router.get(
   '/purchases',
   ...purchaseAccess,
   asyncHandler(async (req, res) => {
-    res.json({ success: true, data: await procurement.list() });
+    res.json({ success: true, data: await procurement.list(req.user) });
   })
 );
 router.post(
@@ -114,6 +115,19 @@ router.post(
     res.json({ success: true, data: await procurement.change(req.body || {}, req.user) });
   })
 );
+
+// Budgets sit with purchasing. An unrestricted Admin may set them without buying,
+// and a manager with a shared department reads that one, so both are checked inside.
+const budgetAccess = require('../providers/postgres/renewalAccess');
+router.get('/budgets', authenticate, asyncHandler(async (req, res) => {
+  const { report } = require('../providers/postgres/renewalReport');
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ success: true, data: await report(req.user, Number(req.query.year), await budgetAccess.budgetScope(req.user)) });
+}));
+router.post('/budgets', authenticate, asyncHandler(async (req, res) => {
+  if (!(await budgetAccess.writesBudgets(req.user))) throw HttpError.forbidden('Budget access required');
+  res.json({ success: true, data: await procurement.change({ ...req.body, action: 'budget' }, req.user) });
+}));
 
 router.get('/security', authenticate, requirePermission('security','read'), asyncHandler(async (req,res)=>{
   res.set('Cache-Control','private, no-store');

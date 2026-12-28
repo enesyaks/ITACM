@@ -4,6 +4,7 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { approvalService, settingsService } = require('../services');
 const { query } = require('../providers/postgres/pool');
 
+const { addToApprovals } = require('../providers/postgres/purchaseBalance');
 const { loanApprovals } = require('../providers/postgres/lifecycle');
 router.use(authenticate);
 
@@ -61,11 +62,12 @@ router.get('/pending', asyncHandler(async (req, res) => {
         ? a.stepState.some(e => e.status === 'pending' && e.employeeId === emp.id)
         : a.approverEmployeeId === emp.id);
     }
+    await addToApprovals(data, req.user, emp && emp.id);
     data.unshift(...await loanApprovals(req.user, false));
     return res.json({ success: true, data });
   }
   const emp = await currentEmployee(req);
-  res.json({ success: true, data: emp ? await approvalService.listPending(emp.id) : [] });
+  res.json({ success: true, data: emp ? await addToApprovals(await approvalService.listPending(emp.id), req.user, emp.id) : [] });
 }));
 
 /** GET /api/approvals/mine — requests the signed-in user has raised. */
@@ -88,6 +90,7 @@ router.post('/:id/decide', asyncHandler(async (req, res) => {
     deciderEmployeeId: emp && emp.id,
     isAdmin: isAdmin(req),
   });
+  await addToApprovals([data], req.user, emp && emp.id);
   res.json({ success: true, data });
 }));
 

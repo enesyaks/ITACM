@@ -93,7 +93,29 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
     await run('UPDATE employees SET department = $2 WHERE department = $1', [clean, target]);
   }
 
+  if (destId) await movePurchases(run, clean, target);
   await run('DELETE FROM departments WHERE id = $1', [deptId]);
+}
+
+/**
+ * Budgets and purchases keep the department as text, so they move by name. Two
+ * budgets for the same year and currency are added together, as their purchases
+ * are; the audit log keeps the amounts that were merged.
+ */
+async function movePurchases(run, from, to) {
+  const { rows: budgets } = await run(
+    'DELETE FROM purchase_budgets WHERE department = $1 RETURNING fiscal_year, currency, amount', [from]);
+  for (const b of budgets) {
+    await run(
+      `INSERT INTO purchase_budgets(department, fiscal_year, currency, amount) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (department, fiscal_year, currency) DO UPDATE SET amount = purchase_budgets.amount + EXCLUDED.amount`,
+      [to, b.fiscal_year, b.currency, b.amount]);
+  }
+  const { rowCount: purchases } = await run('UPDATE purchase_drafts SET department = $2 WHERE department = $1', [from, to]);
+  if (budgets.length || purchases) {
+    await run("INSERT INTO system_audit_log(action, summary, meta) VALUES ('budget.merge', $1, $2)",
+      [`${from} → ${to}`, JSON.stringify({ from, to, budgets, purchases })]);
+  }
 }
 
 async function setDepartmentManager(departmentId, employeeId) {

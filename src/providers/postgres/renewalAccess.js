@@ -38,6 +38,18 @@ async function requireAccess(u, write = true) {
   }
   throw HttpError.forbidden('Budget access required');
 }
+const buys = async (u) => {
+  const { checkPermission } = require('./permissionService');
+  return (await checkPermission(u, 'procurement', 'manage')) && (await checkPermission(u, 'dashboard', 'read'));
+};
+const moduleOn = async () =>
+  (await query('SELECT 1 FROM app_settings WHERE id=1 AND renewals_enabled')).rowCount > 0;
+/** Purchasing sets budgets. An unrestricted Admin does too, without gaining purchasing. */
+const writesBudgets = async (u) => (await buys(u)) || (manages(u) && (await moduleOn()));
+const readsAllBudgets = writesBudgets;
+/** Departments whose budget this user may read; null = all of them. */
+const budgetScope = async (u) => ((await readsAllBudgets(u)) ? null : requireAccess(u, false));
+
 async function settings(u) {
   await requireAccess(u);
   const managers = (await query(managerSql + ' AND u.id<>$1 ORDER BY e.full_name', [u.uid])).rows;
@@ -72,4 +84,4 @@ async function grant(u, { user, department, enabled }) {
     ]);
   });
 }
-module.exports = { manages, scope, requireAccess, settings, grant };
+module.exports = { manages, scope, requireAccess, writesBudgets, readsAllBudgets, budgetScope, settings, grant };

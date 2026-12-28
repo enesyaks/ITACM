@@ -73,14 +73,18 @@ function depreciationFor(
 function lifecycleProgress(purchaseDate, months, now = Date.now()) {
   const start = purchaseDate ? new Date(purchaseDate).getTime() : NaN;
   if (!Number.isFinite(start) || !(months > 0)) {
-    return { months, eol: null, pct: null, overdue: false, excluded: !(months > 0) };
+    return { months, eol: null, pct: null, overdue: false, due: false, monthsLeft: null, excluded: !(months > 0) };
   }
   const duration = months * MS_PER_MONTH;
   const end = start + duration;
+  const pct = Math.max(0, Math.floor(100 * (now - start) / duration));
   return {
     months, eol: new Date(end).toISOString(),
-    pct: Math.max(0, Math.floor(100 * (now - start) / duration)),
+    pct,
     overdue: now >= end,
+    // "Due for renewal" on every screen: past its life or in the last tenth of it.
+    due: now >= end || pct >= 90,
+    monthsLeft: Math.floor((end - now) / MS_PER_MONTH),
   };
 }
 

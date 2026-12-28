@@ -200,6 +200,8 @@ function mapAssetRow(row, lifecycles) {
     salvage: a.salvageValue,
   }, lifecycles);
   a.lifecycle = lifecycleProgress(a.purchaseDate, dep.lifeMonths);
+  a.renewal = a.renewal || null;
+  a.renewalDue = a.lifecycle.due && !['Sold', 'Scrap'].includes(a.status) && a.renewal?.state !== 'replaced';
   a.bookValue = dep.bookValue;
   a.depreciated = dep.depreciated;
   a.depreciationPct = dep.depreciationPct;
@@ -257,7 +259,8 @@ const ASSET_SELECT = `SELECT a.*,
   p.location AS parent_location,
   cm.lifecycle_months AS model_lifecycle_months,
   COALESCE(lic.related_licenses, '[]'::json) AS related_licenses_json,
-  COALESCE(par.parents_json, '[]'::json) AS parents_json
+  COALESCE(par.parents_json, '[]'::json) AS parents_json,
+  rn.renewal
  FROM assets a
  LEFT JOIN companies co ON co.id = a.company_id
  LEFT JOIN assets p ON p.id = a.parent_asset_id
@@ -285,7 +288,8 @@ const ASSET_SELECT = `SELECT a.*,
    FROM asset_parent_links apl
    JOIN assets pp ON pp.id = apl.parent_asset_id
    WHERE apl.child_asset_id = a.id
- ) par ON true`;
+ ) par ON true
+ ${require('./purchaseRenewals').MARKER}`;
 
 function sanitize(body, { partial = false } = {}) {
   const {
