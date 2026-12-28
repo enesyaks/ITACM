@@ -326,3 +326,88 @@ test('a mail failure is explained first, the technical cause follows', () => {
 test('approving a change asks first', () => {
   assert.match(read('js/views/changes.js'), /'#ch-approve', ov\)\?\.addEventListener\('click', async \(\) => \{[\s\S]*?await confirmAction\('change'[\s\S]*?run: \(\) => decide\('approve'\)/);
 });
+
+test('025: an approval shows the currency of the request, and none when the request has none', () => {
+  const { ctx, run } = page();
+  ctx.AppConfig = { currency: 'TRY' };
+  ctx.t = (key) => text(key, 'tr');
+  run(read('js/money.js'));
+  const cases = [
+    [{ amount: 1000.5, snapshot: { currency: 'USD', total: 1000.5 } }, 'USD', /\$1\.000,5/],
+    [{ amount: 1000.5, snapshot: { currency: 'EUR', total: 1000.5 } }, 'EUR', /€1\.000,5/],
+    [{ amount: 1000.5, snapshot: { currency: 'TRY', total: 1000.5 } }, 'TRY', /₺1\.000,5/],
+    [{ amount: 20, currency: 'EUR' }, 'EUR', /€20/],
+  ];
+  for (const [payload, code, value] of cases) {
+    ctx.payload = payload;
+    const [label, shown] = run('requestAmount(payload)');
+    assert.equal(label, `Tahmini tutar (${code})`);
+    assert.match(shown, value);
+  }
+  for (const lang of LANGS) {
+    ctx.t = (key) => text(key, lang);
+    ctx.payload = { amount: 1000.5 };
+    const [label, shown] = run('requestAmount(payload)');
+    assert.doesNotMatch(label + shown, /[₺$€()（）]|TRY/, lang);
+    assert.ok(label.trim() && /\d/.test(shown), lang);
+  }
+  ctx.payload = { ticketId: 1, amount: null };
+  assert.equal(run('requestAmount(payload)'), null);
+  assert.equal(run('requestAmount(undefined)'), null);
+  for (const file of ['tickets', 'approvals', 'my-tickets']) {
+    const code = read(`js/views/${file}.js`);
+    assert.match(code, /requestAmount\(/, file);
+    assert.doesNotMatch(code, /'TRY'/, file);
+  }
+});
+
+test('025: work that cannot be undone on the server does not lock the reader in', async () => {
+  let left = 0;
+  const q = ask('zimDrop', { name: 'a.pdf', leave: { label: 'Leave', run: () => { left += 1; } }, run: async () => { throw refused('Server is away', 500); } });
+  const leave = q.part('[data-cfm-leave]');
+  assert.match(q.win.innerHTML, /data-cfm-leave hidden/);
+  await q.ok();
+  assert.equal(leave.hidden, false);
+  assert.equal(q.win.isConnected, true);
+  leave.listeners.click();
+  await new Promise(setImmediate);
+  assert.equal(left, 1);
+  assert.equal(q.win.isConnected, false);
+  assert.deepEqual(q.answers, [false]);
+});
+
+test('025: every question that can turn out outdated reads its screen again', () => {
+  // These two keep a form open underneath; what was typed there must survive.
+  const form = ['pastStart', 'sameName'];
+  for (const file of scripts().filter((f) => !/ui\.js$|i18n/.test(f))) {
+    const code = read(file);
+    for (const m of code.matchAll(/confirmAction\(/g)) {
+      let i = m.index + m[0].length;
+      for (let depth = 1; depth; i += 1) depth += { '(': 1, ')': -1 }[code[i]] || 0;
+      const call = code.slice(m.index, i);
+      if (!/\brun\b/.test(call) || form.some((id) => call.includes(`'${id}'`))) continue;
+      assert.match(call, /refresh|\.\.\.opts/, `${file}: ${call.slice(0, 80)}`);
+    }
+  }
+});
+
+test('025: windows name a role in the reader\'s language', () => {
+  const users = read('js/views/users.js');
+  assert.match(users, /sub: \[email, roleLabel\(role\)\]/);
+  assert.doesNotMatch(users, /sub: \[email, role\]/);
+  assert.match(users, /roleLabel\(from\)\} → \$\{roleLabel\(to\)/);
+  assert.match(read('js/views/entra.js'), /\[p\.match\?\.label, roleLabel\(p\.match\?\.role\)\]/);
+  for (const key of ['t', '1', 'u', 'ok']) for (const lang of LANGS) assert.doesNotMatch(text(`cf.ownerOff.${key}`, lang), /Owner/, lang);
+});
+
+test('025: reading the screen again starts once the outdated window is gone', async () => {
+  const q = ask('sell', { name: 'Laptop', run: async () => { throw refused('Sold', 409); } });
+  q.ctx.options.refresh = () => { q.left = q.modals.children.length; };
+  q.run("confirmAction('sell', options)");
+  const win = q.modals.lastElementChild;
+  await win.parts['[data-cfm-ok]'].listeners.click();
+  const before = q.modals.children.length;
+  q.run('closeModal()');
+  await new Promise(setImmediate);
+  assert.equal(q.left, before - 1);
+});

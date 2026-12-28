@@ -113,6 +113,7 @@ Views.automation=async function(el){
     }).join('');
     get('[data-history]').innerHTML=data.history.map(r=>`<p><b>${esc(r.label)}</b> · ${r.ruleName?esc(r.ruleName):tr(r.kind)} · ${esc(fmtDateTime(r.createdAt))}</p>`).join('')||esc(t('common.noResults'));
   }
+  const readJobs=async()=>{data.jobs=(await api(url)).jobs;paint();};
   get('[data-jobs]').onclick=async e=>{
     const btn=e.target.closest('[data-retry]');
     if(!btn||btn.disabled)return;
@@ -120,11 +121,10 @@ Views.automation=async function(el){
     btn.disabled=true;
     try{
       const result=await confirmAction('retryJob',{name:job.title,sub:[t('ops.action.'+job.action),fmtDateTime(job.createdAt)],show:[job.action==='email'?1:2],
-        errorText:err=>t(err.message),run:()=>api(url+'/retry/'+job.id,{method:'POST',body:{}})});
+        errorText:err=>t(err.message),refresh:()=>readJobs().catch(err=>toast(t(err.message),'error')),run:()=>api(url+'/retry/'+job.id,{method:'POST',body:{}})});
       if(!result)return;
       if(result.state==='failed')toast(t('live.failed'),'error');
-      data.jobs=(await api(url)).jobs;
-      paint();
+      await readJobs();
     }catch(err){toast(t(err.message),'error');}
     finally{btn.disabled=false;}
   };
@@ -146,7 +146,7 @@ Views.automation=async function(el){
     try{
       if(mode==='save'){await api(url,{method:'PUT',body});toast(t('ops.saved'),'success');}
       if(mode==='run'){
-        const r=await confirmAction('rules',{run:()=>api(url+'/run',{method:'POST',body}),
+        const r=await confirmAction('rules',{refresh:()=>execute('preview'),run:()=>api(url+'/run',{method:'POST',body}),
           rows:data.pending.map(p=>[p.ruleName||t('ops.'+p.kind),p.total+' · '+t('ops.action.'+(data.config.actions[p.kind]||data.config.rules.find(x=>x.id===p.kind)?.action))])});
         if(!r)return;
         toast(t('nav.notifications')+' · '+r.notifications,'success');

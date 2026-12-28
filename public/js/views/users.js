@@ -115,8 +115,8 @@ Views.users = async function (el) {
           <td>
             <select class="ops-select" data-role="${esc(u.uid)}"
               ${roleLocked ? 'disabled title="Only an Owner can change Owner/Admin roles"' : ''}>
-              ${roleOptionsFor(u).includes(u.role) ? '' : `<option selected disabled>${esc(u.role || '—')}</option>`}
-              ${roleOptionsFor(u).map((r) => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+              ${roleOptionsFor(u).includes(u.role) ? '' : `<option selected disabled value="${esc(u.role || '')}">${esc(roleLabel(u.role) || '—')}</option>`}
+              ${roleOptionsFor(u).map((r) => `<option value="${r}" ${u.role === r ? 'selected' : ''}>${esc(roleLabel(r))}</option>`).join('')}
             </select>
           </td>
           <td>
@@ -1077,7 +1077,7 @@ Views.users = async function (el) {
         { name: 'username', label: t('usr.nu.name') },
         { name: 'email', label: t('usr.nu.email'), type: 'email' },
         { name: 'password', label: t('usr.nu.pass'), type: 'password' },
-        { name: 'role', label: t('usr.nu.role') + ' *', type: 'select', value: 'Helpdesk', options: roleOptions },
+        { name: 'role', label: t('usr.nu.role') + ' *', type: 'select', value: 'Helpdesk', options: roleOptions.map((r) => ({ value: r, label: roleLabel(r) })) },
         {
           name: 'permissionGroupId',
           label: t('usr.nu.group'),
@@ -1133,7 +1133,7 @@ Views.users = async function (el) {
         required: true,
         options: candidates.map((c) => ({
           value: c.uid,
-          label: `${c.username || c.email} (${c.email}) — ${c.role}${c.mfaEnabled ? '' : ' — ' + t('usr.ot.mfaReq')}`,
+          label: `${c.username || c.email} (${c.email}) — ${roleLabel(c.role)}${c.mfaEnabled ? '' : ' — ' + t('usr.ot.mfaReq')}`,
         })),
       });
       fields.push({ name: 'code', label: t('usr.ot.mfa') + ' *', required: true });
@@ -1191,7 +1191,7 @@ Views.users = async function (el) {
     if (asks) {
       const { name, email } = accountOf(s);
       const done = await confirmAction(mine ? 'roleMe' : 'ownerOff', {
-        name, sub: mine ? `${from} → ${to}` : email, vars: { to }, refresh: () => Views.users(el), run: save,
+        name, sub: mine ? `${roleLabel(from)} → ${roleLabel(to)}` : email, vars: { to: roleLabel(to), owner: roleLabel('Owner') }, refresh: () => Views.users(el), run: save,
       });
       if (!done) { s.value = from; return; }
     }
@@ -1262,7 +1262,7 @@ Views.users = async function (el) {
     try {
       if (next === 'Disabled') {
         const { name, email, role } = accountOf(b);
-        if (!await confirmAction('block', { name, sub: [email, role], refresh: () => Views.users(el), run: save })) return;
+        if (!await confirmAction('block', { name, sub: [email, roleLabel(role)], refresh: () => Views.users(el), run: save })) return;
       } else await save();
       toast(t(next === 'Disabled' ? 'usr.disabledToast' : 'usr.enabledToast'), 'success');
       Views.users(el);
@@ -1270,7 +1270,7 @@ Views.users = async function (el) {
   }));
   const askAccount = (id, b, path, done) => {
     const { name, email, role } = accountOf(b);
-    return confirmAction(id, { name, sub: [email, role], refresh: () => Views.users(el), run: () => api(path, { method: 'DELETE' }) })
+    return confirmAction(id, { name, sub: [email, roleLabel(role)], refresh: () => Views.users(el), run: () => api(path, { method: 'DELETE' }) })
       .then((yes) => { if (yes) { toast(t(done), 'success'); Views.users(el); } });
   };
   el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click',

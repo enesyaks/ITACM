@@ -43,7 +43,7 @@ function openSaleForm(x,info,done){
           const r=saleMode==='direct'?await confirmAction('sell',{
             name:[x.assetTag,[x.brand,x.model].filter(Boolean).join(' ')].filter(Boolean).join(' · '),sub:x.currentEmployeeName,
             rows:[[t('hw.saleBuyer'),sale.buyer],[t('hw.salePrice'),fmtMoney(price,currency)],[t('hw.saleDate'),fmtDate(sale.date)]],
-            show:info.status==='Assigned'?[1,2]:[1],run:send,
+            show:info.status==='Assigned'?[1,2]:[1],refresh:()=>{closeModal();done();},run:send,
           }):await send();
           if(!r)return;
           closeModal();toast(t(r.pendingApproval?'hw.soldPending':'hw.soldOk'),'success');done();

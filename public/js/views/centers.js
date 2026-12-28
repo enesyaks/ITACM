@@ -231,7 +231,7 @@ function security20(root,d){
       onMount:o=>o.querySelectorAll('[data-group]').forEach(b=>b.onchange=async()=>{
         b.disabled=true;
         const enabled=b.checked,g=p.groups.find(x=>String(x.id)===b.dataset.group);
-        if(await confirmAction(enabled?'mfaOn':'mfaOff',{name:g.name,run:()=>api('/dashboard/policy',{method:'POST',body:{action:'group',id:g.id,enabled}})}))toast(t('common.save')+' ✓','success');
+        if(await confirmAction(enabled?'mfaOn':'mfaOff',{name:g.name,refresh:()=>{closeModal();panel.querySelector('[data-policy]').click();},run:()=>api('/dashboard/policy',{method:'POST',body:{action:'group',id:g.id,enabled}})}))toast(t('common.save')+' ✓','success');
         else b.checked=!enabled;
         b.disabled=false;
       }),onSubmit:v=>api('/dashboard/policy',{method:'POST',body:{action:'trusted',networks:v.networks.split(/\s+/).filter(Boolean)}})});

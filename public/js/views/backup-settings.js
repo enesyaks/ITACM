@@ -106,7 +106,7 @@ async function mountBackupSettings(host){
     if(!ask)feedback(kind==='save'?t('storage.saving'):label('running'));
     try{
       if(!ask)await send();
-      else if(!await confirmAction(ask[0],{name:t('cf.backup.n'),errorText:message,run:send,...ask[1]}))return;
+      else if(!await confirmAction(ask[0],{name:t('cf.backup.n'),errorText:message,refresh:()=>Views.storage(document.querySelector('#view')),run:send,...ask[1]}))return;
       if(!host.isConnected)return;
       if(kind==='test')feedback(label('tested'));
       if(kind==='run'){cfg.running=true;feedback('');setTimeout(poll,2000);}

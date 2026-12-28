@@ -903,7 +903,7 @@ async function showEmployeeDetail(emp, stacked = false) {
       $('#emp-invite', overlay)?.addEventListener('click', event => sendFirstLoginInvite(emp.inviteOnboardingId, event.currentTarget));
       const gaBtn = $('#emp-grant-access', overlay);
       if (gaBtn) gaBtn.addEventListener('click', async () => {
-        const r = await confirmAction('grant', { name: emp.fullName, sub: emp.email,
+        const r = await confirmAction('grant', { name: emp.fullName, sub: emp.email, refresh: () => showEmployeeDetail(emp),
           run: () => api(`/employees/${encodeURIComponent(emp.id)}/grant-access`, { method: 'POST' }) });
         if (r && !reportPortalGrantResult(r)) showEmployeeDetail(emp);
       });

@@ -179,7 +179,7 @@ Views.approvals = async function (el, params = {}) {
      approver(s), and the full decision trail — plus quick approve/reject when it's
      still pending and routed to me. */
   function openDetail(r, { mine = false } = {}) {
-    const amount = r.payload && r.payload.amount;
+    const amount = requestAmount(r.payload);
     const pendingNow = r.status === 'pending';
     const canApprove = pendingNow && !mine && r.canDecide !== false;
     const canWithdraw = pendingNow && mine && r.type !== 'loan_extension';
@@ -203,7 +203,7 @@ Views.approvals = async function (el, params = {}) {
             field(t('lc.newDate'),esc(r.payload.requested))+
             field(t('live.reason'),esc(r.payload.reason || '—')) : ''}
           ${r.type==='asset_sale' ? ['buyer','price','date','note'].map(k=>r.payload?.sale?.[k]?field(t('hw.sale'+k[0].toUpperCase()+k.slice(1)),esc(r.payload.sale[k])):'').join(''):''}
-          ${amount != null ? field(T('Amount', 'Tutar'), `<strong>${esc(fmtMoney(amount, r.payload.currency || 'TRY'))}</strong>`) : ''}
+          ${amount ? field(amount[0], `<strong>${esc(amount[1])}</strong>`) : ''}
           ${field(T('Opened', 'Açılış'), `<span class="cell-sub">${esc(when(r.createdAt))}</span>`)}
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}

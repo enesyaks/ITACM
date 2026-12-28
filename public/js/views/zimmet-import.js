@@ -253,10 +253,10 @@ Views.zimmetImport = async function (el) {
     updateWarn();
     bindAssignCells(updateWarn);
 
+    const clear = () => { files = []; batch = null; renderUpload(); };
     const startOver = async () => {
-      const clear = () => { files = []; batch = null; renderUpload(); };
       if (await confirmAction('zimDrop', { name: t('cf.zimDrop.n').replace('{n}', batch.items.length), sub: (batch.sourceFiles || []).map((f) => f.name || f).join(', '),
-        refresh: clear, run: () => api(`/import/zimmet/batches/${batch.id}`, { method: 'DELETE' }) })) clear();
+        refresh: clear, leave: { label: t('cf.zimDrop.leave'), run: clear }, run: () => api(`/import/zimmet/batches/${batch.id}`, { method: 'DELETE' }) })) clear();
     };
     $('#zim-back', el).addEventListener('click', startOver);
     $('#zim-discard', el).addEventListener('click', startOver);
@@ -283,15 +283,17 @@ Views.zimmetImport = async function (el) {
       try {
         // Committing closes the batch for good, so an accidental click must not
         // silently throw away the forms still waiting for a name.
-        const r = n ? await confirmAction('zimSave', { name: t('cf.zimSave.n').replace('{m}', m).replace('{n}', n), vars: { m }, show: m ? [1, 2] : [2], run: send })
+        const r = n ? await confirmAction('zimSave', { name: t('cf.zimSave.n').replace('{m}', m).replace('{n}', n), vars: { m }, show: m ? [1, 2] : [2], refresh: clear, run: send })
           : await send();
         if (!r) { unlock(); return; }
         toast(t('zim.result').replace('{a}', r.attached).replace('{s}', r.skipped), r.failed ? 'error' : 'success');
         if (r.failed) toast(t('zim.commitFailed').replace('{n}', r.failed), 'error');
-        files = []; batch = null; renderUpload();
+        clear();
       } catch (err) {
         toast(err.message, 'error');
-        unlock();
+        // Saved or discarded elsewhere: there is nothing left to review here.
+        if (err.status === 404 || err.status === 409) clear();
+        else unlock();
       }
     };
     commit.addEventListener('click', runCommit);

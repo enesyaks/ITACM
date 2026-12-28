@@ -32,10 +32,10 @@ Views.security=async function(el){
     const badge=(x,warn)=>`<span class="sec-tag ${warn?'warn':''}">${text(x)}</span>`;
     const identity=cell(text(r.username||r.email||r.ip),text(r.username?r.email:r.email?r.ip:'IP'));
     let content;
-    if(tab==='sessions')content=identity+cell(text(r.ip),text(r.role))+cell(date(r.at),t('lic.colExpires')+' · '+date(r.expires));
+    if(tab==='sessions')content=identity+cell(text(r.ip),text(roleLabel(r.role)))+cell(date(r.at),t('lic.colExpires')+' · '+date(r.expires));
     if(tab==='failures')content=identity+cell(text(reasons[r.reason]||r.reason),text(r.method))+cell(date(r.at),'');
     if(tab==='signals')content=identity+cell(text(reasons[r.kind]),date(r.at))+badge(r.hits+' '+(r.kind==='parallel'?'IP':r.kind==='spread'?t('v120.accounts'):t('live.attempts')),true);
-    if(tab==='mfa')content=identity+cell(text(r.role),text(r.locked?reasons.locked:r.status))+badge(r.enabled?t('v120.mfa.on'):t('v120.mfa.off'),!r.enabled);
+    if(tab==='mfa')content=identity+cell(text(roleLabel(r.role)),text(r.locked?reasons.locked:r.status))+badge(r.enabled?t('v120.mfa.on'):t('v120.mfa.off'),!r.enabled);
     return `<div class="sec-row">${content}${manage20(r,tab)}${r.agent?`<details><summary>${t('v120.browser.details')}</summary>${text(r.agent)}</details>`:''}</div>`;
   }
   async function load(){

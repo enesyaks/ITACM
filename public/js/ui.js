@@ -1038,11 +1038,12 @@ const UNDO_ICONS = { plain: 'check_circle', caution: 'undo', final: 'lock' };
  * {x} in the texts, `show` picks bullets (1-based), `undo` swaps the last line. `reason: { max }` asks why,
  * `select: { label, options }` offers a choice; both reach `run`. `receipt` keeps
  * the button off until the box is ticked. `refresh` runs once a window that turned
- * out to show something outdated is closed. Without `run` it only informs.
+ * out to show something outdated is closed. `leave: { label, run }` adds a way out
+ * once the work has failed. Without `run` it only informs.
  */
 function confirmAction(id, {
   name, sub, icon, rows = [], vars = {}, show, undo, reason, select, receipt = false,
-  errorText = approvalErrorText, refresh, run,
+  errorText = approvalErrorText, refresh, leave, run,
 } = {}) {
   const [kind, defaultIcon, busyWord, bullets, defaultUndo, extra = {}] = CONFIRMS[id];
   const undoKey = defaultUndo === null ? null : undo || defaultUndo || `cf.${id}.u`;
@@ -1065,7 +1066,8 @@ function confirmAction(id, {
         closed = true;
         if (working || finished) return;
         resolve(false);
-        if (stale && refresh) refresh();
+        // This runs just before the window is taken away; `refresh` may close the one below.
+        if (stale && refresh) Promise.resolve().then(refresh);
       },
       body: `<div class="cfm" data-kind="${kind}">
         ${name ? `<div class="cfm-record">${mark(icon || defaultIcon)}<div><strong>${esc(name)}</strong>${about ? `<small>${esc(about)}</small>` : ''}</div></div>` : ''}
@@ -1076,6 +1078,7 @@ function confirmAction(id, {
         ${receipt ? `<label class="cfm-check"><input type="checkbox" data-cfm-receipt><span>${esc(t('lc.confirm'))}</span></label>` : ''}
         ${undoKey === null ? '' : `<div class="cfm-undo">${mark(extra.undoIcon || UNDO_ICONS[kind])}<span>${esc(say(undoKey))}</span></div>`}
         <div class="cfm-error" role="alert" hidden></div>
+        ${leave ? `<button type="button" class="btn btn-outline" data-cfm-leave hidden>${esc(leave.label)}</button>` : ''}
       </div>`,
       foot: run ? `<button type="button" class="btn btn-outline" data-close>${esc(t('cf.back'))}</button>
         <button type="button" class="btn ${kind === 'final' && !extra.purple ? 'btn-danger' : 'btn-primary'}" data-cfm-ok${receipt ? ' disabled' : ''}>${esc(okText)}</button>`
@@ -1086,6 +1089,8 @@ function confirmAction(id, {
         const ok = $('[data-cfm-ok]', overlay);
         const field = reason || select ? $('[data-cfm-value]', overlay) : null;
         const box = $('.cfm-error', overlay);
+        const out = leave ? $('[data-cfm-leave]', overlay) : null;
+        if (out) out.addEventListener('click', () => { closeModal(false, overlay); leave.run(); });
         if (reason) field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
         const tick = receipt ? $('[data-cfm-receipt]', overlay) : null;
         if (tick) tick.addEventListener('change', () => { ok.disabled = !tick.checked; });
@@ -1098,7 +1103,7 @@ function confirmAction(id, {
             field.focus();
             return;
           }
-          const locked = [ok, back, field, tick].filter(Boolean);
+          const locked = [ok, back, out, field, tick].filter(Boolean);
           working = true;
           box.hidden = true;
           locked.forEach((el) => { el.disabled = true; });
@@ -1124,6 +1129,7 @@ function confirmAction(id, {
             box.innerHTML = `${mark('error')}<span>${esc(text)}</span>`;
             box.hidden = false;
             box.scrollIntoView?.({ block: 'nearest' });
+            if (out) out.hidden = stale;
             if (stale) {
               ok.remove();
               if (field) field.disabled = true;

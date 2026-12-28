@@ -22,7 +22,7 @@ function entraPanel(root, initial) {
     ['runs', 'history', t('common.history')],
   ];
   const rule = (r = {}) =>
-    `<div class="en-rule"><input aria-label="Group ID" class="input" placeholder="Group Object ID" value="${esc(r.id || '')}"><select aria-label="${t('entra.role')}" class="input">${['Portal', 'Viewer', 'Helpdesk', 'HR', 'Admin'].map((v) => `<option ${v === r.role ? 'selected' : ''}>${v}</option>`).join('')}</select><button type="button" class="btn btn-outline" data-e="remove" aria-label="${t('entra.remove')}">${ico('delete')}</button></div>`;
+    `<div class="en-rule"><input aria-label="Group ID" class="input" placeholder="Group Object ID" value="${esc(r.id || '')}"><select aria-label="${t('entra.role')}" class="input">${['Portal', 'Viewer', 'Helpdesk', 'HR', 'Admin'].map((v) => `<option value="${v}" ${v === r.role ? 'selected' : ''}>${esc(roleLabel(v))}</option>`).join('')}</select><button type="button" class="btn btn-outline" data-e="remove" aria-label="${t('entra.remove')}">${ico('delete')}</button></div>`;
   const stamp = (x) => (x ? new Date(x).toLocaleString(i18nLang()) : '—');
   function render(tab = 'connection') {
     root.innerHTML = `<header class="en-hero"><div class="en-gem">${ico('diamond')}</div><div><small>MICROSOFT GRAPH · OIDC</small><h3>Microsoft Entra ID</h3><div>${t('int.ldap.lastRun')} · ${stamp(cfg.last)}</div></div><strong>${t(cfg.enabled ? 'int.st.on' : 'int.st.off')}</strong></header>
@@ -105,8 +105,19 @@ function entraPanel(root, initial) {
     ];
     $('.en-result').innerHTML =
       `<h4>${preview ? t('int.ldap.preview') : t('int.ldap.syncDone')} · ${r.full ? t('entra.full') : 'Delta'}</h4><div class="en-stats">${stats.map(([k, v]) => `<div><b>${v}</b><small>${esc(k)}</small></div>`).join('')}</div>
-    ${r.samples.map((p) => `<div class="en-person"><div>${esc(p.name)}<small>${esc(p.email)}</small></div>${esc(p.role || '—')}</div>`).join('')}
-    ${issues.map((p, i) => `<div class="en-person"><div><b>${esc(p.name || '—')}</b><small>${esc(p.email)} · ${esc(p.reason)}</small><small>${esc(p.oid)}</small>${p.match ? esc([p.match.ldap ? 'AD' : 'ITACM', p.match.label, p.match.role].filter(Boolean).join(' · ')) : ''}</div>${!preview && p.match?.employee ? action('link:' + i, t('entra.link'), 'link') : ''}${!preview && ['duplicate', 'conflict'].includes(p.reason) ? action('ignore:' + i, t('entra.skip'), 'block') : ''}</div>`).join('')}`;
+    ${r.samples.map((p) => `<div class="en-person"><div>${esc(p.name)}<small>${esc(p.email)}</small></div>${esc(roleLabel(p.role) || '—')}</div>`).join('')}
+    ${issues.map((p, i) => `<div class="en-person"><div><b>${esc(p.name || '—')}</b><small>${esc(p.email)} · ${esc(p.reason)}</small><small>${esc(p.oid)}</small>${p.match ? esc([p.match.ldap ? 'AD' : 'ITACM', p.match.label, roleLabel(p.match.role)].filter(Boolean).join(' · ')) : ''}</div>${!preview && p.match?.employee ? action('link:' + i, t('entra.link'), 'link') : ''}${!preview && ['duplicate', 'conflict'].includes(p.reason) ? action('ignore:' + i, t('entra.skip'), 'block') : ''}</div>`).join('')}`;
+  }
+  /** The record in a question changed meanwhile: read the page again. */
+  async function reread() {
+    try {
+      cfg = await api('/integrations/entra');
+      last = null;
+      render('people');
+      await find();
+    } catch (err) {
+      message(err.message);
+    }
   }
   async function find() {
     people = await api('/integrations/entra/people?q=' + encodeURIComponent(search));
@@ -114,7 +125,7 @@ function entraPanel(root, initial) {
       people
         .map(
           (p, i) =>
-            `<div class="en-person">${p.picture ? '<img width="40" height="40" alt="" src="data:image/jpeg;base64,' + esc(p.picture.replace(/\s/g, '')) + '">' : ico('person')}<div><b>${esc(p.name || '—')}</b><small>${esc(p.email || '')} · ${esc(p.active === 'true' ? t('int.st.on') : t('int.st.off'))}</small><small>${esc([p.company, p.location, p.match?.label, p.match?.role].filter(Boolean).join(' · '))}</small></div>${p.match ? action('review:' + i, t('entra.link'), 'link') : p.ignored ? action('restore:' + i, t('entra.restore'), 'undo') : p.employee_id && !p.managed && !p.managed_user ? action('unlink:' + i, t('entra.unlink'), 'link_off') : ''}</div>`,
+            `<div class="en-person">${p.picture ? '<img width="40" height="40" alt="" src="data:image/jpeg;base64,' + esc(p.picture.replace(/\s/g, '')) + '">' : ico('person')}<div><b>${esc(p.name || '—')}</b><small>${esc(p.email || '')} · ${esc(p.active === 'true' ? t('int.st.on') : t('int.st.off'))}</small><small>${esc([p.company, p.location, p.match?.label, roleLabel(p.match?.role)].filter(Boolean).join(' · '))}</small></div>${p.match ? action('review:' + i, t('entra.link'), 'link') : p.ignored ? action('restore:' + i, t('entra.restore'), 'undo') : p.employee_id && !p.managed && !p.managed_user ? action('unlink:' + i, t('entra.unlink'), 'link_off') : ''}</div>`,
         )
         .join('') || '—';
   }
@@ -210,9 +221,10 @@ function entraPanel(root, initial) {
         const id = { link: 'msLink', review: 'msLink', unlink: 'msUnlink', ignore: 'msSkip', restore: 'msRestore' }[key];
         const done = await confirmAction(id, {
           name: p.name || p.email, sub: p.name && p.email,
-          rows: id === 'msLink' ? [['ITACM', [p.match?.label, p.match?.role].filter(Boolean).join(' · ')]] : [],
+          rows: id === 'msLink' ? [['ITACM', [p.match?.label, roleLabel(p.match?.role)].filter(Boolean).join(' · ')]] : [],
           show: id === 'msLink' && !p.match?.user ? [1] : undefined,
           vars: { restore: t('entra.restore') },
+          refresh: reread,
           run: () => req('/resolve', {
             action: key === 'review' ? 'link' : key,
             oid: p.oid,
@@ -238,7 +250,7 @@ function entraPanel(root, initial) {
       const r = key === 'sync'
         ? await confirmAction('msSync', {
           name: t('cf.msSync.n').replace('{n}', last.created).replace('{m}', last.disabled),
-          show: last.disabled ? [1, 2] : [1], run: () => req('/sync'),
+          show: last.disabled ? [1, 2] : [1], refresh: reread, run: () => req('/sync'),
         })
         : await req('/' + key);
       if (!r) {

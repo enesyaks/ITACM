@@ -655,6 +655,7 @@
   color:var(--rose-700); background:color-mix(in srgb,var(--rose-700) 10%,var(--surface));
 }
 [data-theme=dark] .cfm-error { color:#ffb4ab; background:#4a1c1f; }
+.cfm [data-cfm-leave] { justify-self:start; min-height:44px; }
 .modal:has(.cfm) .modal-foot .btn { min-height:44px; height:auto; white-space:normal; }
 .modal:has(.cfm) .modal-head h3 { font-size:18px; }
 .modal:has(.cfm) .btn-danger { background:var(--danger-fill); border-color:var(--danger-fill); color:#fff; }

@@ -130,7 +130,7 @@ Views.myTickets = async function (el, params) {
 
   // Read-only detail for a request awaiting my approval, with approve/reject.
   function openApprDetail(a) {
-    const amount = a.payload && a.payload.amount;
+    const amount = requestAmount(a.payload);
     const n = Array.isArray(a.levels) ? a.levels.length : 0;
     const step = n > 1 ? `<span class="pill pill-slate">${(a.currentLevel || 0) + 1} / ${n}</span>` : '';
     const field = (label, val) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${val}</div></div>`;
@@ -143,7 +143,7 @@ Views.myTickets = async function (el, params) {
         </div>
         <div class="form-grid">
           ${field(t('tk.requester'), esc(a.requesterName || '—'))}
-          ${amount != null ? field(t('mtk.amount').replace('₺', a.payload.currency || 'TRY'), `<strong>${esc(fmtMoney(amount, a.payload.currency || 'TRY'))}</strong>`) : ''}
+          ${amount ? field(amount[0], `<strong>${esc(amount[1])}</strong>`) : ''}
           ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(deskTime(a.createdAt))}</span>`) : ''}
           ${a.approverName ? field(t('mtk.apWaiting'), esc(a.approverName)) : ''}
         </div>

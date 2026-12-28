@@ -59,6 +59,10 @@ async function setupPlan(host, year, reload) {
     ${picker}<button class="btn btn-primary" ${managers.length ? '' : 'disabled'}>${t('lc.share')}</button></form>
     ${!managers.length ? t('lc.empty') : ''}
     ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>`;
+    const reread = async () => {
+      await setupPlan(host, year, reload);
+      host.querySelector('details:last-child').open = true;
+    };
     async function save(button, body, plan = false) {
       const who = plan ? null : body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove];
       const about = plan
@@ -68,12 +72,12 @@ async function setupPlan(host, year, reload) {
       try {
         if (!await confirmAction(plan ? 'budget' : body.enabled ? 'shareOn' : 'shareOff', {
           ...about, errorText: err => err.message === 'Invalid grant' ? t('lc.check') : err.message,
+          refresh: plan ? reload : reread,
           run: () => api(plan ? '/assets/renewals/budget' : path, { method: 'POST', body }),
         })) return;
         toast(t('common.saved'), 'success');
         if (plan) return reload();
-        await setupPlan(host, year, reload);
-        host.querySelector('details:last-child').open = true;
+        await reread();
       } catch (err) {
         toast(err.message, 'error');
       } finally {

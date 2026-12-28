@@ -63,7 +63,7 @@ function ticketApprovalSummary(ticket) {
 
 /** Approve or reject a request: what it is, and for a refusal why. Shared by every screen that decides. */
 function confirmDecision(a, decision, opts) {
-  const { amount, currency = 'TRY', due, requested } = a.payload || {};
+  const { due, requested } = a.payload || {};
   const steps = Array.isArray(a.levels) ? a.levels.length : 0;
   const loan = a.type === 'loan_extension';
   const rejected = decision === 'rejected';
@@ -74,7 +74,7 @@ function confirmDecision(a, decision, opts) {
     name: a.summary || a.resourceRef || t('mtk.apGeneric'),
     sub: [kind && t(kind), a.requesterName],
     rows: [
-      [t('mtk.amount').replace('₺', currency), amount != null ? fmtMoney(amount, currency) : ''],
+      requestAmount(a.payload) || [],
       ...(loan ? [[t('lc.returnDue'), due && fmtDate(due)], [t('lc.newDate'), requested && fmtDate(requested)]] : []),
       [t('tk.approval'), steps > 1 ? `${(a.currentLevel || 0) + 1} / ${steps}` : ''],
     ],
