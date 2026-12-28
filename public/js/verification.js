@@ -340,6 +340,12 @@ const Verification = (() => {
           const target=panel.querySelector(`[data-issue="${focus}"]`);
           if(target){target.style.boxShadow='inset 4px 0 var(--primary)';target.scrollIntoView({block:'center'});}
         }
+        const stopPlan=async plan=>{
+          const r=[...scheduled,...rounds].find(x=>x.plan===plan);
+          const name=(seats?reviewer(r)+' · ':'')+(r.department||label('all'));
+          if(await confirmAction('verifStop',{name,sub:[audienceSummary(r),r.next_run&&stamp(r.next_run)],refresh:load,
+            run:()=>api(endpoint+'/'+plan,{method:'DELETE'})}))await load();
+        };
         panel.querySelectorAll('[data-v]').forEach(btn=>btn.onclick=async()=>{
           const {plan,id}=btn.parentElement.dataset;
           const action=btn.dataset.v;
@@ -386,9 +392,7 @@ const Verification = (() => {
             return api(endpoint,{method:'POST',body:{...audience,months,channel,startAt,endAt,reviewBy:d.reviewBy,kinds:d.kinds}})
               .catch(err=>{if(err.message.includes('No eligible items'))throw new Error(label(seats?'noSeats':'noItems'));if(err.message.includes('overlapping schedule'))throw new Error(label('overlap'));if(err.message.includes('Invalid campaign interval')) throw new Error(label('invalid'));throw err;});
           });
-          if(btn.dataset.v==='stop') return confirmModal(label('stopAsk'),async()=>{
-            await api(endpoint+'/'+plan,{method:'DELETE'});await load();
-          });
+          if(btn.dataset.v==='stop') return stopPlan(plan);
           try{
             const rows=await api(endpoint+'/'+id);
             report(rounds.find(r=>r.id===id),rows);

@@ -77,48 +77,19 @@ Views.approvals = async function (el, params = {}) {
   }[s] || badge(s));
   const when = (d) => (typeof fmtDateTime === 'function' ? fmtDateTime(d) : new Date(d).toLocaleString());
 
-  let loanRows = new Map();
+  let pendingById = new Map();
   async function decide(id, decision) {
-    const loan = loanRows.get(id);
-    const submit = async note => {
-      if (!loan) return api(`/approvals/${encodeURIComponent(id)}/decide`, { method:'POST', body:{decision,note} });
-      try {
-        await api('/assets/lifecycle', {method:'POST',body:{
-          id:loan.loanId, action:decision==='approved'?'accept':'deny', version:loan.version, reason:note,
-        }});
-      } catch (err) {
-        throw Object.assign(new Error(lifecycleMessage(err.message)), { status: err.status });
-      }
-    };
-    if (decision === 'rejected') {
-      formModal({
-        title: T('Reject request', 'Talebi reddet'),
-        fields: [{ name: 'note', label: t('v120.rejection.reason'), required:true, type: 'textarea', full: true, maxlength: loan ? 500 : 1000 }],
-        submitLabel: T('Reject', 'Reddet'),
-        async onSubmit(d) {
-          try {
-            await submit(d.note);
-            toast(T('Request rejected', 'Talep reddedildi'), 'success');
-          } catch (err) {
-            // Rejecting is no longer possible: close the form and show what is.
-            if (!approvalMoved(err)) throw err;
-            toast(approvalErrorText(err), 'error');
-          }
-          await load();
-        },
-      });
-      return;
-    }
-    confirmModal(loan ? t('ch.approve') + ' · ' + loan.summary + '?' : T('Approve this request? The related action will run once approved.', 'Bu talep onaylansın mı? Onaylanınca ilgili aksiyon çalıştırılacak.'), async () => {
-      try {
-        await submit();
-        toast(T('Approved — action processed', 'Onaylandı — aksiyon işleme alındı'), 'success');
-        await load();
-      } catch (err) {
-        toast(approvalErrorText(err), 'error');
-        if (approvalMoved(err)) await load();
-      }
-    });
+    const r = pendingById.get(id);
+    const loan = r.type === 'loan_extension';
+    const run = (note) => loan
+      ? api('/assets/lifecycle', { method: 'POST', body: {
+        id: r.loanId, action: decision === 'approved' ? 'accept' : 'deny', version: r.version, reason: note,
+      } })
+      : api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision, note } });
+    if (!await confirmDecision(r, decision, { sub: [typeLabel(r.type), r.requesterName], refresh: load, run,
+      errorText: (err) => lifecycleMessage(approvalErrorText(err)) })) return;
+    toast(decision === 'approved' ? T('Approved — action processed', 'Onaylandı — aksiyon işleme alındı') : T('Request rejected', 'Talep reddedildi'), 'success');
+    await load();
   }
 
   function pendingRow(r) {
@@ -146,7 +117,7 @@ Views.approvals = async function (el, params = {}) {
   }
 
   function render(pending, mine, config) {
-    loanRows = new Map(pending.filter(r=>r.type==='loan_extension').map(r=>[r.id,r]));
+    pendingById = new Map(pending.map((r) => [r.id, r]));
     el.innerHTML = `
       ${pageHead(T('Approvals', 'Onaylar'), T('Approve requests you manage; track requests you raised.', 'Yöneticisi olduğun talepleri onayla; açtığın talepleri izle.'))}
       ${config && !config.enabled && !pending.length && !mine.length ? `
@@ -195,23 +166,20 @@ Views.approvals = async function (el, params = {}) {
     }
   }
 
-  function withdraw(id) {
-    confirmModal(T('Withdraw this request? The linked ticket will be cancelled.', 'Bu talep geri çekilsin mi? Bağlı ticket iptal edilecek.'), async () => {
-      try {
-        await api('/approvals/' + encodeURIComponent(id) + '/cancel', { method: 'POST' });
-        toast(T('Request withdrawn', 'Talep geri çekildi'), 'success'); closeModal(); await load();
-      } catch (err) {
-        toast(approvalErrorText(err), 'error');
-        if (approvalMoved(err)) await load();
-      }
-    });
+  async function withdraw(r, ov) {
+    const reload = async () => { closeModal(false, ov); await load(); };
+    if (!await confirmAction('withdraw', { name: r.summary || typeLabel(r.type), sub: typeLabel(r.type),
+      show: r.type === 'ticket_request' ? [1, 2] : [1], refresh: reload,
+      run: () => api('/approvals/' + encodeURIComponent(r.id) + '/cancel', { method: 'POST' }) })) return;
+    toast(T('Request withdrawn', 'Talep geri çekildi'), 'success');
+    await reload();
   }
 
   /* Read-only detail for a request: summary, amount, chain position, the current
      approver(s), and the full decision trail — plus quick approve/reject when it's
      still pending and routed to me. */
   function openDetail(r, { mine = false } = {}) {
-    const amount = r.payload && r.payload.amount;
+    const amount = requestAmount(r.payload);
     const pendingNow = r.status === 'pending';
     const canApprove = pendingNow && !mine && r.canDecide !== false;
     const canWithdraw = pendingNow && mine && r.type !== 'loan_extension';
@@ -235,7 +203,7 @@ Views.approvals = async function (el, params = {}) {
             field(t('lc.newDate'),esc(r.payload.requested))+
             field(t('live.reason'),esc(r.payload.reason || '—')) : ''}
           ${r.type==='asset_sale' ? ['buyer','price','date','note'].map(k=>r.payload?.sale?.[k]?field(t('hw.sale'+k[0].toUpperCase()+k.slice(1)),esc(r.payload.sale[k])):'').join(''):''}
-          ${amount != null ? field(T('Amount', 'Tutar'), `<strong>${esc(fmtMoney(amount, r.payload.currency || 'TRY'))}</strong>`) : ''}
+          ${amount ? field(amount[0], `<strong>${esc(amount[1])}</strong>`) : ''}
           ${field(T('Opened', 'Açılış'), `<span class="cell-sub">${esc(when(r.createdAt))}</span>`)}
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}
@@ -254,7 +222,7 @@ Views.approvals = async function (el, params = {}) {
       onMount(ov) {
         $('#ap-approve', ov)?.addEventListener('click', () => { closeModal(); decide(r.id, 'approved'); });
         $('#ap-reject', ov)?.addEventListener('click', () => { closeModal(); decide(r.id, 'rejected'); });
-        $('#ap-withdraw', ov)?.addEventListener('click', () => withdraw(r.id));
+        $('#ap-withdraw', ov)?.addEventListener('click', () => withdraw(r, ov));
       },
     });
   }

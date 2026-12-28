@@ -14,6 +14,7 @@
  */
 const { authProvider } = require('../providers');
 const { HttpError } = require('../utils/httpError');
+const { isOutage } = require('../utils/outage');
 const config = require('../config');
 const { needsMfaEnrollment, isMfaEnrollmentAllowedPath } = require('../utils/mfaPolicy');
 const { needsPasswordChange, isPasswordChangeAllowedPath } = require('../utils/passwordPolicy');
@@ -131,7 +132,8 @@ async function authenticate(req, res, next) {
 
     next();
   } catch (err) {
-    next(err instanceof HttpError ? err : HttpError.unauthorized('Invalid token'));
+    // A 401 signs the person out; a database that is away for a moment must not.
+    next(err instanceof HttpError || isOutage(err) ? err : HttpError.unauthorized('Invalid token'));
   }
 }
 
@@ -178,7 +180,7 @@ function requirePermission(resource, action, getContext) {
       }
       next();
     } catch (err) {
-      next(err instanceof HttpError ? err : HttpError.forbidden('Permission check failed'));
+      next(err instanceof HttpError || isOutage(err) ? err : HttpError.forbidden('Permission check failed'));
     }
   };
 }
@@ -204,7 +206,7 @@ function requireCapability(resource, action) {
       }
       next();
     } catch (err) {
-      next(err instanceof HttpError ? err : HttpError.forbidden('Permission check failed'));
+      next(err instanceof HttpError || isOutage(err) ? err : HttpError.forbidden('Permission check failed'));
     }
   };
 }
@@ -232,7 +234,7 @@ function requireAnyPermission(checks, getContext) {
       }
       next();
     } catch (err) {
-      next(err instanceof HttpError ? err : HttpError.forbidden('Permission check failed'));
+      next(err instanceof HttpError || isOutage(err) ? err : HttpError.forbidden('Permission check failed'));
     }
   };
 }
@@ -274,7 +276,7 @@ function requireAllPermissions(checks, getContext) {
       }
       next();
     } catch (err) {
-      next(err instanceof HttpError ? err : HttpError.forbidden('Permission check failed'));
+      next(err instanceof HttpError || isOutage(err) ? err : HttpError.forbidden('Permission check failed'));
     }
   };
 }

@@ -172,7 +172,11 @@ function enhanceApprovals20(el,pending,mine){
       {name:'department',type:'select',options:['',...(AppConfig.departments||[])],label:t('v120.department.blank.all')},
       {name:'amount',type:'number',value:0,required:true,label:t('v120.minimum.amount')},
       {name:'currency',type:'select',options:Intl.supportedValuesOf('currency'),value:appCurrency(),required:true,label:t('v120.currency.code')}],
-      onMount:o=>{o.querySelector('[name=amount]').step='0.01';o.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{if(await askConfirm(t('v120.remove.rule'),{danger:true})&&await post20({action:'remove',id:b.dataset.remove}))b.parentElement.remove();});},
+      onMount:o=>{o.querySelector('[name=amount]').step='0.01';o.querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{
+        const r=p.rules.find(x=>String(x.id)===b.dataset.remove),gone=()=>b.parentElement.remove();
+        if(await confirmAction('rule',{name:r.name,sub:[r.department||t('v120.department.blank.all'),'≥ '+fmtMoney(r.amount,r.currency)],refresh:gone,
+          run:()=>api('/dashboard/policy',{method:'POST',body:{action:'remove',id:r.id}})})){toast(t('common.save')+' ✓','success');gone();}
+      });},
       onSubmit:d=>api('/dashboard/policy',{method:'POST',body:{...d,action:'rule'}})});
   };
 }
@@ -226,7 +230,9 @@ function security20(root,d){
       {name:'networks',type:'textarea',full:true,value:p.trusted.join('\n'),label:t('v120.trusted.networks.one.ip.or.cidr')}],
       onMount:o=>o.querySelectorAll('[data-group]').forEach(b=>b.onchange=async()=>{
         b.disabled=true;
-        if(!await askConfirm(t('v120.apply.this.group.policy.now'))||!await post20({action:'group',id:b.dataset.group,enabled:b.checked}))b.checked=!b.checked;
+        const enabled=b.checked,g=p.groups.find(x=>String(x.id)===b.dataset.group);
+        if(await confirmAction(enabled?'mfaOn':'mfaOff',{name:g.name,refresh:()=>{closeModal();panel.querySelector('[data-policy]').click();},run:()=>api('/dashboard/policy',{method:'POST',body:{action:'group',id:g.id,enabled}})}))toast(t('common.save')+' ✓','success');
+        else b.checked=!enabled;
         b.disabled=false;
       }),onSubmit:v=>api('/dashboard/policy',{method:'POST',body:{action:'trusted',networks:v.networks.split(/\s+/).filter(Boolean)}})});
   };

@@ -156,12 +156,12 @@ Views.kb = async function (el) {
           } catch (err) { toast(err.message, 'error'); }
         });
         $('#kb-e-del', ov)?.addEventListener('click', async () => {
-          confirmModal(t('kb.deleteConfirm'), async () => {
-            await api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' });
-            closeModal();
+          const gone = () => { closeModal(false, ov); refresh(); };
+          if (await confirmAction('article', { name: a.title, sub: a.category, refresh: gone,
+            run: () => api('/kb/' + encodeURIComponent(a.id), { method: 'DELETE' }) })) {
             toast(t('kb.deleted'),'success');
-            refresh();
-          });
+            gone();
+          }
         });
         // Attachment management (edit mode only).
         if (a) {
@@ -176,7 +176,9 @@ Views.kb = async function (el) {
                 <button class="btn btn-outline btn-sm kb-doc-del" data-id="${esc(d.id)}"><span class="ms ms-sm">delete</span></button>
               </div>`).join('');
             attachBox.querySelectorAll('.kb-doc-del').forEach((b) => b.addEventListener('click', async () => {
-              try { await api('/kb/documents/' + b.dataset.id, { method: 'DELETE' }); loadDocs(); } catch (err) { toast(err.message, 'error'); }
+              const d = list.find((x) => x.id === b.dataset.id);
+              if (await confirmAction('doc', { name: d.filename, sub: [a.title, d.createdAt && fmtDate(d.createdAt)], refresh: loadDocs,
+                run: () => api('/kb/documents/' + d.id, { method: 'DELETE' }) })) loadDocs();
             }));
           };
           loadDocs();

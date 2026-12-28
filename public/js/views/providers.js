@@ -464,13 +464,13 @@ function openProviderDetail(p, opts = {}) {
         closeModal();
         openProviderForm(p, refresh);
       });
-      $('#pcd-del', overlay)?.addEventListener('click', () => {
-        confirmModal(`Delete provider “${p.name}”?`, async () => {
-          await api(`/providers/${p.id}`, { method: 'DELETE' });
+      $('#pcd-del', overlay)?.addEventListener('click', async () => {
+        const gone = () => { closeModal(false, overlay); refresh(); };
+        if (await confirmAction('supplier', { name: p.name, sub: p.category, refresh: refresh,
+          run: () => api(`/providers/${p.id}`, { method: 'DELETE' }) })) {
           toast('Provider deleted', 'success');
-          closeModal();
-          refresh();
-        });
+          gone();
+        }
       });
       $('#pcd-docs', overlay)?.addEventListener('click', () => {
         closeModal();
@@ -594,12 +594,10 @@ function renderContractsTab(el, contracts, providers, opts = {}) {
       b.addEventListener('click', async () => {
         const c = contracts.find((x) => x.id === b.dataset.delContract);
         if (!c) return;
-        if (!await askConfirm(t('con.deleteConfirm').replace('{name}', () => c.title), { okText: t('common.delete'), danger: true })) return;
-        try {
-          await api(`/contracts/${c.id}`, { method: 'DELETE' });
-          toast('Contract deleted', 'success');
-          refresh();
-        } catch (err) { toast(err.message, 'error'); }
+        if (!await confirmAction('contract', { name: c.title, sub: [c.providerName, c.endDate && fmtDate(c.endDate)], refresh,
+          run: () => api(`/contracts/${c.id}`, { method: 'DELETE' }) })) return;
+        toast('Contract deleted', 'success');
+        refresh();
       });
     });
   }
@@ -1137,14 +1135,13 @@ async function openEntityDocs({ kind, id, title, onDone }) {
         }
 
         overlay.querySelectorAll('[data-pc-del]').forEach((b) => {
-          b.addEventListener('click', () => {
-            confirmModal('Delete this document permanently?', async () => {
-              await api(`${delBase}/${b.dataset.pcDel}`, { method: 'DELETE' });
-              toast('Document deleted', 'success');
-              closeModal();
-              if (onDone) onDone();
-              openEntityDocs({ kind, id, title, onDone });
-            });
+          b.addEventListener('click', async () => {
+            const d = documents.find((x) => x.id === b.dataset.pcDel);
+            const reload = () => { if (onDone) onDone(); openEntityDocs({ kind, id, title, onDone }); };
+            if (!await confirmAction('doc', { name: d.filename, sub: [title, fmtDate(d.createdAt)], refresh: reload,
+              run: () => api(`${delBase}/${d.id}`, { method: 'DELETE' }) })) return;
+            toast(t('doc.deleted'), 'success');
+            reload();
           });
         });
       },

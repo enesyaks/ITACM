@@ -1,4 +1,5 @@
 const { HttpError } = require('../utils/httpError');
+const { isOutage } = require('../utils/outage');
 
 // eslint-disable-next-line no-unused-vars
 function errorHandler(err, req, res, next) {
@@ -34,8 +35,16 @@ function errorHandler(err, req, res, next) {
     });
   }
 
+  if (isOutage(err)) {
+    // Host and port are internal: they go to the log only.
+    console.error('Service out of reach:', err.message);
+    return res.status(503).json({
+      success: false, error: 'The server cannot answer right now. Try again shortly.', details: { code: 'unavailable' },
+    });
+  }
+
   console.error('Unhandled error:', err);
-  return res.status(500).json({ success: false, error: 'Internal server error' });
+  return res.status(500).json({ success: false, error: 'Internal server error', details: { code: 'internal' } });
 }
 
 function notFoundHandler(req, res) {
