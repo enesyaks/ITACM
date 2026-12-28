@@ -1,5 +1,5 @@
 /* =============================== HANDOVERS =============================== */
-Views.handover = async function (el) {
+Views.handover = async function (el, params = {}) {
   const generation=el.dataset.navGen;
   let employeeSeq=0,stockSeq=0,lineSeq=0;
   const canDo = Auth.canIam('handover', 'create');
@@ -613,6 +613,16 @@ Views.handover = async function (el) {
   await Promise.all([loadStock(), loadLines(),syncDevices()]);
   if(!scanBox.isConnected)return;
   if(incoming) await scanBox.addAsset(incoming);
+  // Opened from another screen for one person; the device is already in the basket.
+  if(params.employee){
+    const person=await api('/employees/'+encodeURIComponent(params.employee)).catch(err=>{toast(err.message,'error');return null;});
+    if(generation!==el.dataset.navGen)return;
+    if(person&&!state.emp){
+      state.emp=person.id;
+      state.empObj=empList.find(p=>p.id===person.id)||{...person,activeAssetCount:person.activeAssetCount??0};
+      renderEmps();renderSelEmp();renderBasket();
+    }
+  }
   if(shared){
     const timer=setInterval(()=>{
       if(!scanBox.isConnected){

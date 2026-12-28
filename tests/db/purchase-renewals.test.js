@@ -70,6 +70,9 @@ test('devices renewed through purchasing (008)', db.skipReason ? { skip: db.skip
     assert.equal(sales.quantity, 2);
     assert.deepEqual(sales.renewals.map((r) => r.assetId).sort(), [a.id, b.id].sort());
     assert.equal((await asset(a.id)).renewal.state, 'draft');
+    // The lists filter by department and ask for one only where it is missing.
+    const listed = (await call(owner, 'GET', '/api/assets?limit=200')).body.data.items;
+    assert.deepEqual([a, c, stock].map((x) => listed.find((y) => y.id === x.id).department), ['Sales', 'Ops', null]);
 
     // The requester works in Ops; the money still comes from the devices' department.
     await po({ action: 'quote', id: sales.id, vendor: 'V', total: 10, currency: 'TRY' });

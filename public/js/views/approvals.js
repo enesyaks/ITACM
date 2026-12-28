@@ -208,6 +208,7 @@ Views.approvals = async function (el, params = {}) {
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}
         </div>
+        ${purchaseBalance(r.balance)}
         ${r.decisionNote ? `<div class="form-field full"><label>${esc(T('Decision note', 'Karar notu'))}</label><div class="tk-desc">${esc(r.decisionNote)}</div></div>` : ''}
         <ol class="path20">${(r.levels||[]).map((_,i)=>`<li class="${i===r.currentLevel?'now':''}">${i+1} · ${esc(i<r.currentLevel||r.status==='approved'?T('Approved','Onaylandı'):i===r.currentLevel?(pendingNow?waiting.join(', ')||'…':r.status):'—')}</li>`).join('')}</ol>
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(r.history) : ''}`,

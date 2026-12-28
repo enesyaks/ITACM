@@ -1,15 +1,36 @@
+/** Purchasing: Orders for those who buy, Budget for them and for whoever budgets are shared with. */
 Views.purchases = async function (el, params = {}) {
-    const focusId=params.open;
+  const canBuy = Purchasing.buys();
+  const tab = canBuy && params.tab !== 'budget' ? 'orders' : 'budget';
+  el.innerHTML = `${pageHead('nav.purchases', 'po.sub', tab === 'orders'
+    ? `<button class="btn btn-primary" type="button" data-po-new><span class="ms">add</span> ${esc(t('po.draft'))}</button>` : '')}
+    ${canBuy ? `<nav class="po-tabs" aria-label="${esc(t('nav.purchases'))}">${[['orders', '#/purchases'], ['budgets', '#/purchases?tab=budget']]
+      .map(([key, href]) => `<a class="btn" href="${href}"${(key === 'orders') === (tab === 'orders') ? ' aria-current="page"' : ''}>${esc(t('po.' + key))}</a>`).join('')}</nav>` : ''}
+    <div data-po-body><div class="view-loading"><div class="spinner"></div><span>${esc(t('common.loading'))}</span></div></div>`;
+  const body = el.querySelector('[data-po-body]');
+  if (tab === 'budget') return purchaseBudgets(body);
+  return purchaseOrders(el, body, params);
+};
+
+async function purchaseOrders(el, host, params) {
+    const focusIds=csvList(params.open);
     const generation=el.dataset.navGen;
     const url = '/dashboard/purchases';
+    const show = (ids) => Views.purchases(el, { open: ids.join(',') });
+    const reload = () => show([...host.querySelectorAll('[data-po][open]')].map((x) => x.dataset.po));
     let data;
     try {
       data = await api(url);
     } catch (err) {
       toast(err.message, 'error');
+      host.innerHTML = `<p class="po-hint" role="alert">${esc(err.message)}</p>`;
       return;
     }
-    if (!el.isConnected || el.dataset.navGen!==generation || isStaleView(el)) return;
+    if (!host.isConnected || el.dataset.navGen!==generation || isStaleView(el)) return;
+    const oldOnes = (p) => data.replacements.filter((r) => r.draftId === p.id);
+    // An order whose old devices still wait is not finished: keep it among the open ones.
+    const finished = (p) => !!p.receivedAt && !oldOnes(p).length;
+    data.items.sort((a, b) => finished(a) - finished(b));
     const steps = ['po.plain','po.quotes','tk.approval','po.orderStage','v120.delivery'];
     const progress = stage => `<ol class="po-path">${steps.map((key,i)=>`<li ${i===stage?'aria-current="step"':''} class="${i<stage?'done':''}"><b>${i<stage?'✓':i+1}</b>${esc(t(key))}</li>`).join('')}</ol>`;
     const errorText = message => {
@@ -104,7 +125,7 @@ Views.purchases = async function (el, params = {}) {
             serial.value=list.concat(code).join('\n');
             serial.scrollTop=serial.scrollHeight;
           }else tag.value=code.replace(/^ITACPRO\|ASSET\|/i,'');
-          update();
+          (add?serial:tag).dispatchEvent(new Event('input',{bubbles:true}));
         },{stack:true,once:!add,title:t(add?'asset.f.serial':'po.link')});
       };
       return ()=>{
@@ -115,39 +136,112 @@ Views.purchases = async function (el, params = {}) {
         return {...fields,serials,units:serials.length};
       };
     }
+    /* A delivery smaller than the order: the receiver says which old devices it replaces. */
+    const pickOld = (waiting) => `<fieldset class="po-pick" hidden><legend>${esc(t('old.pick'))}</legend>
+      <output aria-live="polite"></output>
+      <div>${waiting.map((x) => `<label><input type="checkbox" value="${esc(x.assetId)}"><span><b class="mono">${esc(x.tag)}</b> ${esc(x.model)}</span></label>`).join('')}</div></fieldset>`;
+    function mountOld(f, waiting) {
+      const box = f.querySelector('.po-pick'), boxes = [...box.querySelectorAll('input')];
+      const units = () => (f.elements.serialList && !f.elements.serialList.closest('fieldset').disabled
+        ? f.elements.serialList.value.split(/\r?\n/).filter((x) => x.trim()).length : 1);
+      const chosen = () => boxes.filter((x) => x.checked);
+      function update() {
+        const need = units();
+        // Everything that still waits has arrived: there is nothing to choose.
+        box.hidden = !need || need >= waiting.length;
+        const full = chosen().length >= need;
+        boxes.forEach((x) => { x.disabled = !x.checked && full; });
+        box.querySelector('output').textContent = t('old.pickCount').replace('{n}', need).replace('{m}', chosen().length);
+        boxes[0].setCustomValidity(box.hidden || chosen().length === need ? '' : box.querySelector('output').textContent);
+      }
+      f.addEventListener('input', update);
+      f.querySelector('.po-intake').addEventListener('click', () => setTimeout(update));
+      update();
+      return () => {
+        update();
+        if (box.hidden) return {};
+        if (chosen().length !== units()) throw new Error(box.querySelector('output').textContent);
+        return { replaces: chosen().map((x) => x.value) };
+      };
+    }
     function item(p) {
       const editable = !p.approvalId || ['cancelled', 'rejected'].includes(p.approvalStatus);
       const state=stateOf(p);
       const sorted = p.quotes
         .map((q, i) => ({ ...q, i }))
         .sort((a, b) => a.currency.localeCompare(b.currency) || a.total - b.total);
-      return `<details class="dv-sec" data-po="${esc(p.id)}" ${focusId===p.id?'open':''}><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}</summary>
+      const chosen = p.selected ?? sorted[0]?.i;
+      const old = p.renewals.length;
+      const closing = oldOnes(p);
+      const unit = p.receivedAt && !p.consumableId && p.selected != null && p.receipts.some((x) => x.tag);
+      return `<details class="dv-sec" data-po="${esc(p.id)}" ${focusIds.includes(p.id)?'open':''}><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}${
+        closing.length ? ` <span class="pill pill-amber">${esc(t('old.title'))} · ${closing.length}</span>` : ''}</summary>
         ${progress(p.receivedAt?5:p.orderedAt?4:p.approvalStatus==='approved'?3:editable?1:2)}
         ${p.approvalStatus==='pending' ? `<p class="po-hint">${esc(t('ch.status.pending_approval'))} · ${esc(p.approverName || '—')}</p>` : ''}
         ${p.approvalStatus==='rejected' && p.decisionNote ? `<p class="po-hint">${esc(p.decisionNote)}</p>` : ''}
-        <p class="cell-sub">PO-${esc(p.id.slice(0, 8))} · ${esc(p.requester || '')} ${esc(p.department || '')} ${esc(p.invoiceRef || '')} ${p.warrantyEnd ? esc(fmtDate(p.warrantyEnd)) : ''} ${p.expectedDelivery?esc(t('v120.delivery')+' · '+fmtDate(p.expectedDelivery)):''}</p>
+        <p class="cell-sub">${esc([p.department, old && t('po.forOld').replace('{n}', old)].filter(Boolean).join(' · '))}</p>
+        <p class="cell-sub">${esc(['PO-' + p.id.slice(0, 8), p.requester, p.invoiceRef, p.warrantyEnd && fmtDate(p.warrantyEnd),
+          p.expectedDelivery && `${t('v120.delivery')} · ${fmtDate(p.expectedDelivery)}`].filter(Boolean).join(' · '))}</p>
         ${p.orderedAt?`<div class="flow18"><strong>${esc(t('po.received'))} · ${p.receivedQuantity} / ${p.quantity}</strong>
         <progress max="${p.quantity}" value="${p.receivedQuantity}"></progress>
         ${(p.receipts||[]).map(r=>`<small>${esc(fmtDateTime(r.at))} · ${esc(r.invoice)} × ${r.units}${r.tag?' · '+esc(r.tag):''}</small>`).join('')}</div>`:''}
-        ${sorted
-          .map(
-            (
-              q
-            ) => `<div class="ops-line" data-idx="${q.i}"><span>${q.i === p.selected ? '✓ ' : ''}${esc(q.vendor)} · ${esc(fmtMoney(q.total, q.currency))}</span>
-          ${editable ? button('submit', 'submit') : ''}</div>`
-          )
-          .join('')}
+        ${unit ? `<p class="po-hint">${esc(t('po.unitPrice').replace('{amount}', () => fmtMoney(p.quotes[p.selected].total / p.quantity, p.quotes[p.selected].currency)))}</p>` : ''}
+        ${sorted.map((q) => {
+          const text = `${esc(q.vendor)} · ${esc(fmtMoney(q.total, q.currency))}`;
+          return editable
+            ? `<label class="ops-line po-quote"><input type="radio" name="quote-${esc(p.id)}" value="${q.i}" ${q.i === chosen ? 'checked' : ''}><span>${text}</span></label>`
+            : `<div class="ops-line"><span>${q.i === p.selected ? '✓ ' : ''}${text}</span></div>`;
+        }).join('')}
+        ${p.receivedAt ? '' : `<div data-balance aria-live="polite">${purchaseBalance(p.balances[chosen])}</div>`}
         <div class="ws-task">
+         ${editable && sorted.length ? `<button class="btn btn-primary" type="button" data-action="submit">${esc(t('lc.approval'))}</button>` : ''}
          ${editable ? button('quote', 'add') + button('cancel', 'cancel') : ''}
          ${p.approvalStatus === 'approved' && !p.orderedAt ? button('order', 'order')+`<button class="btn btn-outline btn-sm" data-action="revise">${t('v120.revise.and.request.approval.again')}</button>` : ''}
          ${p.orderedAt && !p.receivedAt ? button('receive', 'receive') : ''}
-        </div></details>`;
+        </div>${closing.length ? oldDevices(closing) : ''}</details>`;
+    }
+    /** Old devices whose replacement arrived, each with the one step that comes next. */
+    function oldDevices(list) {
+      const act = (r, action, key) => `<button type="button" class="btn btn-outline btn-sm" data-old="${action}" data-asset="${esc(r.assetId)}">${esc(t(key))}</button>`;
+      const line = (r) => {
+        const steps = {
+          assign: Auth.canIam('handover', 'create') && Auth.canIam('asset', 'read') ? act(r, 'assign', 'old.assign') : '',
+          return: Auth.canIamOp('asset', 'unassign') ? act(r, 'return', 'old.return') : '',
+          dispose: (lifeButton() ? act(r, 'wipe', 'old.wipe') : '') + (Auth.canIam('asset', 'sell') ? act(r, 'sell', 'lc.sale') : ''),
+          disposing: lifeButton() ? act(r, 'wipe', 'old.wipe') : '',
+        }[r.nextStep] || '';
+        const [tone, text] = r.nextStep === 'disposing' ? ['amber', t('old.disposing')]
+          : r.status === 'Assigned' ? ['blue', t('old.held')]
+            : r.status === 'In Stock' ? ['emerald', t('old.back')] : ['slate', statusLabel(r.status)];
+        return `<div class="ops-line po-old"><span><b class="mono">${esc(r.assetTag)}</b> · ${esc(r.holderName || [r.brand, r.model].filter(Boolean).join(' '))}
+          ${r.newAssetTag ? `<small>→ <span class="mono">${esc(r.newAssetTag)}</span></small>` : ''}
+          <span class="pill pill-${tone}">${esc(text)}</span></span><span class="po-steps">${steps}</span></div>`;
+      };
+      const rest = list.slice(4);
+      return `<section class="card card-pad po-closing"><strong>${esc(t('old.title'))}</strong>
+        <p class="cell-sub">${esc(t('old.sub').replace('{n}', list.length))}</p>
+        ${list.slice(0, 4).map(line).join('')}
+        ${rest.length ? `<details><summary>${esc(t('old.more').replace('{n}', rest.length))}</summary>${rest.map(line).join('')}</details>` : ''}</section>`;
+    }
+    async function closeOld(action, r, button) {
+      button.disabled = true;
+      try {
+        if (action === 'assign') {
+          await api('/handovers/basket/' + encodeURIComponent(r.newAssetId), { method: 'PUT', body: { selected: true } });
+          location.hash = '#/handover?employee=' + encodeURIComponent(r.holderId);
+        } else if (action === 'return') returnAssetForm({ id: r.assetId, assetTag: r.assetTag }, reload);
+        else if (action === 'wipe') await openLife(reload, 'wipe', r.assetTag);
+        else if (action === 'sell') openSaleForm({ ...r, id: r.assetId, currentEmployeeName: r.holderName }, await api('/assets/' + r.assetId + '/sale-options'), reload);
+      } catch (err) {
+        toast(err.message, 'error');
+        if ([404, 409].includes(err.status)) reload();
+      } finally {
+        button.disabled = false;
+      }
     }
 
-    el.innerHTML=`<section class="po-desk">
-      <a href="#/assets" class="po-back"><span class="ms">arrow_back</span>${esc(t('nav.hardware'))}</a>
-      <header class="po-head"><div><h1>${esc(t('po.title'))}</h1><p>${esc(t('po.info'))}</p></div>
-        ${button('create','draft')}</header>
+
+    host.innerHTML=`<section class="po-desk">
       ${data.items.length ? `<div class="po-tools">
         <input type="search" class="input" placeholder="${esc(t('common.search'))}" aria-label="${esc(t('common.search'))}">
         <select class="input" aria-label="${esc(t('common.status'))}"><option value="">${esc(t('common.status'))}</option>
@@ -156,14 +250,14 @@ Views.purchases = async function (el, params = {}) {
       <div class="po-orders">${data.items.map(item).join('')}</div>
       <p hidden data-empty>${esc(t('common.noResults'))}</p>
     </section>`;
-    const o=el.querySelector('.po-desk');
-    const search=o.querySelector('input'), status=o.querySelector('select');
+    const o=host.querySelector('.po-desk');
+    const search=o.querySelector('.po-tools input'), status=o.querySelector('.po-tools select');
     function filter(){
       const query=search.value.trim().toLocaleLowerCase(i18nLang());
       let count=0;
       o.querySelectorAll('[data-po]').forEach((row,i)=>{
         const p=data.items[i];
-        const text=[p.item,'PO-'+p.id,p.requester,p.department,p.invoiceRef,...p.quotes.map(q=>q.vendor)].join(' ');
+        const text=[p.item,'PO-'+p.id,p.requester,p.department,p.invoiceRef,...p.renewals.map(x=>x.tag),...p.quotes.map(q=>q.vendor)].join(' ');
         row.hidden=!!((status.value && stateOf(p)!==status.value)||!text.toLocaleLowerCase(i18nLang()).includes(query));
         if(!row.hidden) count++;
       });
@@ -172,13 +266,22 @@ Views.purchases = async function (el, params = {}) {
     search?.addEventListener('input',filter);
     status?.addEventListener('change',filter);
     o.querySelector('[data-po][open]')?.scrollIntoView({block:'nearest'});
-    o.addEventListener('click', async (e) => {
+    o.addEventListener('change', (e) => {
+      const row = e.target.closest('.po-quote')?.closest('[data-po]');
+      if (row) row.querySelector('[data-balance]').innerHTML = purchaseBalance(data.items.find((x) => x.id === row.dataset.po).balances[e.target.value]);
+    });
+    el.querySelector('[data-po-new]').onclick = (e) => act(e.currentTarget);
+    o.addEventListener('click', (e) => {
+      const step = e.target.closest('[data-old]');
+      if (step) return closeOld(step.dataset.old, data.replacements.find((r) => r.assetId === step.dataset.asset), step);
       const b = e.target.closest('[data-action]');
-      if (!b) return;
-      const action = b.dataset.action,
+      if (b) act(b);
+    });
+    async function act(b) {
+      const action = b.dataset.action || 'create',
         id = b.closest('[data-po]')?.dataset.po;
       const current = data.items.find((x) => x.id === id);
-      const index = b.closest('[data-idx]')?.dataset.idx;
+      const index = action === 'submit' ? b.closest('[data-po]').querySelector('.po-quote input:checked').value : undefined;
       let previewBox, previewVersion=0, ready=false;
       async function preview(person) {
         const version=++previewVersion;
@@ -190,7 +293,9 @@ Views.purchases = async function (el, params = {}) {
         try {
           const result=await api(url,{method:'POST',body:{action:'preview',id,index,requester:person.id}});
           if(version!==previewVersion)return;
-          previewBox.textContent=t('hr.reviewer')+' · '+result.steps.map(step=>step.join(', ')).join(' → ');
+          previewBox.innerHTML=`<span>${esc(t('hr.reviewer')+' · '+result.steps.map(step=>step.join(', ')).join(' → '))}</span>
+            ${current.deviceDepartment ? `<span>${esc(t('po.deptFixed').replace('{name}', () => result.department))}</span>` : ''}
+            ${purchaseBalance(result.balance)}`;
           ready=true;
           submit.disabled=false;
         } catch(err) {
@@ -203,7 +308,8 @@ Views.purchases = async function (el, params = {}) {
         try { await Companies.load(); } catch(err) { toast(err.message,'error'); return; }
       }
       if(!o.isConnected) return;
-      let readReceipt;
+      let readReceipt, readOld = () => ({});
+      const waiting = hardware ? current.renewals.filter((x) => !x.replacedAt) : [];
       const forms = {
         create: [{ ...field('item'), placeholder:t('cat.findPh') }, { ...field('quantity', 'number'), value: 1 }],
         revise: [{type:'html',full:true,html:esc(t('v120.cancel.approval.and.reopen.the.purchase'))}],
@@ -216,6 +322,7 @@ Views.purchases = async function (el, params = {}) {
           field('invoice'),
           ...(hardware ? [
             {type:'html',full:true,html:receiptFields(canRegister,current)},
+            ...(waiting.length > 1 ? [{type:'html',full:true,html:pickOld(waiting)}] : []),
             field('warranty','date',false)
           ] : [
             {name:'units',type:'number',required:true,label:t('po.quantity'),value:current.quantity-current.receivedQuantity},
@@ -223,13 +330,12 @@ Views.purchases = async function (el, params = {}) {
           ]),
         ],
         order: [{type:'html',full:true,html:
-          `<p class="cell-sub">${esc(t('po.info'))}</p>`},{name:'expected',type:'date',label:t('v120.expected.delivery')}],
+          `<p class="cell-sub">${esc(t('po.info'))}</p><div data-order-balance>${purchaseBalance(current?.balance)}</div>`},{name:'expected',type:'date',label:t('v120.expected.delivery')}],
         cancel: [],
       };
       const requestId=action==='receive'?Array.from(crypto.getRandomValues(new Uint8Array(16)),(b,i)=>
         (i===6?(b&15)|64:i===8?(b&63)|128:b).toString(16).padStart(2,'0')).join('').replace(/(.{8})(.{4})(.{4})(.{4})(.*)/,'$1-$2-$3-$4-$5'):undefined;
       const fields = forms[action];
-      if (!fields) return;
       if (current)
         fields.unshift({
           type: 'html',
@@ -241,12 +347,12 @@ Views.purchases = async function (el, params = {}) {
       if(action==='create')fields.unshift({type:'html',full:true,html:progress(0)+`<p class="po-hint">${esc(t('po.guide'))}</p>`});
       let saved;
       formModal({
-        title:b.textContent, wide:true, fields,
+        title:b.textContent.replace(/^add\s*/,''), wide:true, fields,
         submitLabel:action==='create'?'po.create':action==='submit'?'lc.approval':action==='revise'?'common.confirm':b.textContent,
         onClose(){
-          if(saved && o.isConnected && !isStaleView(el)) {
+          if(saved && o.isConnected && el.dataset.navGen===generation) {
             toast(t('common.saved'),'success');
-            Views.purchases(el,{open:saved.id});
+            show([saved.id]);
           }
         },
         onMount(overlay,f){
@@ -257,20 +363,17 @@ Views.purchases = async function (el, params = {}) {
           }
           if(action==='create'){
             const input=f.elements.namedItem('item');
-            input.maxLength=160;
-            input.autocomplete='off';
             Object.assign(f.elements.quantity,{min:'1',max:'1000000',step:'1'});
-            if(Auth.canIam('catalog','read'))api('/catalog').then(rows=>{
-              if(!f.isConnected||!Array.isArray(rows))return;
-              const list=document.createElement('datalist');
-              list.id='po-catalog';
-              for(const row of rows)list.append(new Option(row.category,[row.brand,row.model].join(' ')));
-              f.append(list);
-              input.setAttribute('list',list.id);
-            }).catch(()=>{});
+            suggestProducts(input);
             input.focus();
           }
           if(hardware) readReceipt=mountReceipt(f,current);
+          if(waiting.length>1) readOld=mountOld(f,waiting);
+          // Other orders may have been placed since this page was opened.
+          if(action==='order')api(url).then(now=>{
+            const box=f.querySelector('[data-order-balance]'),fresh=now.items.find(x=>x.id===id);
+            if(box&&fresh)box.innerHTML=purchaseBalance(fresh.balance);
+          }).catch(()=>{});
           if(f.elements.units){
             f.elements.units.min=1;
             f.elements.units.max=current.quantity-current.receivedQuantity;
@@ -281,10 +384,137 @@ Views.purchases = async function (el, params = {}) {
           if(action==='submit'&&!ready)throw new Error(t('v18.noManager'));
           try {
             saved=await api(url,{method:'POST',body:{...d,id,index,action,requestId,
-              approvalId:current?.approvalId,...(hardware?readReceipt():{})}});
+              approvalId:current?.approvalId,...(hardware?readReceipt():{}),...readOld()}});
           }catch(err){throw new Error(errorText(err.message));}
         },
       });
-    });
+    }
+}
 
-};
+/** Budget and sharing forms. Sharing is for the Owner and an unrestricted Admin, as before. */
+async function setupPlan(host, year, reload, used) {
+  const path = '/assets/renewals/access';
+  try {
+    const shares = Auth.can('manageRenewals');
+    const { managers, departments, grants } = shares ? await api(path)
+      : { managers: [], grants: [], departments: (await departmentNames(used)).map((name) => ({ id: name, name })) };
+    const dept = departments.map((x) => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+    const picker = `<label>${t('hr.department')}<select class="input" required name="department"><option value="">—</option>${dept}</select></label>`;
+    host.innerHTML = `<details class="card card-pad"><summary><span class="ms">savings</span> ${t('po.budget')} · ${year}</summary>
+    <form data-plan>${picker}
+    <label>${t('po.currency')}<select class="input" name="currency">${Intl.supportedValuesOf('currency')
+      .map((c) => `<option ${c === appCurrency() ? 'selected' : ''}>${c}</option>`)
+      .join('')}</select></label>
+    <label>${t('po.limit')}<input class="input" name="amount" type="number" required min="0.01" step="0.01"></label>
+    <button class="btn btn-primary">${t('common.save')}</button></form></details>
+    ${shares ? `<details class="card card-pad"><summary><span class="ms">group_add</span> ${t('lc.share')}</summary>
+    <p>${t('lc.scope')}</p>
+    <form data-share><label>${t('hr.manager')}<select required class="input" name="user"><option value="">—</option>
+    ${managers.map((m) => `<option value="${m.id}">${esc(m.full_name)} · ${esc(m.email)}</option>`).join('')}</select></label>
+    ${picker}<button class="btn btn-primary" ${managers.length ? '' : 'disabled'}>${t('lc.share')}</button></form>
+    ${!managers.length ? t('lc.empty') : ''}
+    ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>` : ''}`;
+    const reread = async () => {
+      await setupPlan(host, year, reload, used);
+      host.querySelector('details:last-child').open = true;
+    };
+    async function save(button, body, plan = false) {
+      const who = plan ? null : body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove];
+      const about = plan
+        ? { name: body.department, sub: [year, fmtMoney(+body.amount, body.currency)] }
+        : { name: who?.full_name, sub: [who?.email, departments.find(x => x.id === body.department)?.name || who?.name] };
+      button.disabled = true;
+      try {
+        if (!await confirmAction(plan ? 'budget' : body.enabled ? 'shareOn' : 'shareOff', {
+          ...about, errorText: err => err.message === 'Invalid grant' ? t('lc.check') : err.message,
+          refresh: plan ? reload : reread,
+          run: () => api(plan ? '/dashboard/budgets' : path, { method: 'POST', body }),
+        })) return;
+        toast(t('common.saved'), 'success');
+        if (plan) return reload();
+        await reread();
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    }
+    host.querySelector('[data-plan]').onsubmit = (e) => {
+      e.preventDefault();
+      const body = Object.fromEntries(new FormData(e.target));
+      body.department = departments.find((x) => x.id === body.department).name;
+      save(e.target.querySelector('button'), { ...body, year }, true);
+    };
+    if (shares) host.querySelector('[data-share]').onsubmit = (e) => {
+      e.preventDefault();
+      save(e.target.querySelector('button'), {
+        ...Object.fromEntries(new FormData(e.target)),
+        enabled: true,
+      });
+    };
+    host.querySelectorAll('[data-remove]').forEach(
+      (button) =>
+        (button.onclick = () => {
+          const g = grants[button.dataset.remove];
+          save(button, { user: g.user_id, department: g.department_id, enabled: false });
+        }),
+    );
+  } catch (err) {
+    host.textContent = err.message;
+  }
+}
+
+/** Budgets of one year: every department for those who set them, the shared ones for a manager. */
+async function purchaseBudgets(host, year = new Date().getFullYear()) {
+  const selfService = isPortalUser() || isHrConfined();
+  const path = (selfService ? '/me/renewals/report' : '/dashboard/budgets') + '?year=' + year;
+  const reload = () => { if (host.isConnected) purchaseBudgets(host, year); };
+  host.innerHTML = `<section class="renew-report"><header>
+    <form><label>${esc(t('po.year'))} <input class="input" type="number" min="2000" max="2200" required value="${year}"></label>
+    <button class="btn btn-outline" aria-label="${esc(t('common.refresh'))}"><span class="ms">refresh</span></button></form>
+    ${Auth.can('manageRenewals') ? '<button class="btn btn-outline" data-xlsx disabled><span class="ms">download</span>Excel</button>' : ''}</header>
+    <div class="renew-tools"></div><p class="cell-sub">${esc(t('lc.basis'))}</p><div class="renew-grid" aria-live="polite">…</div></section>`;
+  const grid = host.querySelector('.renew-grid'), form = host.querySelector('header form'), download = host.querySelector('[data-xlsx]');
+  form.onchange = () => { if (form.checkValidity()) form.requestSubmit(); };
+  form.onsubmit = (e) => { e.preventDefault(); purchaseBudgets(host, form.querySelector('input').valueAsNumber); };
+  if (download) download.onclick = async () => {
+    download.disabled = true;
+    try {
+      const file = await api(`/assets/renewals/report?year=${year}&xlsx=1&lang=${encodeURIComponent(i18nLang())}`);
+      const a = document.createElement('a');
+      a.href = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,' + file.body;
+      a.download = `ITACM-${year}.xlsx`;
+      a.click();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      download.disabled = false;
+    }
+  };
+  let report;
+  try {
+    report = await api(path);
+  } catch (err) {
+    if (grid.isConnected) grid.textContent = err.message;
+    return;
+  }
+  if (!grid.isConnected) return;
+  if (report.canEdit) setupPlan(host.querySelector('.renew-tools'), year, reload, report.rows.map((x) => x.department));
+  const line = (p, currency) => `<li><strong>${esc(p.po)}${p.asset ? ' · ' + esc(p.asset) : ''}</strong><br>${esc(p.item)} × ${p.quantity}${
+    currency ? `<br>${esc(t('po.received'))} ${p.received}/${p.quantity} · ${esc(fmtMoney(p.total, currency))} · ${esc(p.ordered ? fmtDate(p.ordered) : t('lc.approvedOpen'))}` : ''}</li>`;
+  const card = (x) => {
+    const money = (n) => fmtMoney(n, x.currency);
+    const ceiling = Math.max(x.planned || 0, x.ordered + x.approved, x.pending, 1);
+    const bars = [['po.limit', x.planned], ['po.waiting', x.pending], ['lc.approvedOpen', x.approved], ['po.ordered', x.ordered], ['lc.actual', x.actual]];
+    return `<article class="card card-pad"><header><strong>${esc(x.department)} · ${esc(x.currency)}</strong>
+      ${x.planned === null ? `<b class="loan-alert">${esc(t('po.noMatch'))}</b>` : x.available < 0 ? `<b class="loan-alert">${esc(t('lc.exceeded'))}</b>` : ''}</header>
+      ${x.planned === null ? '' : `<small>${esc(t('po.remaining'))}</small><h2${x.available < 0 ? ' class="po-short"' : ''}>${esc(money(x.available))}</h2>`}
+      ${bars.filter(([key]) => key !== 'po.limit' || x.planned !== null).map(([key, n]) =>
+        `<label>${esc(t(key))}<b>${esc(money(n))}</b><progress data-bar="${key.split('.')[1]}" value="${n}" max="${ceiling}"></progress></label>`).join('')}
+      ${x.items.length ? `<details><summary>${esc(t('po.orders'))} · ${x.items.length}</summary><ul>${x.items.map((p) => line(p, x.currency)).join('')}</ul></details>` : ''}</article>`;
+  };
+  grid.innerHTML = report.rows.map(card).join('')
+    + (report.drafts.length ? `<article class="card card-pad"><strong>${esc(t('lc.refresh'))} · ${esc(t('po.plain'))}</strong><ul>${report.drafts.map((p) => line(p)).join('')}</ul></article>` : '')
+    || `<p class="po-hint">${esc(t('po.noMatch'))}</p>`;
+  if (download) download.disabled = false;
+}

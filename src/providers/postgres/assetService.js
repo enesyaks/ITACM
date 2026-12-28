@@ -260,6 +260,7 @@ const ASSET_SELECT = `SELECT a.*,
   cm.lifecycle_months AS model_lifecycle_months,
   COALESCE(lic.related_licenses, '[]'::json) AS related_licenses_json,
   COALESCE(par.parents_json, '[]'::json) AS parents_json,
+  (SELECT nullif(btrim(e.department),'') FROM employees e WHERE e.id = a.current_employee_id) AS department,
   rn.renewal
  FROM assets a
  LEFT JOIN companies co ON co.id = a.company_id

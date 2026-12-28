@@ -1,8 +1,4 @@
 Views.dashboard = async function (el, params = {}) {
-  if (params.purchases==='1' && Auth.canIam('procurement','manage')) {
-    location.replace('#/assets?purchases=1');
-    return;
-  }
   if (params.operations==='1' && Auth.canIam('automation','manage')) {
     location.replace('#/automation');
     return;
