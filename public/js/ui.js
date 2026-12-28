@@ -671,7 +671,8 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
         const btn = overlay.querySelector('.modal-foot .btn-primary');
         btn.disabled = true;
         try {
-          await onSubmit(data);
+          // false: called off in a window of its own; the form stays as it was.
+          if (await onSubmit(data) === false) { btn.disabled = false; return; }
           closeModal(false, overlay);
         } catch (err) {
           btn.disabled = false;
@@ -945,31 +946,195 @@ function mountCombobox(container, {
 }
 
 /**
- * Ask before doing something. `onYes` may open a window of its own; only the
- * question closes afterwards. Options: `html` (extra body, already escaped),
- * `title`, `okText`, `danger`, `stack` (keep the window underneath open) and
- * `onCancel` (dismissed without a yes, or the work failed and was given up).
+ * Every question the app asks before doing something. id: [kind, icon, busy word,
+ * bullets, undo line, extra]. Kinds: plain (nothing is lost), caution (can be put
+ * right, but somebody feels it now), final (no way back). Bullets are a count of
+ * cf.<id>.1..n or a list of keys; the undo line is cf.<id>.u unless named.
+ * `extra`: ok (another button text), purple (a final approval: red would read as
+ * "reject"), undoIcon, retry (a 409 here only means "busy", so it may be retried).
  */
-function confirmModal(message, onYes, { html = '', title, okText, danger = true, stack = false, onCancel } = {}) {
-  let done = false;
-  openModal({
-    title: title || t('common.confirm'),
-    stack,
-    onClose: () => { if (!done && onCancel) onCancel(); },
-    body: `${html}${message ? `<p style="margin:0;white-space:pre-line">${esc(message)}</p>` : ''}`,
-    foot: `<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>
-           <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="confirm-yes">${esc(okText || t('common.confirm'))}</button>`,
-    onMount(overlay) {
-      const yes = $('#confirm-yes', overlay);
-      yes.addEventListener('click', async () => {
-        const label = yes.innerHTML;
-        yes.disabled = true;
-        yes.innerHTML = '<span class="btn-spin"></span>' + label;
-        done = true;
-        try { await onYes(); closeModal(false, overlay); }
-        catch (err) { done = false; yes.disabled = false; yes.innerHTML = label; toast(err.message, 'error'); }
-      });
-    },
+const CONFIRMS = {
+  backup: ['plain', 'cloud_upload', 'start', 2, '', { retry: true }],
+  backupSave: ['caution', 'settings_backup_restore', 'save', 3],
+  block: ['caution', 'person_off', 'do', 3, 'cf.u.any'],
+  userDel: ['final', 'delete_forever', 'del', 3, 'cf.u.no'],
+  sso: ['caution', 'link_off', 'do', 1],
+  roleMe: ['caution', 'manage_accounts', 'save', 1],
+  ownerOff: ['caution', 'manage_accounts', 'save', 1],
+  group: ['final', 'group_off', 'del', 1, 'cf.u.no'],
+  mfa: ['caution', 'phonelink_lock', '', 1, null],
+  lock: ['caution', 'lock_clock', 'do', 1],
+  end: ['caution', 'logout', 'end', 1, 'cf.u.login'],
+  endAll: ['caution', 'logout', 'end', 1, 'cf.u.login'],
+  endMine: ['caution', 'logout', 'end', ['cf.end.1'], '', { ok: 'cf.end.ok' }],
+  sell: ['final', 'sell', 'do', 2, 'cf.u.no', { purple: true }],
+  report: ['caution', 'event_busy', 'del', 1, 'cf.u.again'],
+  verifStop: ['caution', 'event_busy', 'do', 2],
+  rules: ['caution', 'rule', 'start', 1],
+  retryJob: ['caution', 'replay', 'start', 2, '', { ok: 'cf.retry' }],
+  pastStart: ['plain', 'event', 'save', 1],
+  zimDrop: ['caution', 'scan_delete', 'del', 1],
+  zimSave: ['final', 'rule', 'save', 2, 'cf.u.no', { purple: true }],
+  change: ['caution', 'published_with_changes', 'appr', 1],
+  team: ['caution', 'group_remove', 'del', 1, 'cf.u.again'],
+  acting: ['caution', 'badge', 'save', 1],
+  purchase: ['final', 'shopping_cart', 'appr', 1, 'cf.u.appr', { purple: true }],
+  scrap: ['final', 'recycling', 'appr', 1, 'cf.u.appr', { purple: true }],
+  sale: ['final', 'sell', 'appr', 1, 'cf.u.appr', { purple: true }],
+  loan: ['caution', 'event_repeat', 'appr', 0],
+  request: ['final', 'fact_check', 'appr', 1, 'cf.u.appr', { purple: true }],
+  reject: ['caution', 'block', 'rej', 1, '', { undoIcon: 'info' }],
+  denyLoan: ['caution', 'event_busy', 'rej', 1, '', { undoIcon: 'info' }],
+  withdraw: ['caution', 'undo', 'do', 2],
+  grant: ['caution', 'person_add', 'do', 2],
+  stopAccess: ['caution', 'person_off', 'do', 2, 'cf.u.any'],
+  doc: ['final', 'delete_forever', 'del', 2],
+  lineBack: ['caution', 'sim_card', 'do', 1],
+  lineCancel: ['caution', 'sim_card', 'do', 2],
+  count: ['final', 'inventory', 'end', 2, 'cf.u.no'],
+  article: ['final', 'delete_forever', 'del', 1, 'cf.u.no'],
+  ai: ['caution', 'auto_awesome', 'del', 2],
+  mail: ['caution', 'mail', 'del', 2],
+  apiKey: ['final', 'key_off', 'do', 1],
+  field: ['final', 'delete_forever', 'del', 1, 'cf.u.no'],
+  location: ['caution', 'location_off', 'del', 1],
+  proofOn: ['plain', 'verified_user', 'save', 1],
+  proofOff: ['caution', 'remove_moderator', 'save', 2],
+  takeBack: ['caution', 'assignment_return', 'do', 1],
+  extend: ['plain', 'event_repeat', 'do', 1, '', { undoIcon: 'info' }],
+  book: ['plain', 'event_available', 'do', 1],
+  release: ['caution', 'event_busy', 'do', 1],
+  wipeCancel: ['caution', 'cancel', 'do', 1],
+  wipeReject: ['caution', 'block', 'rej', ['cf.wipeCancel.1'], 'cf.wipeCancel.u'],
+  wipeVerify: ['final', 'verified_user', 'do', 1, '', { purple: true }],
+  wipeUpload: ['final', 'upload_file', 'do', 1, '', { purple: true }],
+  budget: ['plain', 'savings', 'save', 1, 'cf.u.change'],
+  shareOn: ['plain', 'person_add', 'save', 1],
+  shareOff: ['caution', 'person_remove', 'do', 1],
+  rule: ['caution', 'rule', 'del', 2],
+  mfaOn: ['caution', 'phonelink_lock', 'save', 1, 'cf.u.change'],
+  mfaOff: ['caution', 'phonelink_lock', 'save', 0, 'cf.u.change', { ok: 'cf.proofOff.ok' }],
+  msLink: ['caution', 'link', 'do', 2],
+  msUnlink: ['caution', 'link_off', 'do', 2],
+  msSkip: ['caution', 'person_off', 'do', ['cf.msUnlink.2', 'cf.msSkip.2'], 'cf.msUnlink.u'],
+  msRestore: ['caution', 'person_add', 'do', 1],
+  msSync: ['caution', 'sync', 'start', 2],
+  sameName: ['plain', 'content_copy', 'save', 1],
+  supplier: ['final', 'delete_forever', 'del', 3, 'cf.u.no'],
+  contract: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
+  stockCard: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
+  company: ['final', 'delete_forever', 'del', 2, 'cf.u.no'],
+  dept: ['caution', 'domain_disabled', 'del', 2],
+};
+const UNDO_ICONS = { plain: 'check_circle', caution: 'undo', final: 'lock' };
+
+/**
+ * The one confirmation window. `run(value)` does the work while the window
+ * waits: it stays open with the reason when the work fails, and a second click
+ * sends nothing. Resolves to what `run` returned (or true) once the window is
+ * gone, and to false when it was called off.
+ *
+ * `name`/`sub` (text or list) name the record, `rows` lists facts ([label, text]), `vars` fills
+ * {x} in the texts, `show` picks bullets (1-based), `undo` swaps the last line. `reason: { max }` asks why,
+ * `select: { label, options }` offers a choice; both reach `run`. `receipt` keeps
+ * the button off until the box is ticked. `refresh` runs once a window that turned
+ * out to show something outdated is closed. Without `run` it only informs.
+ */
+function confirmAction(id, {
+  name, sub, icon, rows = [], vars = {}, show, undo, reason, select, receipt = false,
+  errorText = approvalErrorText, refresh, run,
+} = {}) {
+  const [kind, defaultIcon, busyWord, bullets, defaultUndo, extra = {}] = CONFIRMS[id];
+  const undoKey = defaultUndo === null ? null : undo || defaultUndo || `cf.${id}.u`;
+  const about = Array.isArray(sub) ? sub.filter(Boolean).join(' · ') : sub;
+  const say = (key) => Object.entries(vars).reduce((text, [k, v]) => text.replaceAll(`{${k}}`, v ?? '—'), t(key));
+  const mark = (glyph) => `<span class="ms" aria-hidden="true">${esc(glyph)}</span>`;
+  const lines = (Array.isArray(bullets) ? bullets : Array.from({ length: bullets }, (_, i) => `cf.${id}.${i + 1}`))
+    .filter((_, i) => !show || show.includes(i + 1));
+  const facts = rows.filter(([, value]) => value != null && value !== '');
+  const okText = say(extra.ok || `cf.${id}.ok`);
+  return new Promise((resolve) => {
+    let working = false;
+    let stale = false;
+    let closed = false;
+    let finished = false;
+    openModal({
+      stack: true,
+      title: say(`cf.${id}.t`),
+      onClose() {
+        closed = true;
+        if (working || finished) return;
+        resolve(false);
+        if (stale && refresh) refresh();
+      },
+      body: `<div class="cfm" data-kind="${kind}">
+        ${name ? `<div class="cfm-record">${mark(icon || defaultIcon)}<div><strong>${esc(name)}</strong>${about ? `<small>${esc(about)}</small>` : ''}</div></div>` : ''}
+        ${facts.length ? `<dl>${facts.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
+        ${lines.length ? `<ul class="cfm-lines">${lines.map((key) => `<li>${esc(say(key))}</li>`).join('')}</ul>` : ''}
+        ${select ? `<label><span>${esc(select.label)}</span><select data-cfm-value>${select.options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select></label>` : ''}
+        ${reason ? `<label><span>${esc(t('cf.reject.label'))}</span><textarea data-cfm-value rows="4" maxlength="${reason.max}" aria-required="true"></textarea><small>${esc(t('cf.reject.help'))}</small></label>` : ''}
+        ${receipt ? `<label class="cfm-check"><input type="checkbox" data-cfm-receipt><span>${esc(t('lc.confirm'))}</span></label>` : ''}
+        ${undoKey === null ? '' : `<div class="cfm-undo">${mark(extra.undoIcon || UNDO_ICONS[kind])}<span>${esc(say(undoKey))}</span></div>`}
+        <div class="cfm-error" role="alert" hidden></div>
+      </div>`,
+      foot: run ? `<button type="button" class="btn btn-outline" data-close>${esc(t('cf.back'))}</button>
+        <button type="button" class="btn ${kind === 'final' && !extra.purple ? 'btn-danger' : 'btn-primary'}" data-cfm-ok${receipt ? ' disabled' : ''}>${esc(okText)}</button>`
+        : `<button type="button" class="btn btn-primary" data-close>${esc(t('common.close'))}</button>`,
+      onMount(overlay) {
+        const back = $('.modal-foot [data-close]', overlay);
+        if (!run) { back.focus(); return; }
+        const ok = $('[data-cfm-ok]', overlay);
+        const field = reason || select ? $('[data-cfm-value]', overlay) : null;
+        const box = $('.cfm-error', overlay);
+        if (reason) field.addEventListener('input', () => field.removeAttribute('aria-invalid'));
+        const tick = receipt ? $('[data-cfm-receipt]', overlay) : null;
+        if (tick) tick.addEventListener('change', () => { ok.disabled = !tick.checked; });
+        ((reason && field) || tick || (kind === 'final' ? back : ok)).focus();
+        ok.addEventListener('click', async () => {
+          if (working || finished) return;
+          const value = field ? field.value.trim() : undefined;
+          if (reason && !value) {
+            field.setAttribute('aria-invalid', 'true');
+            field.focus();
+            return;
+          }
+          const locked = [ok, back, field, tick].filter(Boolean);
+          working = true;
+          box.hidden = true;
+          locked.forEach((el) => { el.disabled = true; });
+          ok.innerHTML = `<span class="btn-spin" aria-hidden="true"></span>${esc(t('cf.w.' + busyWord))}`;
+          try {
+            const result = await run(value);
+            finished = true;
+            closeModal(false, overlay);
+            resolve(result ?? true);
+          } catch (err) {
+            working = false;
+            stale = err.status === 404 || (approvalMoved(err) && !extra.retry);
+            const text = errorText(err);
+            if (closed) {
+              toast(text, 'error');
+              resolve(false);
+              if (stale && refresh) refresh();
+              return;
+            }
+            locked.forEach((el) => { el.disabled = false; });
+            box.innerHTML = `${mark('error')}<span>${esc(text)}</span>`;
+            box.hidden = false;
+            box.scrollIntoView?.({ block: 'nearest' });
+            if (stale) {
+              ok.remove();
+              if (field) field.disabled = true;
+              back.textContent = t('common.close');
+              back.focus();
+            } else {
+              ok.textContent = t('cf.retry');
+              ok.focus();
+            }
+          }
+        });
+      },
+    });
   });
 }
 
@@ -983,43 +1148,6 @@ async function refusalText(resp) {
 function mailNotSentText(result) {
   if (result.emailStatus !== 'failed') return t('emp.grantSmtpOff');
   return t('emp.grantEmailFailed') + (result.emailError ? ` (${result.emailError})` : '');
-}
-
-/**
- * A yes/no question in the app's own window. Resolves to true or false once the
- * window is gone, so the caller may open or close another one straight away.
- */
-function askConfirm(message, opts = {}) {
-  return new Promise((resolve) => {
-    confirmModal(message, () => { setTimeout(() => resolve(true)); },
-      { stack: true, danger: false, ...opts, onCancel: () => resolve(false) });
-  });
-}
-
-/** The reason for a refusal: resolves to the text, or null when it is called off. */
-function askReason(okText) {
-  return new Promise((resolve) => {
-    const label = t('v120.rejection.reason');
-    confirmModal('', () => {
-      const box = $('#ask-reason');
-      const reason = box.value.trim();
-      if (!reason) {
-        box.setAttribute('aria-invalid', 'true');
-        box.focus();
-        throw new Error(t('ob.err.required').replace('{field}', label));
-      }
-      setTimeout(() => resolve(reason));
-    }, {
-      stack: true,
-      title: label,
-      okText: okText || t('ch.reject'),
-      html: `<textarea id="ask-reason" rows="4" maxlength="1000" aria-label="${esc(label)}" aria-required="true"></textarea>`,
-      onCancel: () => resolve(null),
-    });
-    const box = $('#ask-reason');
-    box.addEventListener('input', () => box.removeAttribute('aria-invalid'));
-    box.focus();
-  });
 }
 
 /**

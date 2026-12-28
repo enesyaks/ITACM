@@ -607,3 +607,56 @@
   .rule-field :is(select,input,label) {min-width:0;width:100%}
   .rule-field:has(option[value="off"]:checked) {background:var(--surface-low);color:var(--on-surface-variant)}
 }
+
+/* The one confirmation window (confirmAction in ui.js). --tone follows what the action costs. */
+.cfm { --tone:var(--primary); display:grid; gap:16px; overflow-wrap:anywhere; }
+.cfm[data-kind=caution] { --tone:var(--amber-600); }
+.cfm[data-kind=final] { --tone:var(--rose-700); }
+[data-theme=dark] .cfm[data-kind=caution] { --tone:#fbbf24; }
+[data-theme=dark] .cfm[data-kind=final] { --tone:#ff8f88; }
+.cfm [hidden] { display:none; }
+.cfm-record {
+  display:flex; gap:14px; align-items:center; padding:14px; border-radius:14px;
+  border:1px solid color-mix(in srgb,var(--tone) 28%,var(--surface));
+  background:color-mix(in srgb,var(--tone) 7%,var(--surface));
+}
+.cfm-record > .ms {
+  flex:none; width:44px; height:44px; display:grid; place-items:center; border-radius:12px;
+  font-size:24px; color:var(--tone); background:color-mix(in srgb,var(--tone) 15%,var(--surface));
+}
+.cfm-record > div { min-width:0; }
+.cfm-record strong { display:block; font-size:16px; line-height:1.35; color:var(--on-surface); }
+.cfm-record small { display:block; font-size:13.5px; line-height:1.45; color:var(--on-surface-variant); }
+.cfm dl { margin:0; padding:0 14px; border:1px solid var(--outline-variant); border-radius:14px; }
+.cfm dl div { display:grid; grid-template-columns:42% 1fr; gap:10px; align-items:center; padding:10px 0; font-size:14px; }
+.cfm dl div + div { border-top:1px solid var(--outline-variant); }
+.cfm dt { color:var(--on-surface-variant); }
+.cfm dd { margin:0; text-align:end; font-weight:650; color:var(--on-surface); }
+.cfm-lines { margin:0; padding:0; list-style:none; display:grid; gap:9px; font-size:15px; line-height:1.5; color:var(--on-surface); }
+.cfm-lines li { display:flex; gap:10px; }
+.cfm-lines li::before { content:''; flex:none; width:6px; height:6px; margin-top:9px; border-radius:50%; background:var(--outline); }
+.cfm-undo {
+  display:flex; gap:10px; align-items:flex-start; padding-top:14px; border-top:1px solid var(--surface-container);
+  font-size:14px; line-height:1.5; color:var(--on-surface-variant);
+}
+.cfm-undo .ms, .cfm-error .ms { flex:none; font-size:20px; }
+.cfm[data-kind=final] .cfm-undo { color:var(--tone); font-weight:650; }
+.cfm label { display:grid; gap:7px; font-size:14px; font-weight:600; color:var(--on-surface); }
+.cfm label small { font-weight:400; font-size:13px; color:var(--on-surface-variant); }
+.cfm :is(textarea, select) { width:100%; font-size:15px; font-weight:400; }
+.cfm textarea { min-height:92px; }
+.cfm .cfm-check {
+  display:flex; align-items:center; gap:10px; min-height:48px; padding:10px 14px; border-radius:12px; cursor:pointer;
+  background:color-mix(in srgb,var(--primary) 10%,var(--surface));
+}
+.cfm-check input { width:18px; height:18px; flex:none; accent-color:var(--primary); }
+.cfm-error {
+  display:flex; gap:10px; padding:12px 14px; border-radius:12px; font-size:14px; line-height:1.5;
+  color:var(--rose-700); background:color-mix(in srgb,var(--rose-700) 10%,var(--surface));
+}
+[data-theme=dark] .cfm-error { color:#ffb4ab; background:#4a1c1f; }
+.modal:has(.cfm) .modal-foot .btn { min-height:44px; height:auto; white-space:normal; }
+.modal:has(.cfm) .modal-head h3 { font-size:18px; }
+.modal:has(.cfm) .btn-danger { background:var(--danger-fill); border-color:var(--danger-fill); color:#fff; }
+/* A short message must not cover the decision. */
+.modal-overlay.modal-stacked:has(.cfm) { z-index:101; }

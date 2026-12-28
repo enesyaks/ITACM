@@ -104,16 +104,13 @@ Views.myTickets = async function (el, params) {
   if (params && params.open) openMine(params.open);
   $('#mtk-new', el).addEventListener('click', openCreate);
   const decideAppr = async (id, decision) => {
-    const note = decision === 'rejected' ? await askReason() : '';
-    if (note === null) return;
-    try { await api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision,note } });
-      toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success'); closeModal(true); Views.myTickets(el);
-    } catch (err) {
-      toast(approvalErrorText(err), 'error');
-      if (approvalMoved(err)) { closeModal(true); Views.myTickets(el); }
-    }
+    const reload = () => { closeModal(true); Views.myTickets(el); };
+    if (!await confirmDecision(byApprId.get(id), decision, { refresh: reload,
+      run: (note = '') => api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision, note } }) })) return;
+    reload();
+    toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
   };
-  el.querySelectorAll('.appr-approve').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); confirmApproval(byApprId.get(b.dataset.id), () => decideAppr(b.dataset.id, 'approved')); }));
+  el.querySelectorAll('.appr-approve').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'approved'); }));
   el.querySelectorAll('.appr-reject').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); decideAppr(b.dataset.id, 'rejected'); }));
   const byApprId = new Map(approvals.map((a) => [a.id, a]));
   el.querySelectorAll('[data-appr]').forEach((card) => card.addEventListener('click', (e) => {
@@ -156,7 +153,7 @@ Views.myTickets = async function (el, params) {
              <button class="btn btn-outline" id="mtk-appr-reject" style="color:var(--rose-700)"><span class="ms ms-sm">close</span> ${esc(t('ch.reject'))}</button>
              <button class="btn btn-primary" id="mtk-appr-approve"><span class="ms ms-sm">check</span> ${esc(t('ch.approve'))}</button>`,
       onMount(ov) {
-        $('#mtk-appr-approve', ov)?.addEventListener('click', () => confirmApproval(a, () => decideAppr(a.id, 'approved')));
+        $('#mtk-appr-approve', ov)?.addEventListener('click', () => decideAppr(a.id, 'approved'));
         $('#mtk-appr-reject', ov)?.addEventListener('click', () => decideAppr(a.id, 'rejected'));
         // Load the ticket's worklog + attachments for the approver — including
         // staff-internal notes/files (IT price research) the requester never sees.

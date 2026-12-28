@@ -206,28 +206,21 @@ Views.changes = async function (el) {
         $('#ch-d-end', ov)?.addEventListener('change', (e) => patch({ scheduledEnd: chFromLocalInput(e.target.value) }));
         $('#ch-d-impl', ov)?.addEventListener('change', (e) => patch({ implementationPlan: e.target.value.trim() }));
         $('#ch-d-roll', ov)?.addEventListener('change', (e) => patch({ rollbackPlan: e.target.value.trim() }));
-        const decide = async (decision) => {
-          try {
-            await api('/changes/' + encodeURIComponent(id) + '/decision', { method: 'POST', body: { decision, note: $('#ch-approve-note', ov).value.trim() } });
-            closeModal(); toast(decision === 'approve' ? t('ch.approved') : t('ch.rejected'), 'success'); refresh();
-          } catch (err) { toast(err.message, 'error'); }
-        };
+        const decide = (decision) => api('/changes/' + encodeURIComponent(id) + '/decision', { method: 'POST', body: { decision, note: $('#ch-approve-note', ov).value.trim() } });
+        const decided = (decision) => { closeModal(false, ov); toast(decision === 'approve' ? t('ch.approved') : t('ch.rejected'), 'success'); refresh(); };
         // Approving starts real work, so show once more what is being approved, as it stands in the window.
         $('#ch-approve', ov)?.addEventListener('click', async () => {
           const shown = (sel) => $(sel, ov).selectedOptions?.[0]?.textContent || '—';
           const when = (sel) => { const v = $(sel, ov).value; return v ? deskTime(chFromLocalInput(v)) : '—'; };
-          const row = (label, value) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${esc(value)}</div></div>`;
-          const yes = await askConfirm(t('ch.approveAsk'), {
-            title: t('ch.approve'), okText: t('ch.approve'),
-            html: `<p style="margin:0 0 12px"><strong>${esc(`${c.number} · ${c.title}`)}</strong></p>
-              <div class="form-grid" style="margin-bottom:14px">
-                ${row(t('tk.type'), shown('#ch-d-type'))}${row(t('ch.risk'), shown('#ch-d-risk'))}
-                ${row(t('ch.start'), when('#ch-d-start'))}${row(t('ch.end'), when('#ch-d-end'))}
-              </div>`,
+          const done = await confirmAction('change', {
+            name: c.title, sub: [c.number, shown('#ch-d-type')],
+            rows: [[t('ch.risk'), shown('#ch-d-risk')], [t('ch.start'), when('#ch-d-start')], [t('ch.end'), when('#ch-d-end')]],
+            refresh: () => { closeModal(false, ov); refresh(); },
+            run: () => decide('approve'),
           });
-          if (yes) decide('approve');
+          if (done) decided('approve');
         });
-        $('#ch-reject', ov)?.addEventListener('click', () => decide('reject'));
+        $('#ch-reject', ov)?.addEventListener('click', () => decide('reject').then(() => decided('reject'), (err) => toast(err.message, 'error')));
       },
     });
   }

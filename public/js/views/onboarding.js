@@ -1,10 +1,13 @@
 /* Employee onboarding wizard + start-day due modal */
 'use strict';
 
-/** A start date in the past is allowed, but only after a yes: it is usually a slip. */
-async function askPastStart(date) {
-  if (!date || date >= todayISO()) return true;
-  return askConfirm(t('onb.pastStart').replace('{date}', () => fmtDate(date)), { okText: t('common.save') });
+/**
+ * A start date in the past is allowed, but only after a yes: it is usually a
+ * slip. Runs `send` either way; false means the question was called off.
+ */
+async function askPastStart(date, name, send) {
+  if (!date || date >= todayISO()) return send();
+  return confirmAction('pastStart', { name, vars: { date: fmtDate(date) }, run: send });
 }
 
 function todayISO() {
@@ -283,10 +286,11 @@ async function openOnboardWizard(existingEmp) {
           payload.department = stash.department || null;
           payload.title = stash.title || null;
         }
-        if (!await askPastStart(stash.startDate)) return;
         try {
           $('#obn-submit', overlay).disabled = true;
-          await api('/onboardings', { method: 'POST', body: payload });
+          const saved = await askPastStart(stash.startDate, mode === 'existing' ? selectedEmp.fullName : stash.fullName,
+            () => api('/onboardings', { method: 'POST', body: payload }));
+          if (saved === false) { $('#obn-submit', overlay).disabled = false; return; }
           toast(t('emp.onboardScheduled'), 'success');
           closeModal();
           if (location.hash.startsWith('#/employees')) {

@@ -37,15 +37,27 @@ function openSaleForm(x,info,done){
         if(f.inert||btn.disabled)return;
         const {saleMode,price,currency,...sale}=Object.fromEntries(new FormData(f));
         if(!sale.buyer.trim())return toast(t('hw.saleBuyer'),'error');
-        if(saleMode==='direct'&&!await askConfirm(`${x.assetTag} → ${sale.buyer} · ${fmtMoney(price,currency)}`,{title:t('v18.direct'),okText:t('v18.direct')}))return;
+        const send=()=>api('/assets/'+x.id,{method:'PUT',body:{status:'Sold',saleMode,saleSnapshot:{status:info.status,holder:info.holder},sale:{...sale,price:`${Number(price).toFixed(2)} ${currency}`}}});
         btn.disabled=f.inert=true;
         try{
-          const r=await api('/assets/'+x.id,{method:'PUT',body:{status:'Sold',saleMode,saleSnapshot:{status:info.status,holder:info.holder},sale:{...sale,price:`${Number(price).toFixed(2)} ${currency}`}}});
+          const r=saleMode==='direct'?await confirmAction('sell',{
+            name:[x.assetTag,[x.brand,x.model].filter(Boolean).join(' ')].filter(Boolean).join(' · '),sub:x.currentEmployeeName,
+            rows:[[t('hw.saleBuyer'),sale.buyer],[t('hw.salePrice'),fmtMoney(price,currency)],[t('hw.saleDate'),fmtDate(sale.date)]],
+            show:info.status==='Assigned'?[1,2]:[1],run:send,
+          }):await send();
+          if(!r)return;
           closeModal();toast(t(r.pendingApproval?'hw.soldPending':'hw.soldOk'),'success');done();
         }catch(err){toast(err.message,'error');}
         finally{btn.disabled=f.inert=false;}
       };
     }});
+}
+
+/** "Chrome · macOS" out of a user agent; empty when it says neither. */
+function browserName(agent){
+  const known=list=>list.find(([mark])=>String(agent||'').includes(mark))?.[1];
+  return [known([['Edg/','Edge'],['OPR/','Opera'],['Firefox/','Firefox'],['Chrome/','Chrome'],['Safari/','Safari']]),
+    known([['iPhone','iPhone'],['iPad','iPad'],['Android','Android'],['Mac OS','macOS'],['Windows','Windows'],['Linux','Linux']])].filter(Boolean).join(' · ');
 }
 
 async function account18(host){
@@ -56,10 +68,9 @@ async function account18(host){
       <div data-push></div>${sessions.map(r=>`<div class="line18"><div><b>${esc(r.ip||'—')}</b> · ${esc(fmtDateTime(r.timestamp))}
         <small>${esc(r.agent||'—')}</small></div>${r.current?`<span class="pill pill-emerald">${ui18('current')}</span>`:`<button class="btn btn-outline" data-end="${esc(r.id)}">${ui18('end')}</button>`}</div>`).join('')}`;
     host.querySelectorAll('[data-end]').forEach(b=>b.onclick=async()=>{
-      if(!await askConfirm(b.parentElement.querySelector('b').textContent,{title:t('v18.end'),okText:t('v18.end'),danger:true}))return;
-      b.disabled=true;
-      try{await api(path,{method:'POST',body:{action:'revoke',id:b.dataset.end}});await account18(host);}
-      catch(e){toast(e.message,'error');b.disabled=false;}
+      const r=sessions.find(x=>x.id===b.dataset.end);
+      if(await confirmAction('endMine',{name:browserName(r.agent)||t('v18.sessions'),sub:[r.ip,fmtDateTime(r.timestamp)],refresh:()=>account18(host),
+        run:()=>api(path,{method:'POST',body:{action:'revoke',id:r.id}})}))await account18(host);
     });
     if(!window.isSecureContext||!('PushManager' in window)||!('serviceWorker' in navigator))return;
     const reg=await navigator.serviceWorker.ready;
@@ -99,8 +110,9 @@ function schedules18(el){
     <select name="frequency" aria-label="${ui18('schedules')}"><option value="daily">${esc(t('int.ldap.sched.daily'))}</option><option value="weekly">${ui18('weekly')}</option></select>
     <select name="hour" aria-label="UTC">${Array.from({length:24},(_,i)=>`<option value="${i}" ${i===9?'selected':''}>${String(i).padStart(2,'0')}:00 UTC</option>`).join('')}</select>
     <button class="btn btn-primary">${esc(t('common.add'))}</button></form><div data-list18></div>`;
+  let rows=[];
   async function load(){
-    const rows=await api(path);
+    rows=await api(path);
     section.querySelector('[data-list18]').innerHTML=rows.map(r=>`<div class="line18"><div><b>${esc(t(names[r.report]))} · ${esc(r.format.toUpperCase())}</b>
       <small>${esc(t(r.frequency==='weekly'?'v18.weekly':'int.ldap.sched.daily'))} · ${esc(fmtDateTime(r.next_at))} · ${esc(t(({failed:'live.failed',running:'backup.running',done:'common.done'})[r.last_state]||'live.queued'))}</small></div>
       <button class="btn btn-outline" data-del="${esc(r.id)}">${esc(t('common.delete'))}</button></div>`).join('');
@@ -112,7 +124,11 @@ function schedules18(el){
   };
   section.onclick=async e=>{
     const id=e.target.dataset.del;
-    if(id&&await askConfirm(t('common.delete')+'?',{okText:t('common.delete'),danger:true}))try{await api(path+'/'+id,{method:'DELETE'});await load();}catch(err){toast(err.message,'error');}
+    const r=id&&rows.find(x=>String(x.id)===id);
+    if(!r)return;
+    const reload=()=>load().catch(err=>toast(err.message,'error'));
+    if(await confirmAction('report',{name:t(names[r.report]),sub:[t(r.frequency==='weekly'?'v18.weekly':'int.ldap.sched.daily'),r.format.toUpperCase()],refresh:reload,
+      run:()=>api(path+'/'+id,{method:'DELETE'})}))await reload();
   };
 }
 function workload18(el){

@@ -11,14 +11,14 @@ const LANGS = ['en', 'tr', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'ru', 'ar',
 const root = path.join(__dirname, '../public');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-/** The few parts of a page that openModal and confirmModal touch. */
+/** The few parts of a page that openModal and confirmAction touch. */
 function page() {
   const nodes = new Map();
   const element = (id) => ({
     id, children: [], isConnected: false, innerHTML: '', className: '', style: {}, listeners: {},
     classList: { add() {}, remove() {}, toggle() {} },
     addEventListener(type, fn) { this.listeners[type] = fn; },
-    setAttribute() {}, removeAttribute() {}, focus() {}, closest: () => null,
+    attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, focus() { this.focused = true; }, closest: () => null,
     parts: {},
     querySelector(sel) { return (this.parts[sel] ||= element(sel)); },
     querySelectorAll: () => [],
@@ -48,25 +48,150 @@ function page() {
   return { ctx, modals, run: (code) => vm.runInContext(code, ctx) };
 }
 
+/** Opens a confirmation; `ok()` presses its button, `part(sel)` is an element in it. */
+function ask(id, options, setup = '') {
+  const { ctx, modals, run } = page();
+  ctx.options = options;
+  if (setup) run(setup);
+  ctx.answers = [];
+  run(`confirmAction('${id}', options).then((v) => answers.push(v))`);
+  const win = modals.lastElementChild;
+  const part = (sel) => win.parts[sel];
+  return { ctx, modals, run, win, part, answers: ctx.answers, ok: () => part('[data-cfm-ok]').listeners.click() };
+}
+const refused = (message, status) => Object.assign(new Error(message), { status });
+
 test('G10: a window opened by a confirmed action stays open', async () => {
   for (const stack of [false, true]) {
-    const { ctx, modals, run } = page();
-    ctx.stack = stack;
-    run("confirmModal('sure?', () => { result = openModal({ title: 'result', body: '', stack }); })");
-    const question = modals.lastElementChild;
-    await question.parts['#confirm-yes'].listeners.click();
-    assert.equal(question.isConnected, false);
-    assert.deepEqual(modals.children, [ctx.result]);
+    const q = ask('doc', { name: 'a.pdf', run: async () => {} });
+    q.ctx.stack = stack;
+    await q.ok();
+    assert.equal(q.win.isConnected, false);
+    q.run("result = openModal({ title: 'result', body: '', stack })");
+    assert.deepEqual(q.modals.children, [q.ctx.result]);
   }
 });
 
-test('G14, G39: a dismissed question reports no, an accepted one does not', async () => {
-  const { ctx, modals, run } = page();
-  ctx.said = [];
-  run("confirmModal('sure?', () => said.push('yes'), { onCancel: () => said.push('no') }); closeModal();");
-  run("confirmModal('sure?', () => said.push('yes'), { onCancel: () => said.push('no') });");
-  await modals.lastElementChild.parts['#confirm-yes'].listeners.click();
-  assert.deepEqual(ctx.said, ['no', 'yes']);
+test('G14, G39: a dismissed question answers no, an accepted one what its work returned', async () => {
+  const sent = [];
+  const no = ask('doc', { name: 'a.pdf', run: () => sent.push('no') });
+  no.run('closeModal()');
+  await new Promise(setImmediate);
+  assert.deepEqual(no.answers, [false]);
+  const yes = ask('doc', { name: 'a.pdf', run: async () => { sent.push('yes'); } });
+  await yes.ok();
+  await new Promise(setImmediate);
+  assert.deepEqual(yes.answers, [true]);
+  const value = ask('doc', { name: 'a.pdf', run: async () => ({ id: 7 }) });
+  await value.ok();
+  await new Promise(setImmediate);
+  assert.equal(value.answers[0].id, 7);
+  assert.deepEqual(sent, ['yes']);
+});
+
+test('025: a second click while the work runs sends nothing', async () => {
+  let sent = 0;
+  let finish;
+  const q = ask('userDel', { name: 'Ada', run: () => { sent += 1; return new Promise((done) => { finish = done; }); } });
+  const first = q.ok();
+  q.ok();
+  assert.equal(q.part('[data-cfm-ok]').disabled, true);
+  assert.equal(q.part('.modal-foot [data-close]').disabled, true);
+  assert.match(q.part('[data-cfm-ok]').innerHTML, /btn-spin.*cf\.w\.del/);
+  finish();
+  await first;
+  assert.equal(sent, 1);
+});
+
+test('025: an error keeps the window and the written reason; trying again works', async () => {
+  const seen = [];
+  const q = ask('reject', { name: 'Laptop', reason: { max: 1000 }, run: async (why) => {
+    seen.push(why);
+    if (seen.length === 1) throw refused('Server is away', 503);
+  } });
+  const field = q.part('[data-cfm-value]');
+  field.value = '  ';
+  await q.ok();
+  assert.deepEqual(seen, [], 'an empty reason is not sent');
+  assert.equal(field.attrs['aria-invalid'], 'true');
+  field.value = ' No budget ';
+  await q.ok();
+  assert.equal(q.win.isConnected, true);
+  assert.equal(field.value, ' No budget ');
+  assert.equal(field.disabled, false);
+  assert.equal(q.part('.cfm-error').hidden, false);
+  assert.match(q.part('.cfm-error').innerHTML, /Server is away/);
+  assert.equal(q.part('[data-cfm-ok]').textContent, 'cf.retry');
+  assert.deepEqual(q.answers, []);
+  await q.ok();
+  assert.deepEqual(seen, ['No budget', 'No budget']);
+  assert.equal(q.win.isConnected, false);
+});
+
+test('025: when somebody else was faster only Close is left, and the list is read again', async () => {
+  for (const err of [refused('Already decided', 409), refused('Not found', 404)]) {
+    let fresh = 0;
+    const q = ask('request', { name: 'Laptop', refresh: () => { fresh += 1; }, run: async () => { throw err; } });
+    let removed = false;
+    q.part('[data-cfm-ok]').remove = () => { removed = true; };
+    await q.ok();
+    assert.equal(removed, true);
+    assert.equal(q.part('.modal-foot [data-close]').textContent, 'common.close');
+    assert.equal(fresh, 0);
+    q.run('closeModal()');
+    await new Promise(setImmediate);
+    assert.equal(fresh, 1);
+    assert.deepEqual(q.answers, [false]);
+  }
+});
+
+test('025: closing the window while the work runs does not lose its result', async () => {
+  let finish;
+  const q = ask('doc', { name: 'a.pdf', run: () => new Promise((done) => { finish = done; }) });
+  const work = q.ok();
+  q.run('closeModal()');
+  assert.deepEqual(q.answers, []);
+  finish({ ok: 1 });
+  await work;
+  await new Promise(setImmediate);
+  assert.equal(q.answers[0].ok, 1);
+});
+
+test('025: focus starts on the safe choice, and on the reason when one is asked', () => {
+  const run = async () => {};
+  assert.equal(ask('userDel', { name: 'Ada', run }).part('.modal-foot [data-close]').focused, true);
+  assert.equal(ask('backup', { name: 'Backup', run }).part('[data-cfm-ok]').focused, true);
+  assert.equal(ask('reject', { name: 'Laptop', reason: { max: 500 }, run }).part('[data-cfm-value]').focused, true);
+});
+
+test('025: every question has all its texts in twelve languages, and every one asked exists', () => {
+  const { run } = page();
+  const all = run('CONFIRMS');
+  for (const [id, [kind, , busy, bullets, undo, extra = {}]] of Object.entries(all)) {
+    assert.match(kind, /^(plain|caution|final)$/, id);
+    const lines = Array.isArray(bullets) ? bullets : Array.from({ length: bullets }, (_, i) => `cf.${id}.${i + 1}`);
+    const keys = [`cf.${id}.t`, ...lines];
+    if (undo !== null) keys.push(undo || `cf.${id}.u`);
+    if (busy) keys.push('cf.w.' + busy, extra.ok || `cf.${id}.ok`);
+    for (const key of keys) for (const lang of LANGS) assert.notEqual(text(key, lang), key, `${key} ${lang}`);
+  }
+  const code = scripts().map(read).join('\n');
+  for (const [, id] of code.matchAll(/confirmAction\('(\w+)'/g)) assert.ok(all[id], id);
+  for (const id of Object.keys(all)) {
+    const uses = code.split(new RegExp(`'${id}'`)).length - 1;
+    assert.ok(uses > 0, `${id} is asked nowhere`);
+  }
+  assert.doesNotMatch(code, /\b(confirmModal|askConfirm|askReason|confirmLifecycle|confirmApproval)\b/);
+});
+
+test('025: every attachment asks before it is deleted', () => {
+  for (const file of ['tickets', 'kb', 'employees', 'providers', 'licenses', 'catalog-reports']) {
+    const code = read(`js/views/${file}.js`);
+    const at = [...code.matchAll(/confirmAction\('doc'/g)];
+    assert.ok(at.length > 0, file);
+    for (const m of at) assert.match(code.slice(m.index, m.index + 400), /run: \(\) => api\([^\n]*method: 'DELETE'/, file);
+  }
+  assert.doesNotMatch(read('js/views/tickets.js'), /try \{ await api\('\/tickets\/documents/);
 });
 
 test('G5, G6: no inline event handlers, which the content policy blocks', () => {
@@ -125,25 +250,6 @@ test('no browser dialog is left: every question uses the app window (G68, G69)',
   }
 });
 
-test('askConfirm answers yes or no, and only after its own window is gone (G68)', async () => {
-  const code = read('js/ui.js');
-  const at = code.indexOf('function askConfirm(');
-  const source = code.slice(at, code.indexOf('\n}\n', at) + 2);
-  let call;
-  const ctx = { setTimeout, confirmModal: (message, onOk, opts) => { call = { message, onOk, opts }; } };
-  vm.runInNewContext(`${source}\nthis.ask = askConfirm;`, ctx);
-  let settled = false;
-  const yes = ctx.ask('Delete?', { danger: true }).then((v) => { settled = true; return v; });
-  assert.equal(call.opts.stack, true);
-  call.onOk();
-  await Promise.resolve();
-  assert.equal(settled, false, 'the window closes first');
-  assert.equal(await yes, true);
-  const no = ctx.ask('Delete?');
-  call.opts.onCancel();
-  assert.equal(await no, false);
-});
-
 test('dark theme: no fixed white surface and no unreadable pair in app.css (G40, G56, G65-G67, 011)', () => {
   const css = read('css/app.css');
   // Paper, logos and the drawings of the first-run guide stay white in both themes.
@@ -168,26 +274,27 @@ test('a past start date is asked about before it is sent (S4)', async () => {
   const code = read('js/views/onboarding.js');
   const cut = (name) => { const at = code.indexOf(`function ${name}(`); return code.slice(at, code.indexOf('\n}\n', at) + 2); };
   const asked = [];
-  const ctx = { t: (k) => k, fmtDate: (d) => d, askConfirm: async (m) => { asked.push(m); return false; } };
+  const ctx = { fmtDate: (d) => d, confirmAction: async (id, options) => { asked.push([id, options.vars.date]); return false; } };
   vm.runInNewContext(`${cut('todayISO')}\nasync ${cut('askPastStart')}\nthis.ask = askPastStart; this.today = todayISO;`, ctx);
-  assert.equal(await ctx.ask(ctx.today()), true);
-  assert.equal(await ctx.ask('2999-01-01'), true);
+  let sent = 0;
+  const send = async () => { sent += 1; return { id: 1 }; };
+  assert.equal((await ctx.ask(ctx.today(), 'Ada', send)).id, 1);
+  assert.equal((await ctx.ask('2999-01-01', 'Ada', send)).id, 1);
   assert.equal(asked.length, 0);
-  assert.equal(await ctx.ask('2020-01-01'), false);
-  assert.equal(asked.length, 1);
-  for (const file of ['js/views/onboarding.js', 'js/views/hr.js']) {
-    const text = read(file);
-    assert.ok(text.lastIndexOf('await askPastStart(') < text.indexOf(file.includes('hr.js') ? "'/hr/onboard-requests'" : "'/onboardings', { method: 'POST'"), file);
-  }
+  assert.equal(await ctx.ask('2020-01-01', 'Ada', send), false);
+  assert.deepEqual([...asked[0]], ['pastStart', '2020-01-01']);
+  assert.equal(sent, 2);
+  assert.match(code, /await askPastStart\([\s\S]{0,120}?\(\) => api\('\/onboardings', \{ method: 'POST'/);
+  assert.match(read('js/views/hr.js'), /await askPastStart\([\s\S]{0,60}?\(\) => api\('\/hr\/onboard-requests'/);
 });
 
 test('the new texts exist in all twelve languages', () => {
-  for (const key of ['mtk.replyReopens', 'onb.pastStart', 'ch.approveAsk', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
+  for (const key of ['mtk.replyReopens', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
     'mail.kind.access', 'mail.kind.backup', 'mail.kind.onboarding', 'mail.kind.reports', 'mail.kind.test']) {
     for (const lang of LANGS) assert.notEqual(text(key, lang), key, `${key} ${lang}`);
   }
   for (const lang of LANGS) {
-    assert.match(text('onb.pastStart', lang), /\{date\}/);
+    assert.match(text('cf.pastStart.1', lang), /\{date\}/);
     assert.match(text('mail.recipients', lang), /\{n\}/);
   }
 });
@@ -216,6 +323,5 @@ test('a mail failure is explained first, the technical cause follows', () => {
 });
 
 test('approving a change asks first', () => {
-  const code = read('js/views/changes.js');
-  assert.match(code, /'#ch-approve', ov\)\?\.addEventListener\('click', async \(\) => \{[\s\S]*?await askConfirm\([\s\S]*?if \(yes\) decide\('approve'\)/);
+  assert.match(read('js/views/changes.js'), /'#ch-approve', ov\)\?\.addEventListener\('click', async \(\) => \{[\s\S]*?await confirmAction\('change'[\s\S]*?run: \(\) => decide\('approve'\)/);
 });

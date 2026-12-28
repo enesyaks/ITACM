@@ -115,10 +115,13 @@ Views.automation=async function(el){
   }
   get('[data-jobs]').onclick=async e=>{
     const btn=e.target.closest('[data-retry]');
-    if(!btn||btn.disabled||!await askConfirm(btn.parentElement.querySelector('p').textContent,{title:t('ops.retry'),okText:t('ops.retry')}))return;
+    if(!btn||btn.disabled)return;
+    const job=data.jobs.find(j=>String(j.id)===btn.dataset.retry);
     btn.disabled=true;
     try{
-      const result=await api(url+'/retry/'+btn.dataset.retry,{method:'POST',body:{}});
+      const result=await confirmAction('retryJob',{name:job.title,sub:[t('ops.action.'+job.action),fmtDateTime(job.createdAt)],show:[job.action==='email'?1:2],
+        errorText:err=>t(err.message),run:()=>api(url+'/retry/'+job.id,{method:'POST',body:{}})});
+      if(!result)return;
       if(result.state==='failed')toast(t('live.failed'),'error');
       data.jobs=(await api(url)).jobs;
       paint();
@@ -128,7 +131,7 @@ Views.automation=async function(el){
   form.oninput=()=>{dirty=stale=true;paint();};
   async function execute(mode){
     if(!form.reportValidity()||form.inert)return;
-    if(mode==='run'&&(run.disabled||!await askConfirm(t('ops.confirm')+'\n'+data.pending.map(r=>(r.ruleName||t('ops.'+r.kind))+' × '+r.total+' · '+t('ops.action.'+(data.config.actions[r.kind]||data.config.rules.find(x=>x.id===r.kind)?.action))).join('\n'))))return;
+    if(mode==='run'&&run.disabled)return;
     const fields=new FormData(form);
     const body={enabled:fields.has('enabled'),actions:{}};
     for(const k of Object.keys(icons)){
@@ -143,7 +146,9 @@ Views.automation=async function(el){
     try{
       if(mode==='save'){await api(url,{method:'PUT',body});toast(t('ops.saved'),'success');}
       if(mode==='run'){
-        const r=await api(url+'/run',{method:'POST',body});
+        const r=await confirmAction('rules',{run:()=>api(url+'/run',{method:'POST',body}),
+          rows:data.pending.map(p=>[p.ruleName||t('ops.'+p.kind),p.total+' · '+t('ops.action.'+(data.config.actions[p.kind]||data.config.rules.find(x=>x.id===p.kind)?.action))])});
+        if(!r)return;
         toast(t('nav.notifications')+' · '+r.notifications,'success');
       }
       data=await api(url+'/preview',{method:'POST',body});

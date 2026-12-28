@@ -192,9 +192,14 @@ Views.org = async function (el) {
           async onSubmit(d) { await api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'PATCH', body: { name: d.name } }); toast(T('Saved', 'Kaydedildi'), 'success'); closeModal(); await load(); },
         }));
         const del = $('#tm-del', overlay);
-        if (del) del.addEventListener('click', () => confirmModal(`${T('Delete this team? Its members stay attached to the department only.', 'Bu takım silinsin mi? Üyeleri sadece departmana bağlı kalır.')}\n\n${tm.name}`, async () => {
-          await api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'DELETE' }); toast(T('Team deleted', 'Takım silindi'), 'success'); closeModal(); await load();
-        }));
+        if (del) del.addEventListener('click', async () => {
+          const gone = async () => { closeModal(false, overlay); await load(); };
+          if (await confirmAction('team', { name: tm.name, sub: dept.name, refresh: gone,
+            run: () => api(`/org/teams/${encodeURIComponent(tm.id)}`, { method: 'DELETE' }) })) {
+            toast(T('Team deleted', 'Takım silindi'), 'success');
+            await gone();
+          }
+        });
         overlay.querySelectorAll('[data-move]').forEach((s) => s.addEventListener('click', () => {
           const m = tm.members.find((x) => x.id === s.dataset.mid);
           if (m) moveMember(dept, m);
@@ -567,12 +572,10 @@ Views.org = async function (el) {
   /* ------------------------------- Wiring ------------------------------- */
   function wire(tree) {
     el.querySelectorAll('[data-confirm-acting]').forEach(btn=>btn.onclick=async()=>{
-      if (!await askConfirm(T('Keep current assignments and end acting status?', 'Mevcut atamalar kalıcı yapılıp vekâlet sonlandırılsın mı?'))) return;
-      btn.disabled=true;
-      try {
-        await api('/org/acting/'+encodeURIComponent(btn.dataset.confirmActing)+'/confirm',{method:'POST',body:{}});
-        await load();
-      } catch(err) { btn.disabled=false; toast(err.message,'error'); }
+      const a = tree.acting.find((x) => String(x.id) === btn.dataset.confirmActing);
+      const reload = () => load().catch((err) => toast(err.message, 'error'));
+      if (await confirmAction('acting', { rows: a.rows.map((r) => [r.name, r.manager]), refresh: reload,
+        run: () => api('/org/acting/' + encodeURIComponent(a.id) + '/confirm', { method: 'POST', body: {} }) })) await reload();
     });
     const deptById = new Map(tree.departments.map((d) => [d.id, d]));
     const teamById = new Map();

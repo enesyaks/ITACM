@@ -1,37 +1,3 @@
-// Keep the parent dialog and its unsaved fields intact on Back, Escape and backdrop dismissal.
-function confirmLifecycle(title, detail, {policy, rows = [], receipt = false, icon = 'fact_check', danger = false, label = t('common.confirm')} = {}) {
-  return new Promise(resolve => {
-    let accepted = false;
-    const state = enabled => t(enabled ? 'int.st.on' : 'int.st.off');
-    openModal({
-      stack: true, title, icon: policy === undefined ? icon : 'policy',
-      body: `<section class="lc-confirm">
-        ${policy === undefined ? '' : `<div class="lc-change">
-          <span>${state(!policy)}</span><span class="ms" aria-hidden="true">arrow_forward</span>
-          <strong><span class="ms">${policy ? 'verified_user' : 'shield'}</span>${state(policy)}</strong>
-        </div>`}
-        <div class="lc-review-head"><span class="ms" aria-hidden="true">${danger?'warning':icon}</span><strong>${esc(detail)}</strong></div>
-        ${rows.length ? `<dl>${rows.filter(([,v])=>v).map(([key,value])=>`<div><dt>${esc(t(key))}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
-        ${receipt ? `<p>${t('lc.returnEffect')}</p><label><input type="checkbox" data-receipt>${t('lc.confirm')}</label>` : ''}
-      </section>`,
-      foot: `<button type="button" class="btn btn-outline" data-close>${t('common.back')}</button>
-        <button type="button" class="btn ${danger?'btn-danger':'btn-primary'}" data-lc-confirm>${esc(label)}</button>`,
-      onMount(overlay) {
-        const submit = overlay.querySelector('[data-lc-confirm]');
-        if (receipt) {
-          submit.disabled = true;
-          overlay.querySelector('[data-receipt]').onchange = e => { submit.disabled = !e.target.checked; };
-        }
-        submit.onclick = () => {
-          accepted = true;
-          closeModal();
-        };
-      },
-      onClose: () => resolve(accepted),
-    });
-  });
-}
-
 function lifecycleMessage(message) {
   const key = {
     'Check dates or use a different reviewer': 'lc.review',
@@ -94,20 +60,22 @@ async function setupPlan(host, year, reload) {
     ${!managers.length ? t('lc.empty') : ''}
     ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>`;
     async function save(button, body, plan = false) {
-      const target = plan
-        ? [body.department, year, fmtMoney(+body.amount, body.currency)]
-        : [departments.find(x => x.id === body.department)?.name,
-           (body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove])?.email];
-      if (!await confirmLifecycle(button.textContent, target.join(' · '), {danger: !plan && !body.enabled})) return;
+      const who = plan ? null : body.enabled ? managers.find(m => m.id === body.user) : grants[button.dataset.remove];
+      const about = plan
+        ? { name: body.department, sub: [year, fmtMoney(+body.amount, body.currency)] }
+        : { name: who?.full_name, sub: [who?.email, departments.find(x => x.id === body.department)?.name || who?.name] };
       button.disabled = true;
       try {
-        await api(plan ? '/assets/renewals/budget' : path, { method: 'POST', body });
+        if (!await confirmAction(plan ? 'budget' : body.enabled ? 'shareOn' : 'shareOff', {
+          ...about, errorText: err => err.message === 'Invalid grant' ? t('lc.check') : err.message,
+          run: () => api(plan ? '/assets/renewals/budget' : path, { method: 'POST', body }),
+        })) return;
         toast(t('common.saved'), 'success');
         if (plan) return reload();
         await setupPlan(host, year, reload);
         host.querySelector('details:last-child').open = true;
       } catch (err) {
-        toast(err.message === 'Invalid grant' ? t('lc.check') : err.message, 'error');
+        toast(err.message, 'error');
       } finally {
         button.disabled = false;
       }
@@ -565,6 +533,11 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
         render();
         return;
       }
+      // What each step asks before it runs; the steps not listed have a window of their own or need none.
+      const question = {
+        return: 'takeBack', extend: 'extend', accept: 'loan', deny: 'denyLoan', bookNow: 'book', release: 'release',
+        cancel: 'wipeCancel', reject: 'wipeReject', verify: 'wipeVerify', upload: 'wipeUpload',
+      }[action];
       const card = b.closest('article'),
         get = (n) => card.querySelector('[name="' + n + '"]'),
         body = { id, action };
@@ -609,7 +582,6 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
         if (action === 'purchases') { location.hash='#/assets?purchases=1'; return; }
         if (action === 'purchase') {
           const x = d.assets.find((a) => a.id === id);
-          if (!await confirmLifecycle(b.textContent, x.asset_tag + ' · ' + x.model)) return;
           b.disabled = true;
           const draft = await api('/dashboard/purchases', {
             method: 'POST',
@@ -705,35 +677,43 @@ async function openLife(refresh, tab = 'loan', term = '', page = null, focusWipe
             r.readAsDataURL(file);
           });
         }
+        const save = {
+          errorText: err => lifecycleMessage(err.message),
+          refresh: () => api(path).then(fresh => { d = fresh; render(); }).catch(err => toast(err.message, 'error')),
+          run: () => api(path, { method: 'POST', body }),
+        };
         if (action === 'policy') {
-          if (!await confirmLifecycle(t('lc.requireProof'), t(body.enabled ? 'lc.policyOn' : 'lc.policyOff'), {
-            policy: body.enabled, danger: !body.enabled, label: t(body.enabled ? 'lc.enableProof' : 'lc.disableProof'),
+          const state = on => t(on ? 'int.st.on' : 'int.st.off');
+          if (!await confirmAction(body.enabled ? 'proofOn' : 'proofOff', {
+            name: t('lc.requireProof'), sub: `${state(!body.enabled)} → ${state(body.enabled)}`, ...save,
           })) return;
-        } else if (!['price', 'start', 'approve', 'routeWipe'].includes(action)) {
+        } else if (question) {
           const loan = d.loans.find(x=>x.id===id);
           const slot = d.slots.find(x=>x.id===id);
           const wipe = d.wipes.find(x=>x.id===id);
           const booking = action === 'bookNow';
-          const target = booking ? get('device').selectedOptions[0].textContent :
-            [loan?.asset_tag || slot?.asset_tag || wipe?.asset_tag, wipe && labels[wipe.purpose]].filter(Boolean).join(' · ');
-          const rows = loan ? [['ws.employee',loan.full_name],['lc.returnDue',loan.due],
-            [loan.requested && action !== 'accept' ? 'ch.status.pending_approval' : 'lc.newDate',body.due || loan.requested],['v120.rejection.reason',body.reason]] :
+          const person = booking ? body.employeeId : slot?.employee_id;
+          const rows = loan ? [['lc.returnDue',fmtDate(loan.due)],
+            [loan.requested && !['accept','deny'].includes(action) ? 'ch.status.pending_approval' : 'lc.newDate',
+              (body.due || loan.requested) && fmtDate(body.due || loan.requested)],['v120.rejection.reason',body.reason]] :
             wipe ? [['asset.f.serial',wipe.serial],['hr.reviewer',wipe.reviewer],
               ['lc.serial',body.disk || wipe.details?.disk],['lc.method',body.method || wipe.details?.method],
               ['lc.team',body.vendor || wipe.details?.vendor],['lc.upload',action==='upload' && get('file').files[0].name],
               ['lc.disposal',labels[wipe.state]+' → '+labels[({verify:'verified',upload:'evidence'})[action] || 'cancelled']]] :
-            [[booking ? (body.employeeId?'ws.employee':'lc.meeting') : (slot?.employee_id?'ws.employee':'lc.shared'),
+            [[person?'ws.employee':booking?'lc.meeting':'lc.shared',
               booking ? (body.purpose || picker.getSelected().fullName) : slot?.purpose],
-              ['ch.start',body.starts || slot?.starts],['ch.end',body.ends || slot?.ends]];
-          const title = (wipe ? t('lc.disposal') : loan && action !== 'return' ? t('lc.extension') : names[tab]) + ' · ' + b.textContent;
-          if (!await confirmLifecycle(title, target || b.textContent, {
-            rows, receipt:action==='return', icon:loan?'assignment_return':wipe?'shield':'event',
-            danger:['cancel','reject','deny','release'].includes(action),
-            label:action==='cancel'?t('common.confirm'):b.textContent,
+              ['ch.start',fmtDate(body.starts || slot?.starts)],['ch.end',fmtDate(body.ends || slot?.ends)]];
+          b.disabled = true;
+          if (!await confirmAction(question, {
+            name: booking ? get('device').selectedOptions[0].textContent : loan?.asset_tag || slot?.asset_tag || wipe?.asset_tag,
+            sub: loan?.full_name || (wipe && labels[wipe.purpose]),
+            rows: rows.filter(([,value]) => value).map(([key,value]) => [t(key),value]),
+            vars: wipe ? { purpose: labels[wipe.purpose] } : {}, receipt: action === 'return', ...save,
           })) return;
+        } else {
+          b.disabled = true;
+          await save.run();
         }
-        b.disabled = true;
-        await api(path, { method: 'POST', body });
         dirty = true;
         if (action === 'start') {
           selected.clear();

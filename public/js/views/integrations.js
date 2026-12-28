@@ -925,13 +925,11 @@ GET /api/integrations/licenses/:id/sam
     finally { if (btn) btn.disabled = false; }
   });
 
-  $('#int-ai-clear', el)?.addEventListener('click', () => {
-    confirmModal('Clear AI provider settings (API key + model)?', async () => {
-      await api('/ai/config', { method: 'DELETE' });
-      toast(t('int.t.aiCleared'), 'success');
-      if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
-      Views.integrations(el);
-    });
+  $('#int-ai-clear', el)?.addEventListener('click', async () => {
+    if (!await confirmAction('ai', { name: aiCfg.model || aiCfg.provider || 'AI', sub: aiCfg.model && aiCfg.provider, run: () => api('/ai/config', { method: 'DELETE' }) })) return;
+    toast(t('int.t.aiCleared'), 'success');
+    if (typeof syncAssistantChrome === 'function') syncAssistantChrome().catch(() => {});
+    Views.integrations(el);
   });
 
   $('#int-sso-save', el)?.addEventListener('click', async () => {
@@ -1457,15 +1455,10 @@ GET /api/integrations/licenses/:id/sam
     } catch (err) { toast(err.message, 'error'); }
   });
 
-  $('#int-smtp-clear', el)?.addEventListener('click', () => {
-    confirmModal(
-      'Clear SMTP host/credentials and all notification recipients / toggles?',
-      async () => {
-        await api('/integrations/notifications', { method: 'DELETE' });
-        toast(t('int.t.smtpCleared'), 'success');
-        Views.integrations(el);
-      }
-    );
+  $('#int-smtp-clear', el)?.addEventListener('click', async () => {
+    if (!await confirmAction('mail', { name: smtp.host || 'SMTP', run: () => api('/integrations/notifications', { method: 'DELETE' }) })) return;
+    toast(t('int.t.smtpCleared'), 'success');
+    Views.integrations(el);
   });
 
 
@@ -1723,12 +1716,12 @@ GET /api/integrations/licenses/:id/sam
   });
 
   el.querySelectorAll('[data-key-revoke]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      confirmModal('Revoke this API key? It will stop working immediately.', async () => {
-        await api('/integrations/api-keys/' + btn.dataset.keyRevoke, { method: 'DELETE' });
-        toast(t('int.t.keyRevoked'), 'success');
-        Views.integrations(el);
-      });
+    btn.addEventListener('click', async () => {
+      const key = keys.find((k) => String(k.id) === btn.dataset.keyRevoke);
+      if (!await confirmAction('apiKey', { name: key.name, sub: key.lastUsedAt && `${t('cf.apiKey.used')}: ${fmtDate(key.lastUsedAt)}`, refresh: () => Views.integrations(el),
+        run: () => api('/integrations/api-keys/' + key.id, { method: 'DELETE' }) })) return;
+      toast(t('int.t.keyRevoked'), 'success');
+      Views.integrations(el);
     });
   });
 
@@ -1792,13 +1785,13 @@ GET /api/integrations/licenses/:id/sam
   syncCfOptions();
 
   el.querySelectorAll('[data-cf-del]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const [entity, key] = btn.dataset.cfDel.split(':');
-      confirmModal(`Delete custom field “${key}”? Stored values for this field will be removed.`, async () => {
-        await api(`/integrations/custom-fields/${entity}/${key}`, { method: 'DELETE' });
-        toast(t('usr.act.deleted'), 'success');
-        Views.integrations(el);
-      });
+      const def = ({ asset: cfAsset, employee: cfEmp, contract: cfContract }[entity] || []).find((d) => d.fieldKey === key);
+      if (!await confirmAction('field', { name: def?.label || key, sub: t({ asset: 'emp.colDevice', employee: 'hr.employee', contract: 'lic.contract' }[entity]), refresh: () => Views.integrations(el),
+        run: () => api(`/integrations/custom-fields/${entity}/${key}`, { method: 'DELETE' }) })) return;
+      toast(t('usr.act.deleted'), 'success');
+      Views.integrations(el);
     });
   });
 };

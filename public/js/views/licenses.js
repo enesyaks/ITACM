@@ -679,14 +679,12 @@ async function openLicenseDocs({ license, onDone }) {
           downloadAuthed(`/api/licenses/documents/${a.dataset.licDl}/download`);
         }));
         overlay.querySelectorAll('[data-lic-del]').forEach((btn) => btn.addEventListener('click', async () => {
-          if (!await askConfirm(t('doc.deleteConfirm'), { okText: t('common.delete'), danger: true })) return;
-          try {
-            await api(`/licenses/documents/${btn.dataset.licDel}`, { method: 'DELETE' });
-            toast(t('doc.deleted'), 'success');
-            closeModal();
-            openLicenseDocs({ license, onDone });
-            if (onDone) onDone();
-          } catch (err) { toast(err.message, 'error'); }
+          const d = documents.find((x) => x.id === btn.dataset.licDel);
+          const reload = () => { openLicenseDocs({ license, onDone }); if (onDone) onDone(); };
+          if (!await confirmAction('doc', { name: d.filename, sub: [license.softwareName, fmtDate(d.createdAt)], refresh: reload,
+            run: () => api(`/licenses/documents/${d.id}`, { method: 'DELETE' }) })) return;
+          toast(t('doc.deleted'), 'success');
+          reload();
         }));
 
         const upBtn = $('#lic-doc-upload', overlay);

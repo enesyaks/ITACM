@@ -14,14 +14,14 @@
  * comparable as RISK, which is the only comparison this page is for. And what
  * is short comes first, so the top of the page is the shopping list.
  */
-/** Save an item; when the name is taken, ask before keeping two cards with one name. */
+/** Save an item; when the name is taken, ask before keeping two cards with one name (false: called off). */
 async function saveItem(path, method, body) {
   try {
     return await api(path, { method, body });
   } catch (err) {
     if (err.details?.code !== 'duplicate_name') throw err;
-    if (!await askConfirm(t('con.sameName').replace('{name}', () => body.itemName))) throw Error(t('common.cancel'));
-    return api(path, { method, body: { ...body, allowDuplicate: true } });
+    return confirmAction('sameName', { name: body.itemName, sub: t('cf.sameName.s'),
+      run: () => api(path, { method, body: { ...body, allowDuplicate: true } }) });
   }
 }
 
@@ -155,7 +155,7 @@ Views.consumables = async function (el) {
         }] : []),
       ],
       async onSubmit(d) {
-        await saveItem('/consumables', 'POST', d);
+        if (await saveItem('/consumables', 'POST', d) === false) return false;
         toast(t('con.created'), 'success');
         Views.consumables(el);
       },
@@ -177,13 +177,14 @@ Views.consumables = async function (el) {
             { name: 'minimumStockAlertLevel', min: 0, step: 1, label: t('con.minAlert'), type: 'number', value: c.minimumStockAlertLevel },
           ],
           async onSubmit(d) {
-            await saveItem(`/consumables/${c.id}`, 'PATCH', {
+            const saved = await saveItem(`/consumables/${c.id}`, 'PATCH', {
               itemName: d.itemName,
               totalStock: d.totalStock,
               expectedStock: c.totalStock,
               editVersion: c.editVersion,
               minimumStockAlertLevel: d.minimumStockAlertLevel,
             });
+            if (saved === false) return false;
             toast(t('con.updated'), 'success');
             Views.consumables(el);
           },
@@ -193,16 +194,11 @@ Views.consumables = async function (el) {
       if (b.dataset.del) {
         const c = items.find((x) => x.id === b.dataset.del);
         if (!c) return;
-        formModal({
-          title: 'common.delete',
-          submitLabel: 'common.delete',
-          fields: [{ type: 'html', full: true, html: `<p class="cell-sub">${esc((t('con.deleteConfirm') || 'Delete “{name}”?').replace('{name}', c.itemName))}</p>` }],
-          async onSubmit() {
-            await api(`/consumables/${c.id}`, { method: 'DELETE' });
-            toast(t('con.deleted'), 'success');
-            Views.consumables(el);
-          },
-        });
+        if (await confirmAction('stockCard', { name: c.itemName, sub: t('con.stockNow').replace('{name}', c.itemName).replace('{n}', c.totalStock), refresh: () => Views.consumables(el),
+          run: () => api(`/consumables/${c.id}`, { method: 'DELETE' }) })) {
+          toast(t('con.deleted'), 'success');
+          Views.consumables(el);
+        }
         return;
       }
       if (b.dataset.stock) {

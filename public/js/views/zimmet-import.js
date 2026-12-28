@@ -253,9 +253,13 @@ Views.zimmetImport = async function (el) {
     updateWarn();
     bindAssignCells(updateWarn);
 
-    const startOver = () => { discardBatch(); files = []; batch = null; renderUpload(); };
-    $('#zim-back', el).addEventListener('click', () => confirmModal(t('zim.discardConfirm'), startOver));
-    $('#zim-discard', el).addEventListener('click', () => confirmModal(t('zim.discardConfirm'), startOver));
+    const startOver = async () => {
+      const clear = () => { files = []; batch = null; renderUpload(); };
+      if (await confirmAction('zimDrop', { name: t('cf.zimDrop.n').replace('{n}', batch.items.length), sub: (batch.sourceFiles || []).map((f) => f.name || f).join(', '),
+        refresh: clear, run: () => api(`/import/zimmet/batches/${batch.id}`, { method: 'DELETE' }) })) clear();
+    };
+    $('#zim-back', el).addEventListener('click', startOver);
+    $('#zim-discard', el).addEventListener('click', startOver);
 
     el.querySelectorAll('[data-prev]').forEach((b) => b.addEventListener('click', () => {
       // viewAuthed renders the PDF in a stacked lightbox — window.open() after
@@ -270,24 +274,27 @@ Views.zimmetImport = async function (el) {
       locked.forEach(btn=>btn.disabled=true);
       commit.disabled = true; commit.innerHTML = `<span class="ms">hourglass_empty</span> ${esc(t('zim.committing'))}`;
       const assignments = batch.items.map((it) => ({ itemId: it.id, employeeId: assign.get(it.id) || null }));
+      const send = () => api('/import/zimmet/commit', { method: 'POST', body: { batchId: batch.id, assignments } });
+      const unlock = () => {
+        locked.forEach(btn=>btn.disabled=false);
+        commit.innerHTML = `<span class="ms">done_all</span> ${esc(t('zim.commit'))}`;
+      };
+      const n = unassignedCount(), m = assignments.length - n;
       try {
-        const r = await api('/import/zimmet/commit', { method: 'POST', body: { batchId: batch.id, assignments } });
+        // Committing closes the batch for good, so an accidental click must not
+        // silently throw away the forms still waiting for a name.
+        const r = n ? await confirmAction('zimSave', { name: t('cf.zimSave.n').replace('{m}', m).replace('{n}', n), vars: { m }, show: m ? [1, 2] : [2], run: send })
+          : await send();
+        if (!r) { unlock(); return; }
         toast(t('zim.result').replace('{a}', r.attached).replace('{s}', r.skipped), r.failed ? 'error' : 'success');
         if (r.failed) toast(t('zim.commitFailed').replace('{n}', r.failed), 'error');
         files = []; batch = null; renderUpload();
       } catch (err) {
         toast(err.message, 'error');
-        locked.forEach(btn=>btn.disabled=false);
-        commit.disabled = false; commit.innerHTML = `<span class="ms">done_all</span> ${esc(t('zim.commit'))}`;
+        unlock();
       }
     };
-    commit.addEventListener('click', () => {
-      const n = unassignedCount();
-      // Committing closes the batch for good, so an accidental click must not
-      // silently throw away the forms still waiting for a name.
-      if (n) confirmModal(t('zim.unassignedConfirm').replace('{n}', n), runCommit);
-      else runCommit();
-    });
+    commit.addEventListener('click', runCommit);
   }
 
   /**

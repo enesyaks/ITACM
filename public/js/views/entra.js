@@ -207,24 +207,23 @@ function entraPanel(root, initial) {
       }
       if (['link', 'review', 'ignore', 'restore', 'unlink'].includes(key)) {
         const p = ['link', 'ignore'].includes(key) ? issues[i] : people[i];
-        if (
-          !await askConfirm(
-            button.textContent.replace(button.querySelector('.ms').textContent, '').trim() +
-              ' · ' +
-              p.email +
-              '\n' +
-              [p.match?.label, p.match?.role, p.oid].filter(Boolean).join(' · '),
-          )
-        ) {
+        const id = { link: 'msLink', review: 'msLink', unlink: 'msUnlink', ignore: 'msSkip', restore: 'msRestore' }[key];
+        const done = await confirmAction(id, {
+          name: p.name || p.email, sub: p.name && p.email,
+          rows: id === 'msLink' ? [['ITACM', [p.match?.label, p.match?.role].filter(Boolean).join(' · ')]] : [],
+          show: id === 'msLink' && !p.match?.user ? [1] : undefined,
+          vars: { restore: t('entra.restore') },
+          run: () => req('/resolve', {
+            action: key === 'review' ? 'link' : key,
+            oid: p.oid,
+            email: (p.email || '').trim().toLowerCase(),
+            match: p.match,
+          }),
+        });
+        if (!done) {
           message('');
           return;
         }
-        await req('/resolve', {
-          action: key === 'review' ? 'link' : key,
-          oid: p.oid,
-          email: (p.email || '').trim().toLowerCase(),
-          match: p.match,
-        });
         cfg = await api('/integrations/entra');
         last = null;
         render('people');
@@ -236,14 +235,16 @@ function entraPanel(root, initial) {
         message(t('entra.previewFirst'));
         return;
       }
-      if (
-        key === 'sync' &&
-        !await askConfirm(t('int.ldap.syncNow') + '?  +' + last.created + ' / −' + last.disabled)
-      ) {
+      const r = key === 'sync'
+        ? await confirmAction('msSync', {
+          name: t('cf.msSync.n').replace('{n}', last.created).replace('{m}', last.disabled),
+          show: last.disabled ? [1, 2] : [1], run: () => req('/sync'),
+        })
+        : await req('/' + key);
+      if (!r) {
         message('');
         return;
       }
-      const r = await req('/' + key);
       cfg = await api('/integrations/entra');
       render();
       report(r, key === 'preview');

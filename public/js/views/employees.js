@@ -902,38 +902,28 @@ async function showEmployeeDetail(emp, stacked = false) {
       // Provision (or re-provision) a self-service Portal login for this employee.
       $('#emp-invite', overlay)?.addEventListener('click', event => sendFirstLoginInvite(emp.inviteOnboardingId, event.currentTarget));
       const gaBtn = $('#emp-grant-access', overlay);
-      if (gaBtn) gaBtn.addEventListener('click', () => {
-        confirmModal(t('emp.grantConfirm'), async () => {
-          gaBtn.disabled = true;
-          try {
-            const r = await api(`/employees/${encodeURIComponent(emp.id)}/grant-access`, { method: 'POST' });
-            // Defer to a macrotask so confirmModal's own closeModal() (which runs
-            // right after this callback) doesn't dismiss the credentials popup.
-            setTimeout(() => {
-              if (!reportPortalGrantResult(r)) showEmployeeDetail(emp);
-            }, 0);
-          } catch (err) {
-            toast(err.message, 'error');
-          } finally {
-            gaBtn.disabled = false;
-          }
-        });
+      if (gaBtn) gaBtn.addEventListener('click', async () => {
+        const r = await confirmAction('grant', { name: emp.fullName, sub: emp.email,
+          run: () => api(`/employees/${encodeURIComponent(emp.id)}/grant-access`, { method: 'POST' }) });
+        if (r && !reportPortalGrantResult(r)) showEmployeeDetail(emp);
       });
 
-      // Revoke Portal login (delete Portal user + invalidate sessions).
+      // Stop or give back Portal sign-in; the account itself is kept. Giving it back does not ask.
       const revBtn = $('#emp-access-status', overlay);
-      if (revBtn) revBtn.addEventListener('click', () => {
-        confirmModal(t(emp.hasPortalAccess?'ops.stopAsk':'ops.startAsk'), async () => {
-          revBtn.disabled = true;
-          try {
-            await api(`/auth/users/${encodeURIComponent(emp.portalUserId)}/status`, { method: 'PUT', body: {status: emp.hasPortalAccess?'Disabled':'Active'} });
-            toast(t('ops.accessSaved'), 'success');
-            setTimeout(() => showEmployeeDetail(emp), 0);
-          } catch (err) {
-            toast(err.message, 'error');
-            revBtn.disabled = false;
-          }
-        });
+      if (revBtn) revBtn.addEventListener('click', async () => {
+        const save = (status) => api(`/auth/users/${encodeURIComponent(emp.portalUserId)}/status`, { method: 'PUT', body: { status } });
+        revBtn.disabled = true;
+        try {
+          if (emp.hasPortalAccess) {
+            if (!await confirmAction('stopAccess', { name: emp.fullName, sub: emp.email, refresh: () => showEmployeeDetail(emp), run: () => save('Disabled') })) return;
+          } else await save('Active');
+          toast(t('ops.accessSaved'), 'success');
+          showEmployeeDetail(emp);
+        } catch (err) {
+          toast(err.message, 'error');
+        } finally {
+          revBtn.disabled = false;
+        }
       });
 
       // Filename or eye icon → stacked document lightbox (keeps employee modal open).
@@ -977,12 +967,13 @@ async function showEmployeeDetail(emp, stacked = false) {
       }
 
       // Delete an archived document.
-      overlay.querySelectorAll('[data-doc-del]').forEach((b) => b.addEventListener('click', () => {
-        confirmModal(t('doc.deleteForever'), async () => {
-          await api('/documents/' + b.dataset.docDel, { method: 'DELETE' });
+      overlay.querySelectorAll('[data-doc-del]').forEach((b) => b.addEventListener('click', async () => {
+        const d = documents.find((x) => x.id === b.dataset.docDel);
+        if (await confirmAction('doc', { name: d?.filename, sub: [emp.fullName, d && fmtDate(d.createdAt)], refresh: () => showEmployeeDetail(emp),
+          run: () => api('/documents/' + b.dataset.docDel, { method: 'DELETE' }) })) {
           toast(t('doc.deleted'), 'success');
           showEmployeeDetail(emp);
-        });
+        }
       }));
 
       // Software zimmet: assign a license seat to this employee.
@@ -1052,8 +1043,9 @@ async function showEmployeeDetail(emp, stacked = false) {
         const lineBtn = e.target.closest('[data-return-line]');
         if (lineBtn) {
           const line = lines.find((x) => x.id === lineBtn.dataset.returnLine);
-          confirmModal(t('emp.unassignLineConfirm').replace('{line}', () => line?.phoneNumber || '').replace('{name}', () => emp.fullName), async () => {
-            await api(`/lines/${lineBtn.dataset.returnLine}/unassign`, { method: 'POST' });
+          confirmAction('lineBack', { name: line?.phoneNumber, sub: [line?.operator, emp.fullName], refresh: () => showEmployeeDetail(emp),
+            run: () => api(`/lines/${lineBtn.dataset.returnLine}/unassign`, { method: 'POST' }) }).then((done) => {
+            if (!done) return;
             toast(t('emp.lineReturned'), 'success');
             showEmployeeDetail(emp);
           });

@@ -992,14 +992,12 @@ Views.users = async function (el) {
   });
 
   el.querySelectorAll('[data-iam-del]').forEach((b) => {
-    b.addEventListener('click', () => {
-      confirmModal(`Delete permission group "${b.dataset.gname}"?`, async () => {
-        try {
-          await api(`/auth/permission-groups/${b.dataset.iamDel}`, { method: 'DELETE' });
-          toast('Group deleted', 'success');
-          Views.users(el);
-        } catch (err) { toast(err.message, 'error'); }
-      });
+    b.addEventListener('click', async () => {
+      if (await confirmAction('group', { name: b.dataset.gname, refresh: () => Views.users(el),
+        run: () => api(`/auth/permission-groups/${b.dataset.iamDel}`, { method: 'DELETE' }) })) {
+        toast('Group deleted', 'success');
+        Views.users(el);
+      }
     });
   });
 
@@ -1118,10 +1116,7 @@ Views.users = async function (el) {
     let pre;
     try { pre = await api('/auth/owner/transfer/preflight'); } catch (err) { toast(err.message, 'error'); return; }
     if (!pre.mfaEnrolled) {
-      confirmModal(
-        'Ownership transfer needs your two-factor authentication. Set up MFA on your Owner account first, then try again.',
-        () => {},
-      );
+      confirmAction('mfa');
       return;
     }
     const candidates = pre.candidates || [];
@@ -1174,23 +1169,34 @@ Views.users = async function (el) {
     });
   });
 
+  /** Whose row a button sits in, for the windows that ask about that account. */
+  const accountOf = (control) => {
+    const row = control.closest('tr');
+    return {
+      name: row.querySelector('.ops-user-name').firstChild.textContent.trim(),
+      email: row.querySelector('.ops-user-email').textContent.trim(),
+      role: row.querySelector('select[data-role]').value,
+    };
+  };
+
   // Giving up your own role, or taking Owner from somebody, cannot be undone by
   // the person it happened to: ask first, and put the old role back on a no.
   const roleBefore = new Map([...el.querySelectorAll('select[data-role]')].map((s) => [s, s.value]));
   el.querySelectorAll('select[data-role]').forEach((s) => s.addEventListener('change', async () => {
     const from = roleBefore.get(s);
     const mine = s.dataset.role === (Auth.profile && Auth.profile.uid);
-    if (mine || from === 'Owner') {
-      const ask = t(mine ? 'usr.ownRoleConfirm' : 'usr.ownerRoleConfirm')
-        .replace('{name}', () => s.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim())
-        .replace('{from}', from).replace('{to}', s.value);
-      const sure = await new Promise((resolve) => {
-        confirmModal(ask, () => resolve(true), { onCancel: () => resolve(false) });
+    const to = s.value;
+    const save = () => api(`/auth/users/${s.dataset.role}/role`, { method: 'PUT', body: { role: to } });
+    const asks = mine || from === 'Owner';
+    if (asks) {
+      const { name, email } = accountOf(s);
+      const done = await confirmAction(mine ? 'roleMe' : 'ownerOff', {
+        name, sub: mine ? `${from} → ${to}` : email, vars: { to }, refresh: () => Views.users(el), run: save,
       });
-      if (!sure) { s.value = from; return; }
+      if (!done) { s.value = from; return; }
     }
     try {
-      await api(`/auth/users/${s.dataset.role}/role`, { method: 'PUT', body: { role: s.value } });
+      if (!asks) await save();
       roleBefore.set(s, s.value);
       toast(t('usr.roleUpdated'), 'success');
     } catch (err) {
@@ -1252,38 +1258,25 @@ Views.users = async function (el) {
   // Owner-only account administration: disable/enable and delete (audited).
   el.querySelectorAll('button[data-toggle-status]').forEach((b) => b.addEventListener('click', async () => {
     const next = b.dataset.cur === 'Disabled' ? 'Active' : 'Disabled';
-    if (next === 'Disabled') {
-      const name = b.closest('tr').querySelector('.ops-user-name').firstChild.textContent.trim();
-      const sure = await new Promise((resolve) => {
-        confirmModal(t('usr.disableConfirm').replace('{name}', () => name), () => resolve(true), { onCancel: () => resolve(false) });
-      });
-      if (!sure) return;
-    }
+    const save = () => api(`/auth/users/${b.dataset.toggleStatus}/status`, { method: 'PUT', body: { status: next } });
     try {
-      await api(`/auth/users/${b.dataset.toggleStatus}/status`, { method: 'PUT', body: { status: next } });
+      if (next === 'Disabled') {
+        const { name, email, role } = accountOf(b);
+        if (!await confirmAction('block', { name, sub: [email, role], refresh: () => Views.users(el), run: save })) return;
+      } else await save();
       toast(t(next === 'Disabled' ? 'usr.disabledToast' : 'usr.enabledToast'), 'success');
       Views.users(el);
     } catch (err) { toast(err.message, 'error'); }
   }));
-  el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click', () => {
-    confirmModal(t('usr.deleteConfirm').replace('{name}', () => b.dataset.uname), async () => {
-      try {
-        await api(`/auth/users/${b.dataset.delUser}`, { method: 'DELETE' });
-        toast(t('usr.deletedToast'), 'success');
-        Views.users(el);
-      } catch (err) { toast(err.message, 'error'); }
-    });
-  }));
-  el.querySelectorAll('button[data-unlink-sso]').forEach((b) => b.addEventListener('click', () => {
-    const msg = (t('usr.ssoUnlinkConfirm') || 'Unlink SSO for "{name}"? They will sign in with a password until they link again.').replace('{name}', b.dataset.uname || '');
-    confirmModal(msg, async () => {
-      try {
-        await api(`/auth/users/${b.dataset.unlinkSso}/sso`, { method: 'DELETE' });
-        toast(t('usr.ssoUnlinked') || 'SSO link removed', 'success');
-        Views.users(el);
-      } catch (err) { toast(err.message, 'error'); }
-    });
-  }));
+  const askAccount = (id, b, path, done) => {
+    const { name, email, role } = accountOf(b);
+    return confirmAction(id, { name, sub: [email, role], refresh: () => Views.users(el), run: () => api(path, { method: 'DELETE' }) })
+      .then((yes) => { if (yes) { toast(t(done), 'success'); Views.users(el); } });
+  };
+  el.querySelectorAll('button[data-del-user]').forEach((b) => b.addEventListener('click',
+    () => askAccount('userDel', b, `/auth/users/${b.dataset.delUser}`, 'usr.deletedToast')));
+  el.querySelectorAll('button[data-unlink-sso]').forEach((b) => b.addEventListener('click',
+    () => askAccount('sso', b, `/auth/users/${b.dataset.unlinkSso}/sso`, 'usr.ssoUnlinked')));
 
 };
 
