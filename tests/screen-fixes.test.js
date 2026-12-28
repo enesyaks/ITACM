@@ -182,7 +182,7 @@ test('a past start date is asked about before it is sent (S4)', async () => {
 });
 
 test('the new texts exist in all twelve languages', () => {
-  for (const key of ['mtk.replyReopens', 'onb.pastStart', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
+  for (const key of ['mtk.replyReopens', 'onb.pastStart', 'ch.approveAsk', 'mail.recipients', 'mail.kind.ticket', 'mail.kind.resolution',
     'mail.kind.access', 'mail.kind.backup', 'mail.kind.onboarding', 'mail.kind.reports', 'mail.kind.test']) {
     for (const lang of LANGS) assert.notEqual(text(key, lang), key, `${key} ${lang}`);
   }
