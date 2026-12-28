@@ -33,13 +33,14 @@ const pct = (met, measurable) => (Number(measurable)
 /**
  * Compliance sliced three ways. `measurable` is carried alongside every
  * percentage: 100% of two tickets and 100% of two hundred are not the same
- * claim, and a bare percentage hides which one you are looking at.
+ * claim, and a bare percentage hides which one you are looking at. A ticket linked
+ * to another counts as resolved, but only its master is measured.
  */
 async function slaBreakdown(params) {
-  const met = `COUNT(*) FILTER (WHERE t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at)::int`;
-  const meas = `COUNT(*) FILTER (WHERE t.resolve_due_at IS NOT NULL)::int`;
+  const met = `COUNT(*) FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at)::int`;
+  const meas = `COUNT(*) FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL)::int`;
   const over = `ROUND(AVG(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)
-                  FILTER (WHERE t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at))::int`;
+                  FILTER (WHERE t.linked_to_id IS NULL AND t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at))::int`;
   const shape = (rows, key) => rows.map((r) => ({
     key: r[key] || '—',
     resolved: Number(r.resolved) || 0,
@@ -72,7 +73,7 @@ async function slaBreakdown(params) {
       FROM tickets t
       LEFT JOIN employees re ON re.id = t.requester_employee_id
       LEFT JOIN users au ON au.id = t.assignee_user_id
-     WHERE t.resolved_at BETWEEN $1 AND $2
+     WHERE t.resolved_at BETWEEN $1 AND $2 AND t.linked_to_id IS NULL
        AND t.resolve_due_at IS NOT NULL AND t.resolved_at > t.resolve_due_at
      ORDER BY over_minutes DESC LIMIT 20`, params);
 
@@ -100,12 +101,14 @@ async function slaBreakdown(params) {
 async function workload({ fromD, toD, params }) {
   const { rows } = await query(`
     SELECT to_char(gs::date,'YYYY-MM-DD') AS date,
-           COUNT(t.*) FILTER (WHERE t.created_at::date = gs::date)::int  AS opened,
-           COUNT(t2.*) FILTER (WHERE t2.resolved_at::date = gs::date)::int AS resolved
+           COALESCE(o.n, 0)::int AS opened, COALESCE(r.n, 0)::int AS resolved
       FROM generate_series($1::date, $2::date, '1 day') gs
-      LEFT JOIN tickets t  ON t.created_at::date = gs::date
-      LEFT JOIN tickets t2 ON t2.resolved_at::date = gs::date
-     GROUP BY gs::date ORDER BY gs::date`, [fromD, toD]);
+      -- Counted before joining: joined row by row, the two sides multiply each other.
+      LEFT JOIN (SELECT created_at::date AS d, COUNT(*) AS n FROM tickets
+                  WHERE created_at::date BETWEEN $1 AND $2 GROUP BY 1) o ON o.d = gs::date
+      LEFT JOIN (SELECT t.resolved_at::date AS d, COUNT(*) AS n FROM tickets t
+                  WHERE t.resolved_at::date BETWEEN $1 AND $2 GROUP BY 1) r ON r.d = gs::date
+     ORDER BY gs::date`, [fromD, toD]);
 
   let running = 0;
   const daily = rows.map((r) => {
