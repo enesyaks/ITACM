@@ -17,12 +17,8 @@ class BoundedClient extends Client {
   constructor(options) { super({ ...options, connectionTimeoutMillis: 10000 }); }
 }
 
-const pool = new Pool({
-  Client: BoundedClient,
-  connectionString: config.databaseUrl,
-  ssl: sslConfig(),
-  max: 10,
-});
+const connection = { connectionString: config.databaseUrl, ssl: sslConfig() };
+const pool = new Pool({ ...connection, Client: BoundedClient, max: 10 });
 
 // Without this, an error on an idle client (DB restart, network blip) is emitted
 // as an 'error' event on the pool with no listener → unhandled → process crash.
@@ -39,11 +35,30 @@ const isAuthError = (err) => err && (err.code === '28P01' || /password authentic
 const PROBE_MS = 2000;
 let probing = null;
 
+/** Ask on a connection of its own, for when the pool has none to give. */
+async function askOutsidePool() {
+  const client = new Client({ ...connection, connectionTimeoutMillis: PROBE_MS, query_timeout: PROBE_MS });
+  client.on('error', () => {});
+  try {
+    await client.connect();
+    await client.query('SELECT 1');
+  } catch (err) {
+    // "Too many clients" is an answer: the DB is busy, not frozen.
+    if (err.code !== '53300') throw err;
+  } finally {
+    client.end().catch(() => {});
+  }
+}
+
+const poolIsFull = () => pool.idleCount + pool.options.max - pool.totalCount <= pool.waitingCount;
+
 /** Throws unless the DB answers within `timeoutMs`. A frozen DB takes connections
  *  and never replies, so callers at the same moment share one query, and that
- *  query's connection is closed when it runs out of time. */
+ *  query's connection is closed when it runs out of time. A full pool is not an
+ *  outage, so the question never waits for a free connection. */
 async function probe(timeoutMs = PROBE_MS) {
-  probing ||= pool.query({ text: 'SELECT 1', query_timeout: PROBE_MS }).finally(() => { probing = null; });
+  probing ||= (poolIsFull() ? askOutsidePool() : pool.query({ text: 'SELECT 1', query_timeout: PROBE_MS }))
+    .finally(() => { probing = null; });
   let timer;
   try {
     await Promise.race([

@@ -13,6 +13,7 @@ const GENERAL = 'The server cannot answer right now. Try again shortly.';
 const message = (type, body) => { const b = Buffer.alloc(5 + body.length); b.write(type); b.writeInt32BE(4 + body.length, 1); body.copy(b, 5); return b; };
 const ready = message('Z', Buffer.from('I'));
 const signedIn = Buffer.concat([message('R', Buffer.alloc(4)), ready]);
+const tooMany = message('E', Buffer.from('SFATAL\0C53300\0Msorry, too many clients already\0\0'));
 const done = Buffer.concat([message('C', Buffer.from('SELECT 1\0')), ready]);
 
 test('a frozen database', async (t) => {
@@ -23,6 +24,7 @@ test('a frozen database', async (t) => {
     sockets.add(s);
     s.on('close', () => sockets.delete(s)).on('error', () => {}).on('data', () => {
       if (mode === 'silent') return;
+      if (mode === 'full') { s.end(tooMany); return; }
       s.write(greeted ? done : signedIn);
       greeted = true;
     });
@@ -74,6 +76,23 @@ test('a frozen database', async (t) => {
     assert.equal(pool.totalCount, 0, 'the stuck connection is closed, not kept');
     assert.equal(pool.waitingCount, 0);
     mode = 'answers';
+    assert.equal(await ping(), true);
+  });
+
+  await t.test('silent while every connection is in use', async () => {
+    const held = [];
+    while (held.length < pool.options.max) held.push(await pool.connect());
+    mode = 'silent';
+    const before = sockets.size;
+    await refused(12);
+    assert.equal((await get('/api/health')).status, 503);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(pool.waitingCount, 0, 'no check waits in the queue');
+    assert.equal(sockets.size, before, 'the check closed its own connection');
+    mode = 'full';
+    assert.equal(await ping(), true, '"too many clients" is an answer too');
+    mode = 'answers';
+    for (const c of held) c.release();
     assert.equal(await ping(), true);
   });
 
