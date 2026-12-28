@@ -12,7 +12,7 @@ const { query } = require('./pool');
 const { encryptSecret, decryptSecret } = require('../../utils/secretCrypto');
 const { HttpError } = require('../../utils/httpError');
 const { resolveAndAssertPublicHost, smtpAllowsPrivate } = require('../../utils/safeOutbound');
-const { parseBlocklist, isBlockedSender, bulkReason } = require('../../utils/mailFilter');
+const { parseBlocklist, isBlockedSender, bulkReason, isAutomatic } = require('../../utils/mailFilter');
 const { stripQuotedReply } = require('../../utils/mailQuote');
 const { htmlToText, MAIL_PARSE_OPTIONS, TRUNCATED_NOTE } = require('../../utils/htmlToText');
 const { sniffType, safeFilename, MAX_BYTES } = require('../../utils/uploadGuard');
@@ -679,6 +679,10 @@ async function appendEmailReply(ticket, parsed, { fromName, fromAddr, bodyText, 
   // A requester reply does not satisfy the response SLA, so first_response_at is
   // deliberately left alone — only the ticket's activity time moves.
   await query('UPDATE tickets SET updated_at = now() WHERE id = $1', [ticket.id]);
+  // An out-of-office answer is on the ticket, but it is not the requester answering.
+  if (!isAutomatic(parsed)) {
+    await require('./ticketService').continueAfterReply(ticket.id, { username: fromName || fromAddr, email: fromAddr });
+  }
 
   // Use the same assignment lookup, self-notification rules and record links
   // as the employee portal. Never send an acknowledgement for a reply.

@@ -535,7 +535,7 @@ Views.myTickets = async function (el, params) {
       steps.push({
         state: rejected ? 'no' : awaiting ? 'now' : 'done',
         title: rejected ? t('mtk.apRejected') : tk.approvalStatus === 'waiting' ? t('mtk.apMissing') : awaiting ? t('mtk.jApprovalWait') : t('mtk.apApproved'),
-        meta: tk.approvalStatus === 'pending' ? ticketApprovalSummary(tk) : '',
+        meta: tk.approvalStatus === 'pending' ? ticketApprovalSummary(tk) : tk.approvalWaitReason === 'no_admin' ? esc(t('mtk.apNoAdmin')) : '',
         extra: events,
       });
     }

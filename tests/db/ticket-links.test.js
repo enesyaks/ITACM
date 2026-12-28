@@ -179,7 +179,7 @@ test('linked duplicate tickets', db.skipReason ? { skip: db.skipReason } : {}, a
 
     await classify(master.id);
     await svc.updateTicket(master.id, { status: 'open' }, ACTOR);
-    await svc.updateTicket(master.id, { status: 'resolved', resolutionNote: 'Toner degistirildi' }, ACTOR);
+    await svc.updateTicket(master.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Toner degistirildi' }, ACTOR);
 
     assert.equal(await statusOf(one.id), 'resolved');
     assert.equal(await statusOf(two.id), 'resolved');

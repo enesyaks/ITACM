@@ -9,7 +9,8 @@
  *   { asset_sale: ['manager', 'department'], license_assign: ['manager'] }
  * Levels are resolved through orgService.resolveApprover(). If no approver can be
  * resolved (org chart not filled in), the request is NOT created and the action
- * proceeds for non-ticket operations. Mandatory ticket steps wait for assignment.
+ * proceeds for non-ticket operations. A ticket step goes to the Owner instead, and
+ * waits for assignment only when no Owner can take it.
  */
 const { query, withTransaction } = require('./pool');
 const { mapRow, mapRows, isUuid } = require('./rowMapper');
@@ -137,9 +138,63 @@ async function resolveLevelMulti(requesterEmployeeId, lvl) {
   return a ? [a] : [];
 }
 
+/** Active accounts of a role, longest-standing first. One whose employee record is inactive has left. */
+async function activeAccounts(role) {
+  const { rows } = await query(
+    `SELECT u.username, u.email, u.permission_group_id, e.id, e.full_name FROM users u
+       LEFT JOIN employees e ON lower(e.email) = lower(u.email)
+      WHERE u.role = $1 AND u.status = 'Active' AND (e.id IS NULL OR e.status = 'Active') ORDER BY u.created_at, u.id`, [role]);
+  return rows;
+}
+
+/** The only active Owner's employee id, or null when there are more (or it has no record yet). */
+async function soleOwnerId() {
+  const owners = await activeAccounts('Owner');
+  return owners.length === 1 ? owners[0].id : null;
+}
+
+/** Admins who may work on every ticket: a permission group can take that away or narrow it. */
+async function ticketAdmins() {
+  const { checkPermission } = require('./permissionService');
+  const out = [];
+  for (const a of await activeAccounts('Admin')) {
+    const user = { role: 'Admin', permissionGroupId: a.permission_group_id };
+    if (await checkPermission(user, 'ticket', 'read') && await checkPermission(user, 'ticket', 'update')) out.push(a);
+  }
+  return out;
+}
+
+/**
+ * Whom a ticket step asks when it has nobody else: the longest-standing active
+ * Owner who is not the requester, or an Admin for the only Owner's own request.
+ * Approvals are addressed to employees, and an account made at first start has no
+ * employee record yet, so it is added here. `preview` only names them.
+ */
+async function ownerApprover(requesterEmployeeId, preview) {
+  const owners = await activeAccounts('Owner');
+  const owner = owners.find((r) => r.id !== requesterEmployeeId);
+  // An Admin signs in person: their stand-in may be anybody.
+  const asked = owner || (owners.length ? (await ticketAdmins())[0] : null);
+  if (!asked) return null;
+  if (asked.id) {
+    const found = { id: asked.id, fullName: asked.full_name };
+    return owner ? applyDelegate(found, requesterEmployeeId) : found;
+  }
+  if (preview) return { id: null, fullName: asked.username };
+  const made = await require('./employeeService').ensureEmployeeForEmail({ fullName: asked.username, email: asked.email, title: owner ? 'Owner' : 'Admin' });
+  return made && { id: made.id, fullName: made.fullName };
+}
+
+/** Why a waiting ticket has nobody to ask, for the screens; null when the next sweep will find someone. */
+async function waitReason(requesterEmployeeId) {
+  if (!requesterEmployeeId || await soleOwnerId() !== requesterEmployeeId) return null;
+  return (await ticketAdmins()).length ? null : 'no_admin';
+}
+
 /** Resolve a step's levels to distinct approvers (order preserved, deduped).
- *  A step that includes a role token is inherently multi-approver / mode 'any'. */
-async function resolveStepApprovers(requesterEmployeeId, element, strict = false) {
+ *  A step that includes a role token is inherently multi-approver / mode 'any'.
+ *  `ownerFallback` (tickets): true, or 'preview' to look without side effects. */
+async function resolveStepApprovers(requesterEmployeeId, element, strict = false, ownerFallback = false) {
   const step = normalizeStep(element);
   const out = [];
   const seen = new Set();
@@ -147,8 +202,17 @@ async function resolveStepApprovers(requesterEmployeeId, element, strict = false
   for (const lvl of step.orgLevels) {
     if (String(lvl).startsWith('role:')) hasRole = true;
     const list = await resolveLevelMulti(requesterEmployeeId, lvl);
+    // Everyone must sign: the Owner takes the empty place, the others keep theirs.
+    if (!list.length && ownerFallback && step.mode === 'all') {
+      const owner = await ownerApprover(requesterEmployeeId, ownerFallback === 'preview');
+      if (owner) list.push(owner);
+    }
     if (strict && !list.length && step.mode === 'all') return { approvers: [], mode: 'all' };
     for (const a of list) if (a && !seen.has(a.id)) { seen.add(a.id); out.push(a); }
+  }
+  if (!out.length && ownerFallback) {
+    const owner = await ownerApprover(requesterEmployeeId, ownerFallback === 'preview');
+    if (owner) out.push(owner);
   }
   // Any member of a team step can approve on the team's behalf.
   return { approvers: out, mode: hasRole ? 'any' : step.mode };
@@ -160,14 +224,14 @@ async function resolveStepApprovers(requesterEmployeeId, element, strict = false
  * An unresolvable step (e.g. 'department' with no department manager on file) is
  * SKIPPED, not treated as the end of the chain — otherwise a later, possibly
  * mandatory step (a fixed finance approver) would be silently bypassed and the
- * action auto-approved. Ticket requests keep such a step and wait on it (no
- * approvers); purchases refuse the decision.
+ * action auto-approved. Ticket requests keep such a step and ask the Owner, or
+ * wait on it (no approvers) without one; purchases refuse the decision.
  */
 async function planNextStep(req) {
   const levels = Array.isArray(req.levels) ? req.levels : [];
   const ticket = req.type === 'ticket_request';
   for (let index = req.currentLevel + 1; index < levels.length; index += 1) {
-    const { approvers, mode } = await resolveStepApprovers(req.requesterEmployeeId, levels[index], ticket);
+    const { approvers, mode } = await resolveStepApprovers(req.requesterEmployeeId, levels[index], ticket, ticket);
     if (approvers.length || ticket) return { index, approvers, mode };
     if (req.type === 'purchase_request' && req.payload?.snapshot) throw HttpError.conflict('Required approver unavailable');
   }
@@ -175,11 +239,11 @@ async function planNextStep(req) {
 }
 
 /** Preview who a chain would route to for one requester (no side effects). */
-async function previewChain(requesterEmployeeId, levels) {
+async function previewChain(requesterEmployeeId, levels, { ownerFallback = false } = {}) {
   if (!isUuid(requesterEmployeeId) || !Array.isArray(levels)) return [];
   const out = [];
   for (const el of levels) {
-    const { approvers, mode } = await resolveStepApprovers(requesterEmployeeId, el);
+    const { approvers, mode } = await resolveStepApprovers(requesterEmployeeId, el, false, ownerFallback && 'preview');
     out.push({ approvers: approvers.map((a) => a.fullName), mode });
   }
   return out;
@@ -199,7 +263,7 @@ async function createRequest({ type, requesterEmployeeId, requesterName, payload
   // A held ticket keeps every required step. Other workflows seek the first available step.
   let firstIndex = -1; let firstStep = null;
   for (let i = 0; i < levels.length; i += 1) {
-    const step = await resolveStepApprovers(requesterEmployeeId, levels[i], hold);
+    const step = await resolveStepApprovers(requesterEmployeeId, levels[i], hold, hold);
     if (hold || step.approvers.length) { firstIndex = i; firstStep = step; break; }
   }
   if (firstIndex < 0 || !firstStep) return { required: false };
@@ -326,6 +390,9 @@ const DECIDING = "COALESCE(deciding_at > now() - interval '5 minutes', false)";
 
 const STEP_CHANGED = 'This request has changed in the meantime. Reload it and check the current step.';
 
+/** A ticket's requester may withdraw it but not sign for it, whoever they are. */
+const isOwnTicketRequest = (req, employeeId) => req.type === 'ticket_request' && !!employeeId && req.requesterEmployeeId === employeeId;
+
 /**
  * Decide a pending request. On the final approval level the underlying action is
  * replayed via dispatch(). Multi-level policies advance to the next approver.
@@ -359,6 +426,12 @@ async function decide(id, { decision, deciderUserId, note = '', deciderName = ''
     isAdmin=false;
   }
   if (req.hrRequestId) return require('./hrApproval').decide(req,deciderUserId,decision,note);
+  // Being Owner or Admin decides for others, never for oneself.
+  if (isOwnTicketRequest(req, deciderEmployeeId)) {
+    throw HttpError.forbidden('You cannot decide on your own request', { code: 'approval_own_request' });
+  }
+  // The only Owner's own request is decided by whoever was asked, not by any Admin.
+  if (req.type === 'ticket_request' && isAdmin && await soleOwnerId() === req.requesterEmployeeId) isAdmin = false;
   if (req.type === 'ticket_request' && !req.approverEmployeeId && !req.stepState?.length) {
     throw HttpError.badRequest('Assign an approver before deciding this ticket');
   }
@@ -448,8 +521,16 @@ async function finalize(req, { claim, entry, deciderName, note }) {
     [req.id, claim, deciderName || null, note, entry]
   );
   if (!rows[0]) throw HttpError.conflict(STEP_CHANGED);
+  await releaseTicketClock(req);
   notifyRequesterDecision(req, 'approved', deciderName).catch(() => {});
   return mapRow(rows[0]);
+}
+
+/** The ticket's resolution clock waited for this request. The SLA sweep retries a failure. */
+async function releaseTicketClock(req) {
+  if (req.type !== 'ticket_request') return;
+  await require('./ticketService').releaseApprovalWaits(req.id)
+    .catch((e) => console.warn('[approval] resuming the ticket clock:', e.message));
 }
 
 /** Close a pending request as cancelled, unless a decision got there first. */
@@ -464,6 +545,7 @@ async function cancel(id) {
   if (req.hrRequestId) throw HttpError.conflict("Withdraw through HR requests");
   if (req.status !== 'pending') throw HttpError.badRequest('Only pending requests can be cancelled');
   await markCancelled(id);
+  await releaseTicketClock(req);
   return getRequest(id);
 }
 
@@ -541,9 +623,13 @@ async function sweepEscalations() {
     [String(config.escalateDays)]
   );
   let escalated = 0;
+  const soleOwner = await soleOwnerId();
+  const admins = soleOwner ? (await ticketAdmins()).map((a) => a.id) : [];
   for (const row of rows) {
     const request = mapRow(row);
-    const mgr = await orgService.resolveApprover(request.approverEmployeeId, 'manager').catch(() => null);
+    // An Admin who signs for the only Owner has nobody above them to take it.
+    const inPerson = request.type === 'ticket_request' && request.requesterEmployeeId === soleOwner && admins.includes(request.approverEmployeeId);
+    const mgr = inPerson ? null : await orgService.resolveApprover(request.approverEmployeeId, 'manager').catch(() => null);
     // Nothing to escalate to, or it would loop back to the approver / requester.
     if (!mgr || mgr.id === request.approverEmployeeId || mgr.id === request.requesterEmployeeId) {
       await query('UPDATE approval_requests SET escalated_at = now() WHERE id = $1', [request.id]);
@@ -649,7 +735,7 @@ async function routeWaitingTicket(ticketId, override = null, exclude = null) {
       target = { levels, mode: 'all' };
     }
   }
-  const { approvers, mode } = await resolveStepApprovers(row.requester_employee_id, target, true);
+  const { approvers, mode } = await resolveStepApprovers(row.requester_employee_id, target, true, !override);
   if (!approvers.length) return false;
   const single = approvers.length === 1 ? approvers[0] : null;
   const parallel = single ? null : JSON.stringify(approvers.map(a => ({employeeId:a.id,name:a.fullName,status:'pending'})));
@@ -663,7 +749,36 @@ async function routeWaitingTicket(ticketId, override = null, exclude = null) {
   return true;
 }
 
+/**
+ * Only the one who was asked may decide the only Owner's own request, so it must
+ * not stay with somebody who no longer can: a closed account, a former employee,
+ * an Admin whose ticket permission was taken away. The org chart's choice stands.
+ */
+async function releaseLostApprovers() {
+  const soleOwner = await soleOwnerId();
+  if (!soleOwner) return;
+  const { rows } = await query(`SELECT ar.*, (e.status = 'Active' AND u.id IS NOT NULL) AS reachable, u.role
+    FROM approval_requests ar JOIN employees e ON e.id = ar.approver_employee_id
+    LEFT JOIN users u ON lower(u.email) = lower(e.email) AND u.status = 'Active'
+    WHERE ar.type = 'ticket_request' AND ar.status = 'pending' AND ar.requester_employee_id = $1 AND ar.step_state IS NULL`, [soleOwner]);
+  if (!rows.length) return;
+  const admins = (await ticketAdmins()).map((a) => a.id);
+  for (const r of rows) {
+    if (r.reachable && (r.role !== 'Admin' || admins.includes(r.approver_employee_id))) continue;
+    const { approvers } = await resolveStepApprovers(soleOwner, r.levels[r.current_level], true, true);
+    if (approvers.some((a) => a.id === r.approver_employee_id)) continue;
+    await query(`UPDATE approval_requests SET approver_employee_id = NULL, approver_name = NULL
+      WHERE id = $1 AND status = 'pending' AND current_level = $2 AND approver_employee_id = $3 AND NOT ${DECIDING}`,
+    [r.id, r.current_level, r.approver_employee_id]);
+  }
+}
+
 async function retryWaitingTickets() {
+  // One that is addressed to its own requester can never be signed: ask again.
+  await query(`UPDATE approval_requests SET approver_employee_id = NULL, approver_name = NULL
+    WHERE type = 'ticket_request' AND status = 'pending' AND step_state IS NULL
+      AND approver_employee_id = requester_employee_id AND NOT ${DECIDING}`);
+  await releaseLostApprovers();
   const { rows } = await query(`SELECT t.id FROM tickets t JOIN approval_requests ar ON ar.id=t.approval_request_id
     WHERE ar.type='ticket_request' AND ar.status='pending' AND ar.approver_employee_id IS NULL
       AND ar.step_state IS NULL AND t.status NOT IN ('cancelled','resolved','closed')`);
@@ -730,7 +845,7 @@ module.exports = {
   listPending,
   listMine,
   listAllPending,
-  decide,
+  decide, isOwnTicketRequest, soleOwnerId, waitReason,
   cancel,
   cancelByRequester,
   sweepReminders,

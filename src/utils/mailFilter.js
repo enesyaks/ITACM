@@ -141,6 +141,27 @@ function bulkReason(parsed) {
   return '';
 }
 
+/**
+ * Was this written by a machine that must not be answered automatically?
+ *
+ * Unlike bulkReason() this is not a setting and drops nothing: the mail still
+ * becomes a ticket, it just gets no receipt. Two machines that answer each other
+ * never stop (RFC 3834). Mailing-list headers are left out on purpose: a support
+ * address that is itself a group adds them to every colleague's request.
+ */
+function isAutomatic(parsed) {
+  const h = headerValues(parsed);
+  const value = (key) => String(h[key] || '').toLowerCase().trim();
+  const auto = value('auto-submitted');
+  return (!!auto && !/^no\b/.test(auto))
+    || /\b(all|oof|autoreply)\b/.test(value('x-auto-response-suppress'))
+    || /^(bulk|junk|auto_reply)\b/.test(value('precedence'))
+    || !!value('x-autoreply') || !!value('x-autorespond')
+    || value('return-path') === '<>'
+    || value('content-type').startsWith('multipart/report');
+}
+
 module.exports = {
+  isAutomatic,
   addressOf, normalizeBlockEntry, blockableAddress, parseBlocklist, isBlockedSender, bulkReason,
 };

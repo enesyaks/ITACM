@@ -19,10 +19,11 @@ async function summary(){
     sum(purchase_amount*greatest(0,total_seats-used_seats)/nullif(total_seats,0)) AS idle,
     sum(purchase_amount) FILTER(WHERE expiration_date BETWEEN current_date AND current_date+90) AS renewal
     FROM licenses WHERE cancelled_at IS NULL AND purchase_amount IS NOT NULL AND (expiration_date IS NULL OR expiration_date>=current_date) GROUP BY 1`);
+  const own=`((t.alone_resolved_at IS NOT NULL AND t.status IN ('resolved','closed')) OR ${require('./ticketService').measuredNow('t')})`;
   const {rows:desk}=await query(`SELECT coalesce(u.username,'—') AS label,count(*) AS volume,
     count(*) FILTER(WHERE t.resolved_at IS NOT NULL) AS resolved,
-    count(*) FILTER(WHERE t.resolve_due_at IS NOT NULL) AS measured,
-    count(*) FILTER(WHERE t.resolve_due_at IS NOT NULL AND (t.resolve_breached_at IS NOT NULL OR coalesce(t.resolved_at,t.closed_at,now())>t.resolve_due_at)) AS late
+    count(*) FILTER(WHERE ${own} AND t.resolve_due_at IS NOT NULL) AS measured,
+    count(*) FILTER(WHERE ${own} AND t.resolve_due_at IS NOT NULL AND (t.resolve_breached_at IS NOT NULL OR coalesce(t.resolved_at,t.closed_at,t.sla_paused_at,now())>t.resolve_due_at)) AS late
     FROM tickets t LEFT JOIN users u ON t.assignee_user_id=u.id WHERE t.created_at>=now()-interval '30 days' AND lower(t.status) NOT IN ('cancelled','canceled')
     GROUP BY 1 ORDER BY count(*) DESC`);
   return {totals,departments,months,licenses,desk};

@@ -55,7 +55,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
   await t.test('resolved goes out as its own message, with a rating token', async () => {
     resolved.length = 0;
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved', resolutionNote: 'Toner degistirildi' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Toner degistirildi' }, ACTOR);
     await settle();
     assert.equal(resolved.length, 1);
     assert.equal(resolved[0].ticketNumber, tk.number);
@@ -67,7 +67,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
   await t.test('closed says nothing new, so it says nothing', async () => {
     resolved.length = 0; updates.length = 0;
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     await settle();
     resolved.length = 0; updates.length = 0;
     await svc.updateTicket(tk.id, { status: 'closed' }, ACTOR);
@@ -87,7 +87,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('the token is minted once and never changes', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const a = await svc.ensureCsatToken(tk.id);
     const b = await svc.ensureCsatToken(tk.id);
     assert.equal(a, b);
@@ -96,7 +96,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('a rating arrives with no session at all', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved', resolutionNote: 'Yeni kablo takildi' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Yeni kablo takildi' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
 
     const view = await svc.getByCsatToken(token);
@@ -114,7 +114,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('a link is spent by the rating it carries', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
 
     await svc.submitCsatByToken(token, { rating: 5, comment: 'harika' });
@@ -128,7 +128,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('two submissions racing each other still leave one rating', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
     // Both read the row before either writes: only the WHERE clause separates them.
     const results = await Promise.allSettled([
@@ -141,7 +141,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('the link runs out thirty days after the resolution', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
 
     await query("UPDATE tickets SET resolved_at = now() - interval '29 days' WHERE id = $1", [tk.id]);
@@ -156,7 +156,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('reopening a ticket kills the link that was mailed for it', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
     assert.ok(token);
 
@@ -165,7 +165,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
       'the resolution it rated is void, and its expiry was measured from a time just erased');
 
     // Resolved again, a fresh link — not the old one.
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const second = await svc.ensureCsatToken(tk.id);
     assert.ok(second && second !== token);
   });
@@ -174,7 +174,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
     // Fail closed: the window is measured from resolved_at, so without one there
     // is nothing to age against and the link would live for ever.
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
     await query("UPDATE tickets SET status='closed', resolved_at=NULL, closed_at=now() WHERE id=$1", [tk.id]);
     assert.equal((await svc.getByCsatToken(token)).state, 'expired');
@@ -183,7 +183,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('a rated ticket is not given a second link', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
     await svc.submitCsatByToken(token, { rating: 3 });
     assert.equal(await svc.ensureCsatToken(tk.id), null, 'it would only lead to a refusal');
@@ -197,7 +197,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('a rating outside 1-5 is refused', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     const token = await svc.ensureCsatToken(tk.id);
     for (const bad of [0, 6, -1, 'five', null, 4.4]) {
       if (bad === 4.4) continue; // rounds to 4, which is a legitimate rating
@@ -213,7 +213,7 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
 
   await t.test('the token never leaks through a read API', async () => {
     const tk = await openTicket();
-    await svc.updateTicket(tk.id, { status: 'resolved' }, ACTOR);
+    await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
     await svc.ensureCsatToken(tk.id);
     const staff = JSON.stringify(await svc.getTicket(tk.id, ACTOR));
     const { rows } = await query('SELECT csat_token FROM tickets WHERE id = $1', [tk.id]);
