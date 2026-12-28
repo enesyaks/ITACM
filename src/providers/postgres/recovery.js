@@ -17,7 +17,9 @@ const {ListObjectsV2Command,GetObjectCommand}=require('@aws-sdk/client-s3');
 const maxBytes=2*1024**3;
 async function remote(revision,fn){
   const cfg=await targets.read();
-  if(!cfg.target||cfg.locked)throw HttpError.badRequest('recovery.remote');
+  // The screen translates the code; other API clients read the sentence.
+  if(!cfg.target||cfg.locked)throw HttpError.badRequest('recovery.remote',{code:'s3_not_configured',
+    message:'S3 or MinIO is not configured. Set it up in the backup settings first.'});
   if(revision!==undefined&&revision!==cfg.revision)throw HttpError.conflict('backup.changed');
   let client;
   try{
