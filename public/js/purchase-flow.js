@@ -29,15 +29,15 @@ function purchaseBalance(b) {
   const taken = row(t('lc.approvedOpen'), less(b.approved)) + row(t('po.ordered'), less(b.ordered));
   if (b.budget === null) {
     return `<section class="po-balance" aria-label="${esc(t('po.limit'))}"><dl>
-      ${row(t('po.limit'), t('po.noMatch'), `${about} · ${b.currency}`, 'main')}
+      ${row(t('po.limit'), t('po.noMatch'), `${about} · ${b.currency}`, 'sum')}
       ${row(t('po.this'), money(b.total))}</dl>
       <p class="cell-sub">${esc(t('po.unmatched'))}</p></section>`;
   }
   return `<section class="po-balance" aria-label="${esc(t('po.limit'))}"><dl>
     ${row(t('po.limit'), money(b.budget), about)}${waiting}${taken}
-    ${row(t('po.remaining'), money(b.remaining), '', 'main')}
+    ${row(t('po.remaining'), money(b.remaining), '', 'sum')}
     ${row(t('po.this'), less(b.total))}
-    ${row(t('po.after'), money(b.after), '', `main after${b.over ? ' over' : ''}`)}</dl>
+    ${row(t('po.after'), money(b.after), '', `sum after${b.over ? ' over' : ''}`)}</dl>
     ${b.pending && b.afterPending !== null ? `<p class="cell-sub">${esc(t('po.waitingAll').replace('{amount}', () => money(b.afterPending)))}</p>` : ''}
     ${b.over ? overBudget(-b.after, b.currency) : ''}</section>`;
 }

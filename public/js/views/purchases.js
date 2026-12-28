@@ -212,9 +212,9 @@ async function purchaseOrders(el, host, params) {
         }[r.nextStep] || '';
         const [tone, text] = r.nextStep === 'disposing' ? ['amber', t('old.disposing')]
           : r.status === 'Assigned' ? ['blue', t('old.held')]
-            : r.status === 'In Stock' ? ['emerald', t('old.back')] : ['slate', statusLabel(r.status)];
+            : [r.status === 'In Stock' ? 'emerald' : 'slate', statusLabel(r.status)];
         return `<div class="ops-line po-old"><span><b class="mono">${esc(r.assetTag)}</b> · ${esc(r.holderName || [r.brand, r.model].filter(Boolean).join(' '))}
-          ${r.newAssetTag ? `<small>→ <span class="mono">${esc(r.newAssetTag)}</span></small>` : ''}
+          ${r.newAssetTag ? `<small><span class="po-arrow" aria-hidden="true">→</span> <span class="mono">${esc(r.newAssetTag)}</span></small>` : ''}
           <span class="pill pill-${tone}">${esc(text)}</span></span><span class="po-steps">${steps}</span></div>`;
       };
       const rest = list.slice(4);

@@ -621,8 +621,8 @@
 .po-balance dt { color:var(--on-surface-variant); min-width:0; }
 .po-balance dt small { display:block; font-size:12.5px; }
 .po-balance dd { margin:0; text-align:end; font-weight:650; color:var(--on-surface); white-space:nowrap; font-variant-numeric:tabular-nums; }
-.po-balance .main dt { color:var(--on-surface); font-weight:700; }
-.po-balance .main dt small { font-weight:400; color:var(--on-surface-variant); }
+.po-balance .sum dt { color:var(--on-surface); font-weight:700; }
+.po-balance .sum dt small { font-weight:400; color:var(--on-surface-variant); }
 .po-balance .after dd { font-size:18px; }
 .po-balance p { margin:0; }
 .po-balance .over dd,.po-short { color:var(--rose-700); }
@@ -631,7 +631,7 @@
   display:flex; align-items:center; gap:8px; padding:12px 14px; border-radius:14px; font-size:14px; font-weight:650; color:var(--on-surface);
   background:color-mix(in srgb,#f59e0b 17%,var(--surface)); border:1px solid #db9409;
 }
-.po-quote { display:flex; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
+.po-quote { display:flex; justify-content:flex-start; align-items:center; gap:10px; min-height:44px; cursor:pointer; }
 .po-quote input { width:18px; height:18px; flex:none; accent-color:var(--primary); }
 .po-orders .ws-task { margin-top:14px; }
 .po-closing { margin-top:16px; }
@@ -639,6 +639,8 @@
 .po-old { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
 .po-old > span:first-child { flex:1 1 200px; min-width:0; }
 .po-old .pill { display:table; margin-top:6px; }
+.po-arrow { display:inline-block; }
+.po-arrow:dir(rtl) { transform:scaleX(-1); }
 .po-steps { display:flex; gap:8px; flex-wrap:wrap; }
 .po-closing details { padding:0; border:0; }
 .po-closing summary { padding:10px 0; color:var(--on-surface-variant); }
@@ -664,7 +666,9 @@
   .renew-tiles { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
   .renew-tiles:has(.renew-phone) > :first-child { display:none; }
   .renew-tiles .metric { padding:14px; }
-  .renew-tiles .metric-value { font-size:20px; }
+  .renew-tiles .metric-value { font-size:16px; }
+  .renew-tiles .metric-word { font-size:16px; }
+  #bulk-buy { flex:1 1 auto; white-space:nowrap; }
   .renew-phone { display:inline; }
   .bulk-renew .btn:not(#bulk-buy,#bulk-clear),.bulk-renew .spacer { display:none; }
 }

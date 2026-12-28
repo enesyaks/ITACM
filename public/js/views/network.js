@@ -548,7 +548,7 @@ function renderListTable(items, canSelect, cols) {
     </tr></thead>
     <tbody>
       ${items.length === 0
-        ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t('network.empty'))}</td></tr>`
+        ? `<tr><td colspan="${cols.visibleColumns().length + 2}" class="table-empty">${esc(t(new URLSearchParams(location.hash.split('?')[1]).get('renew') ? 'common.noResults' : 'network.empty'))}</td></tr>`
         : items.map((x) => `<tr tabindex="0" data-enter-open class="net-row" data-open="${esc(x.id)}">
             <td class="net-col-check" data-row-stop>
               <input type="checkbox" data-sel="${esc(x.id)}" aria-label="${esc(x.assetTag)}" style="width:15px;height:15px" ${canSelect ? '' : 'disabled'}>
