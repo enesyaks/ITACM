@@ -83,7 +83,7 @@ async function mountBackupSettings(host){
     run.disabled=busy||cfg.running||dirty||!!cfg.locked;
     const result=cfg.running?'running':cfg.last?.outcome;
     const latest=cfg.last?.history?.[0];
-    const same=!cfg.running&&latest?.outcome===result;
+    const same=!cfg.running&&!!latest&&latest.outcome===result;
     status.textContent=(same?outcomeText(latest):result?label(result):'—')+(cfg.last&&!cfg.running?' · '+new Date(cfg.last.updated_at).toLocaleString(i18nLang()):'');
     status.classList.toggle('bk-error',['failed','partial'].includes(result)||same&&!!latest.large);
   }
