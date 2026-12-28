@@ -195,6 +195,40 @@ async function stop(id,scope=null,licenses=false) {
   return stopped.rows[0];
 }
 
+// What IT has to look at: nobody could be asked, or the manager does not know the item.
+// $1 is the department scope, $2 the kinds of this screen.
+const reviewable = (licenses) => `FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id
+    JOIN verification_plans p ON p.id=r.plan_id LEFT JOIN employees e ON e.id=i.employee_id
+    WHERE i.result IN ('notMine','unrouted') AND i.kind=ANY($2)
+    AND ($1::text[] IS NULL OR (e.department=ANY($1)${licenses?' AND p.departments <@ $1':''}))`;
+const kindsOf = (licenses) => licenses ? ['license','license_manager'] : MANAGED;
+// One line per item: an answer given later settles it, and asking nobody twice is still one line.
+const unsettled = `i.closed_at IS NULL AND NOT EXISTS (
+    SELECT FROM verification_items later JOIN verification_rounds lr ON lr.id=later.round_id
+    WHERE later.item_id=i.item_id AND later.id<>i.id AND replace(later.kind,'_manager','')=replace(i.kind,'_manager','')
+    AND ((later.result IN ('held','missing','damaged','using','unused','notMine') AND later.answered>coalesce(i.answered,r.started))
+      OR (i.result='unrouted' AND later.result='unrouted' AND (lr.started,later.id)>(r.started,i.id))))`;
+
+async function toReview(scope,licenses) {
+  const {rows}=await query(`SELECT i.id,i.kind,i.result,i.label,e.full_name AS name,e.department,reviewer.full_name AS reviewer,
+      coalesce(i.answered,r.started) AS at,count(*) OVER()::int AS total
+    ${reviewable(licenses).replace('WHERE','LEFT JOIN employees reviewer ON reviewer.id=i.reviewer_id WHERE')}
+    AND ${unsettled} ORDER BY at DESC,i.id LIMIT 100`,[scope,kindsOf(licenses)]);
+  return {total:rows[0]?.total || 0,items:rows.map(({total,...r})=>r)};
+}
+
+/** Mark records as looked at. All of them are in reach, or none is touched. */
+async function closeReview(ids,user,scope=null,licenses=false) {
+  if (!Array.isArray(ids) || !ids.length || ids.length>500 || !ids.every(isUuid)) throw HttpError.badRequest('Invalid selection');
+  const wanted=[...new Set(ids)];
+  return withTransaction(async c=>{
+    const found=await c.query(`SELECT i.id ${reviewable(licenses)} AND i.id=ANY($3::uuid[]) ORDER BY i.id FOR UPDATE OF i`,[scope,kindsOf(licenses),wanted]);
+    if (found.rowCount!==wanted.length) throw HttpError.notFound('Record not found');
+    const {rowCount}=await c.query('UPDATE verification_items SET closed_at=now(),closed_by=$2 WHERE id=ANY($1::uuid[]) AND closed_at IS NULL',[wanted,user.uid]);
+    return {count:rowCount};
+  });
+}
+
 async function dashboard(scope=null,licenses=false) {
   const rounds = await query(`SELECT r.id,r.started,r.due,p.audience_type,CASE WHEN NOT p.${forLicenses} THEN p.kinds END AS kinds,p.id AS plan,p.department,p.next_run,p.months,p.channel,cardinality(p.include_ids) AS included,cardinality(p.exclude_ids) AS excluded,
     count(i.id)::int AS total,count(i.result) FILTER(WHERE i.result<>'expired')::int AS done,
@@ -209,7 +243,7 @@ async function dashboard(scope=null,licenses=false) {
     GROUP BY r.id,p.id ORDER BY r.started DESC`,[scope,licenses]);
   const issues = licenses ? await query(`SELECT i.id,i.label AS note,i.kind,e.full_name AS name,coalesce(i.answered,r.started) AS at,i.result
     FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN verification_plans p ON p.id=r.plan_id
-    JOIN employees e ON e.id=i.employee_id WHERE p.${forLicenses} AND i.result IN ('unused','notMine','unrouted')
+    JOIN employees e ON e.id=i.employee_id WHERE p.${forLicenses} AND i.result='unused'
     AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1))) ORDER BY at DESC LIMIT 100`,[scope])
     : await query(`SELECT h.id,h.receipt_id,h.employee_name AS name,h.disputed_at AS at,h.dispute_reason AS note,h.review_ticket,'dispute' AS result,
     (SELECT jsonb_agg(coalesce(x->>'phoneNumber',x->>'assetTag',x->>'serialNumber')) FROM jsonb_array_elements(h.items) x) AS labels,
@@ -217,17 +251,14 @@ async function dashboard(scope=null,licenses=false) {
     FROM receipt_units h JOIN employees e ON e.id=h.employee_id WHERE h.disputed_at IS NOT NULL AND h.reclaimed_at IS NULL AND ($1::text[] IS NULL OR e.department=ANY($1)) UNION ALL
     (SELECT i.id,i.id,e.full_name,i.answered,concat_ws(' · ',i.label,i.note),i.review_ticket,i.result,NULL,NULL,i.kind,reviewer.full_name
     FROM verification_items i LEFT JOIN employees e ON e.id=i.employee_id LEFT JOIN employees reviewer ON reviewer.id=i.reviewer_id
-    WHERE (i.result IN ('missing','damaged') OR (i.result='notMine' AND i.kind=ANY($2))) AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY i.answered DESC LIMIT 100) UNION ALL
-    (SELECT i.id,i.id,e.full_name,r.started,i.label,NULL,i.result,NULL,NULL,i.kind,NULL
-    FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id LEFT JOIN employees e ON e.id=i.employee_id
-    WHERE i.result='unrouted' AND i.kind=ANY($2) AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY r.started DESC LIMIT 100) ORDER BY at DESC`,[scope,MANAGED]);
+    WHERE i.result IN ('missing','damaged') AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY i.answered DESC LIMIT 100) ORDER BY at DESC`,[scope]);
   const scheduled=await query(`SELECT id AS plan,audience_type,CASE WHEN NOT ${forLicenses} THEN kinds END AS kinds,department,months,channel,cardinality(include_ids) AS included,cardinality(exclude_ids) AS excluded,next_run,next_run+make_interval(secs=>duration_seconds) AS due
     FROM verification_plans p WHERE (${forLicenses})=$2 AND next_run IS NOT NULL AND ($1::text[] IS NULL OR departments <@ $1)
     AND NOT EXISTS (SELECT FROM verification_rounds r WHERE r.plan_id=p.id) ORDER BY next_run`,[scope,licenses]);
   const pending=licenses?{rows:[]}:await query(`SELECT h.id,h.employee_name,h.transaction_date,h.reminder_days,h.reminded_at
     FROM handovers h JOIN employees e ON e.id=h.employee_id JOIN users u ON lower(u.email)=lower(e.email)
     WHERE ${pendingDigital} AND ($1::text[] IS NULL OR e.department=ANY($1)) ORDER BY h.transaction_date`,[scope]);
-  return {pending:pending.rows,scheduled:scheduled.rows,rounds:rounds.rows,issues:issues.rows,scope,mailReady:await verificationMail.ready()};
+  return {pending:pending.rows,scheduled:scheduled.rows,rounds:rounds.rows,issues:issues.rows,review:await toReview(scope,licenses),scope,mailReady:await verificationMail.ready()};
 }
 
 async function employee(c,user) {
@@ -400,8 +431,12 @@ async function answer(id,body,user,ip) {
   }
   if (!issue) return {result};
   try {
-    if (!(await require('./settingsService').getSettings()).ticketingEnabled) return {result};
-    const ticket = await require('./ticketService').createMyTicket({type:'incident',subject:('Zimmet · '+result+' · '+label).slice(0,140),description:label+'\n'+note},user,assetId);
+    const settings = await require('./settingsService').getSettings();
+    if (!settings.ticketingEnabled) return {result};
+    // Everyone reads the same ticket: its subject is in the language of the installation.
+    const word = key => require('../../../public/js/i18n')(key,String(settings.language || 'en').slice(0,2));
+    const subject = [word('notif.k.handover'),word('vf.'+(result==='missing'?'lost':result)),label].join(' · ');
+    const ticket = await require('./ticketService').createMyTicket({type:'incident',subject:subject.slice(0,140),description:label+'\n'+note},user,assetId);
     await query(`UPDATE ${table} SET review_ticket=$2 WHERE id=$1`,[id,ticket.id]);
     return {result,ticket:ticket.id};
   } catch (err) {
@@ -411,9 +446,10 @@ async function answer(id,body,user,ip) {
 }
 async function detail(id,scope=null,licenses=false) {
   if (!isUuid(id)) throw HttpError.badRequest('Invalid round');
-  return (await query(`SELECT e.full_name AS name,e.department,reviewer.full_name AS reviewer,i.kind,i.label,i.item_id,i.note,i.answered,
+  return (await query(`SELECT e.full_name AS name,e.department,reviewer.full_name AS reviewer,i.kind,i.label,i.item_id,i.note,i.answered,i.closed_at AS closed,closer.username AS "closedBy",
       COALESCE(i.result,CASE WHEN r.due<=now() THEN 'expired' END) AS result,t.number,t.status
     FROM verification_items i LEFT JOIN employees reviewer ON reviewer.id=i.reviewer_id LEFT JOIN tickets t ON t.id=i.review_ticket
+    LEFT JOIN users closer ON closer.id=i.closed_by
     LEFT JOIN employees e ON e.id=i.employee_id JOIN verification_rounds r ON r.id=i.round_id JOIN verification_plans p ON p.id=r.plan_id
     WHERE i.round_id=$1 AND (p.${forLicenses})=$3 AND ($2::text[] IS NULL OR (p.departments <@ $2 AND e.department=ANY($2)))
     ORDER BY i.result NULLS FIRST,e.full_name,i.label`,[id,scope,licenses])).rows;
@@ -503,7 +539,7 @@ async function decide(id,body,user,scope){
   return {ticket:ticket?.id};
 }
 
-module.exports = { decide,currentReceipts,remind,setChannel,detail,mine,answer,start,stop,sweep,dashboard };
+module.exports = { decide,currentReceipts,remind,setChannel,detail,mine,answer,start,stop,sweep,dashboard,closeReview };
 
 async function resolveConfirmedTicket(existing,id,label){
   const desk=require('./ticketService');

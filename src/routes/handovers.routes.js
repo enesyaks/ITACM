@@ -55,6 +55,9 @@ router.post('/verification/:id/remind',requirePermission('handover','update'),as
   const data=await verification.remind(req.params.id,req.verificationScope,req.body?.channel || 'app');
   res.json({success:true,data});
 }));
+router.post('/verification/review',requirePermission('handover','update'),asyncHandler(async(req,res)=>{
+  res.json({success:true,data:await verification.closeReview(req.body?.ids,req.user,req.verificationScope)});
+}));
 router.get('/verification', requirePermission('handover','read'), asyncHandler(async (req,res) => {
   res.json({success:true,data:await verification.dashboard(req.verificationScope)});
 }));
