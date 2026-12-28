@@ -21,7 +21,7 @@ const tkStatusLabel = (s) => t('tk.status.' + s) || s;
 const tkPriorityLabel = (p) => t('tk.priority.' + p) || p;
 const tkTypeLabel = (ty) => t('tk.type.' + ty) || ty;
 /* Codes whose label already says everything the stored English detail says. */
-const TK_ACTS_PLAIN = ['request_approved', 'request_rejected', 'request_withdrawn', 'closed_by_problem', 'sla_response', 'sla_resolve'];
+const TK_ACTS_PLAIN = ['request_approved', 'request_rejected', 'request_withdrawn', 'closed_by_problem', 'sla_response', 'sla_resolve', 'reply_after_close'];
 const TK_ACTS = [...TK_ACTS_PLAIN, 'created', 'status', 'priority', 'assigned', 'linked', 'asset', 'problem', 'batch', 'blocked',
   'rule_applied', 'approval_requested', 'approval_waiting', 'approval_skipped', 'auto_closed', 'task_created', 'task_done',
   'task_reopened', 'csat', 'escalated'];
