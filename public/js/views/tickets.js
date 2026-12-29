@@ -1913,11 +1913,17 @@ Views.tickets = async function (el, params = {}) {
     const [emps,assets,config]=await Promise.all([getPeople(),getAssets(),
       api('/approvals/config').catch(()=>null)]);
     if(!config){trigger.disabled=false;toast(t('common.error'),'error');return;}
-    const choices=templates.map(tp=>{
+    const guided=templates.map(tp=>{
       const approvalLevels=config.enabled?tp.approvalLevels||[]:[];
       const fixed=approvalLevels.some(step=>typeof step==='string'&&step.startsWith('emp:'));
       return {...tp,approvalLevels,amountThreshold:fixed?tp.amountThreshold:null};
     });
+    // These portal shortcuts submit a type, never a template ID or approval amount.
+    const choices=[
+      {id:null,plainType:'incident',name:t('desk.issue'),hint:t('mtk.incidentDesc')},
+      {id:null,plainType:'request',name:t('tk.quickRequest'),hint:t('desk.request')},
+      ...guided,
+    ];
     trigger.disabled=false;
     if(!trigger.isConnected)return;
     openModal({
@@ -1941,8 +1947,8 @@ Views.tickets = async function (el, params = {}) {
         </div>
 
         <div class="tkc-grp tkc-class"><h4 class="full"><span class="ms">tune</span>${esc(t('desk.routing'))}</h4>
-          ${templates.length ? `<div class="form-field span2"><label>${esc(t('tk.template'))} <span class="cell-sub">(${choices.length})</span></label>
-            <div id="tk-c-tpl-host"></div></div>` : ''}
+          <div class="form-field span2"><label>${esc(t('tk.type'))} / ${esc(t('tk.template'))} <span class="cell-sub">(${choices.length})</span></label>
+            <div id="tk-c-tpl-host"></div></div>
           <div class="form-field full" id="tk-c-type-wrap"><label>${esc(t('tk.type'))}</label>
             <select id="tk-c-type"><option value="incident">${esc(tkTypeLabel('incident'))}</option><option value="request">${esc(tkTypeLabel('request'))}</option></select></div>
           ${templates.length ? `<div class="cell-sub full" id="tk-c-tpl-hint"></div>` : ''}
@@ -2083,9 +2089,15 @@ Views.tickets = async function (el, params = {}) {
         }
         const onTpl = (tp) => {
           $('#tk-c-amount',ov).value='';
+          $('#tk-c-amount',ov).oninput=null;
           const typeWrap = $('#tk-c-type-wrap', ov); const catWrap = $('#tk-c-cat-wrap', ov);
           const amtWrap = $('#tk-c-amount-wrap', ov); const hint = $('#tk-c-tpl-hint', ov);
-          if (tp) {
+          if (tp?.plainType) {
+            typeWrap.style.display='none';
+            catWrap.style.display='';
+            amtWrap.style.display='none';
+            if (hint) hint.textContent='';
+          } else if (tp) {
             typeWrap.style.display = 'none'; catWrap.style.display = 'none';
             const updateChain=()=>{
               const chain=chainStr(effectiveSteps(tp));
@@ -2118,6 +2130,7 @@ Views.tickets = async function (el, params = {}) {
             maxResults: choices.length,
             labelOf: (tp) => tp.name || '—',
             subOf: (tp) => {
+              if (tp.plainType) return tp.hint;
               const chain = Array.isArray(tp.approvalLevels) && tp.approvalLevels.length
                 ? `${t('mtk.approvalChain')}: ${chainStr(tp.approvalLevels)}`
                 : '';
@@ -2151,7 +2164,7 @@ Views.tickets = async function (el, params = {}) {
             const amt = $('#tk-c-amount', ov).valueAsNumber;
             if (Number.isFinite(amt) && amt >= 0 && $('#tk-c-amount-wrap', ov).style.display !== 'none') body.amount = amt;
           } else {
-            body.type = $('#tk-c-type', ov).value;
+            body.type = tplPicker?.getSelected()?.plainType || $('#tk-c-type', ov).value;
             body.category = $('#tk-c-cat', ov).value.trim();
           }
           save.disabled=true;
