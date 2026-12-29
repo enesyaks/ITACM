@@ -60,20 +60,36 @@ router.put('/notifications/preferences',asyncHandler(async(req,res)=>{
     ON CONFLICT(user_id) DO UPDATE SET muted=excluded.muted`,[req.user.uid,[...new Set(muted)]]);
   res.json({success:true,data:true});
 }));
+function notificationType(req) {
+  const type = req.query.type;
+  if (type == null || type === '') return null;
+  if (typeof type !== 'string' || type.length > 60) throw HttpError.badRequest('Invalid preferences');
+  return type;
+}
 router.get('/notifications', asyncHandler(async (req, res) => {
+  const type = notificationType(req);
   const [items, meta] = await Promise.all([
-    inappService.listForUser(req.user.uid, { type:req.query.type?String(req.query.type):null,limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
+    inappService.listForUser(req.user.uid, { type,limit: Number(req.query.limit) || 30, unreadOnly: req.query.unread === '1', offset: req.query.offset }),
     query(`SELECT
-      (SELECT count(*)::int FROM notifications WHERE user_id=$1 AND read_at IS NULL) AS unread,
+      (SELECT count(*)::int FROM notifications WHERE user_id=$1 AND read_at IS NULL AND ($3::text IS NULL OR type=$3)) AS unread,
+      EXISTS(SELECT 1 FROM notifications WHERE user_id=$1 AND read_at IS NOT NULL AND ($3::text IS NULL OR type=$3)) AS "hasRead",
       (SELECT muted FROM inbox_preferences WHERE user_id=$1) AS muted,
       CASE WHEN $2 THEN ARRAY[]::text[] ELSE ARRAY(SELECT DISTINCT type FROM notifications WHERE user_id=$1 ORDER BY type) END AS types`,
-      [req.user.uid, req.query.limit === '1']),
+      [req.user.uid, req.query.limit === '1', type]),
   ]);
-  const { unread, muted, types } = meta.rows[0];
-  res.json({ success: true, data: { items, unread, muted: muted || [], types } });
+  const { unread, hasRead, muted, types } = meta.rows[0];
+  res.json({ success: true, data: { items, unread, hasRead, muted: muted || [], types } });
 }));
 router.post('/notifications/read-all', asyncHandler(async (req, res) => {
-  res.json({ success: true, data: await inappService.markAllRead(req.user.uid) });
+  res.json({ success: true, data: await inappService.markAllRead(req.user.uid, notificationType(req)) });
+}));
+router.delete('/notifications/read', asyncHandler(async (req, res) => {
+  const data = await inappService.remove(req.user.uid, { readOnly: true, type: notificationType(req) });
+  res.json({ success: true, data });
+}));
+router.delete('/notifications/:id', asyncHandler(async (req, res) => {
+  const data = await inappService.remove(req.user.uid, { id: req.params.id });
+  res.json({ success: true, data });
 }));
 router.post('/notifications/:id/read', asyncHandler(async (req, res) => {
   res.json({ success: true, data: await inappService.markRead(req.params.id, req.user.uid) });

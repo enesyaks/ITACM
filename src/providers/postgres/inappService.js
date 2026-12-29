@@ -62,10 +62,28 @@ async function markRead(id, userId) {
   return { updated: rowCount };
 }
 
-async function markAllRead(userId) {
+async function markAllRead(userId, type = null) {
   if (!isUuid(userId)) return { updated: 0 };
-  const { rowCount } = await query('UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL', [userId]);
+  const { rowCount } = await query('UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL AND ($2::text IS NULL OR type=$2)', [userId, type]);
   return { updated: rowCount };
+}
+
+// The existing inbox trigger covers inserts and reads only. Notify other
+// sessions in the same statement, once per successful removal.
+async function remove(userId, { id, type = null, readOnly = false }) {
+  if (!isUuid(userId) || (!readOnly && !isUuid(id))) return { deleted: 0 };
+  const { rows } = await query(
+    `WITH removed AS (
+       DELETE FROM notifications WHERE user_id=$1 AND ${readOnly
+         ? 'read_at IS NOT NULL AND ($2::text IS NULL OR type=$2)'
+         : 'id=$2'}
+       RETURNING user_id
+     )
+     SELECT count(*)::int AS deleted, pg_notify('itacm_inbox',user_id::text)
+       FROM removed GROUP BY user_id`,
+    [userId, readOnly ? type : id]
+  );
+  return { deleted: rows[0]?.deleted || 0 };
 }
 
 /**
@@ -83,4 +101,4 @@ async function pruneOld() {
   return rowCount || 0;
 }
 
-module.exports = { create, createForEmployee, listForUser, unreadCount, markRead, markAllRead, pruneOld };
+module.exports = { create, createForEmployee, listForUser, unreadCount, markRead, markAllRead, remove, pruneOld };

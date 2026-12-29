@@ -136,7 +136,19 @@
 .ops-note time {
   font-size: 11px;
 }
-.ops-feed .ops-note,
+.ntf-actions {
+  display: flex;
+  gap: 4px;
+}
+.ops-alert > .btn,
+.ntf-actions > .btn {
+  flex-shrink: 0;
+  padding: 8px;
+}
+@media (max-width: 560px) {
+  .ntf-actions { flex-direction: column; }
+  .ops-alert { gap: 4px; }
+}
 .ops-alert {
   border-top: 1px solid var(--outline-variant);
 }

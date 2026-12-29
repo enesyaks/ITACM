@@ -26,18 +26,38 @@ const NOTIF_KINDS = ['approval', 'approval_request', 'approval_waiting', 'approv
   'operations', 'storage', 'sla', 'line_commitment', 'security', 'integration'];
 const notifKindLabel = (k) => NOTIF_KINDS.includes(k) ? t('notif.k.' + k) : k.replaceAll('_', ' ');
 
+function notificationAction(action, label, glyph, name) {
+  return `<button class="btn btn-ghost" data-${action} title="${esc(t(label))}" aria-label="${esc(t(label))} · ${esc(name)}"><span class="ms" aria-hidden="true">${glyph}</span></button>`;
+}
+
+async function deleteNotification(name, id, type = '') {
+  const target = id ? encodeURIComponent(id) : 'read?type=' + encodeURIComponent(type);
+  const done = await confirmAction(id ? 'noticeDel' : 'noticesClear', {
+    name,
+    refresh: () => refreshNotifBadge(true),
+    run: () => api('/me/notifications/' + target, { method: 'DELETE' }),
+  });
+  if (done) refreshNotifBadge();
+  return done;
+}
+
 Views.notifications = async function (el) {
   const navGen = el.dataset.navGen;
   let type='', unreadOnly = false,
     generation = 0,
     items = [];
-  const rowHtml = (n) => `<button class="ops-note ${n.readAt ? '' : 'is-unread'}" data-id="${esc(n.id)}">
+  const rowHtml = (n) => `<div class="ops-alert ${n.readAt ? '' : 'is-unread'}" data-id="${esc(n.id)}">
+    <button class="ops-note">
     ${iconChip(notifIcon(n.type), n.readAt ? 'slate' : 'indigo')}
     <span><strong>${esc(notificationTitle(n))}</strong>
       ${n.body ? `<span class="cell-sub">${esc(notificationBody(n))}</span>` : ''}
       <time class="cell-sub">${esc(deskTime(n.createdAt))}</time></span>
     ${n.link ? '<span class="ms">chevron_right</span>' : ''}
-    </button>`;
+    </button>
+    <div class="ntf-actions">
+      ${n.readAt ? '' : notificationAction('read', 'notif.read', 'mark_email_read', notificationTitle(n))}
+      ${notificationAction('remove', 'common.delete', 'delete', notificationTitle(n))}
+    </div></div>`;
   async function load(append = false) {
     const gen = ++generation;
     const offset = append ? items.length : 0;
@@ -60,6 +80,7 @@ Views.notifications = async function (el) {
       ${[...new Set([...data.types,...data.muted.filter(m=>m!=='*'),type])].filter(Boolean).map(k=>`<option value="${esc(k)}" ${k===type?'selected':''}>${esc(notifKindLabel(k))}</option>`).join('')}</select>
       <button class="btn btn-outline" id="ntf-mute" aria-pressed="${data.muted.includes(type||'*')}"><span class="ms">notifications_off</span>
        ${esc(t(data.muted.includes(type||'*')?'live.unmute':'live.mute'))} · ${esc(type?notifKindLabel(type):t('ops.all'))}</button>
+      ${data.hasRead && !unreadOnly ? `<button class="btn btn-outline" id="ntf-clear"><span class="ms">delete</span>${esc(t('notif.clearRead'))}</button>` : ''}
       ${NotificationSound.button()}</div>
     <div class="card ops-feed"><div class="ops-sizes">
     ${[false, true].map((flag) => `<button class="btn btn-outline" aria-pressed="${unreadOnly === flag}" data-unread="${flag}">${esc(t(flag ? 'ops.unread' : 'ops.all'))} ${flag ? data.unread : ''}</button>`).join('')}</div>
@@ -84,17 +105,17 @@ Views.notifications = async function (el) {
         })
     );
     el.querySelector('#ntf-more')?.addEventListener('click', () => load(true));
-    async function read(btn, n) {
+    async function read(btn, n, open = true) {
       btn.disabled = true;
       try {
         if (!n?.readAt) {
-          await api('/me/notifications/' + (n ? encodeURIComponent(n.id) + '/read' : 'read-all'), {
+          await api('/me/notifications/' + (n ? encodeURIComponent(n.id) + '/read' : 'read-all?type=' + encodeURIComponent(type)), {
             method: 'POST',
           });
           refreshNotifBadge();
         }
-        if (navGen !== el.dataset.navGen || gen !== generation) return;
-        if (n?.link && location.hash !== n.link) location.hash = n.link;
+        if (navGen !== el.dataset.navGen) return;
+        if (open && n?.link && location.hash !== n.link) location.hash = n.link;
         else await load();
       } catch (err) {
         btn.disabled = false;
@@ -102,7 +123,17 @@ Views.notifications = async function (el) {
       }
     }
     el.querySelector('#ntf-readall')?.addEventListener('click', (e) => read(e.currentTarget));
-    el.querySelectorAll('.ops-note').forEach((btn, i) => (btn.onclick = () => read(btn, items[i])));
+    el.querySelector('#ntf-clear')?.addEventListener('click', async () => {
+      if (await deleteNotification(type ? notifKindLabel(type) : t('ops.all'), null, type) && navGen === el.dataset.navGen) await load();
+    });
+    el.querySelectorAll('.ops-alert').forEach((row, i) => {
+      const n = items[i];
+      row.querySelector('.ops-note').onclick = e => read(e.currentTarget, n);
+      row.querySelector('[data-read]')?.addEventListener('click', e => read(e.currentTarget, n, false));
+      row.querySelector('[data-remove]').onclick = async () => {
+        if (await deleteNotification(notificationTitle(n), n.id) && navGen === el.dataset.navGen) await load();
+      };
+    });
   }
   await load();
 };

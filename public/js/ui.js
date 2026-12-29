@@ -969,6 +969,8 @@ function mountCombobox(container, {
  * "reject"), undoIcon, retry (a 409 here only means "busy", so it may be retried).
  */
 const CONFIRMS = {
+  noticeDel: ['final', 'delete', 'del', ['notif.removeHint'], 'cf.u.no', { ok: 'common.delete' }],
+  noticesClear: ['final', 'delete', 'del', ['notif.removeHint'], 'cf.u.no', { ok: 'notif.clearRead' }],
   backup: ['plain', 'cloud_upload', 'start', 2, '', { retry: true }],
   backupSave: ['caution', 'settings_backup_restore', 'save', 3],
   block: ['caution', 'person_off', 'do', 3, 'cf.u.any'],

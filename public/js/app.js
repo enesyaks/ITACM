@@ -804,7 +804,7 @@ async function showApp() {
     window.__mobileShellReady = true;
     initMobileShell();
   }
-  LiveInbox.start(refreshNotifBadge);
+  LiveInbox.start(() => refreshNotifBadge(true));
   NotificationSound.start(Auth.profile);
   refreshNotifBadge();
   renderNav();
@@ -2761,7 +2761,7 @@ function notifIcon(type) {
 // Poll the unread count, paint the bell badge, and pop a toast when new ones land.
 let _lastNotifUnread = null;
 let notifOwner, notifSequence=0, newestNotice, polling=false;
-async function refreshNotifBadge() {
+async function refreshNotifBadge(invalidated = false) {
   if (!Auth.profile) return;
   const profile=Auth.profile;
   const sequence=++notifSequence;
@@ -2770,8 +2770,9 @@ async function refreshNotifBadge() {
     const d = await api('/me/notifications?limit=1');
     if(sequence!==notifSequence || profile!==Auth.profile)return;
     const latest=d?.items?.[0];
-    const fresh=_lastNotifUnread!=null && latest && !latest.readAt && latest.id!==newestNotice;
-    newestNotice=latest?.id;
+    const fresh=_lastNotifUnread!=null && latest && !latest.readAt && latest.id!==newestNotice?.id &&
+      (!newestNotice || Date.parse(latest.createdAt) > Date.parse(newestNotice.createdAt));
+    newestNotice=latest;
     const quiet=d.muted?.includes('*')||d.muted?.includes(latest?.type);
     NotificationSound.observe(quiet&&latest?{...latest,readAt:true}:latest);
     const n = (d && d.unread) || 0;
@@ -2783,13 +2784,15 @@ async function refreshNotifBadge() {
       count.textContent=n>99?'99+':String(n);
       count.hidden=!n;
     });
-    if (fresh || (_lastNotifUnread != null && n > _lastNotifUnread)) {
-      const diff = Math.max(1,n - _lastNotifUnread);
+    if (invalidated || fresh || (_lastNotifUnread != null && n !== _lastNotifUnread)) {
       document.querySelector('.ops-feed')?.dispatchEvent(new Event('notice'));
-      const mine=document.querySelector('[data-verify-mine]');
-      if(mine && ['handover','verification'].includes(latest?.type))Views.myZimmet($('#view')).catch(e=>toast(e.message,'error'));
       const feed=document.getElementById('notif-feed');
       if(feed && !document.querySelector('.modal-stacked'))showNotifications(feed).catch(()=>{});
+    }
+    if (fresh || (_lastNotifUnread != null && n > _lastNotifUnread)) {
+      const diff = Math.max(1,n - _lastNotifUnread);
+      const mine=document.querySelector('[data-verify-mine]');
+      if(mine && ['handover','verification'].includes(latest?.type))Views.myZimmet($('#view')).catch(e=>toast(e.message,'error'));
       if(!quiet)toast(diff === 1 ? t('notif.one') : t('notif.many').replace('{n}', String(diff)), 'info');
     }
     _lastNotifUnread = n;
@@ -2803,6 +2806,7 @@ async function showNotifications(previous=null) {
   if (!d?.alerts) { location.hash = '#/notifications'; return; }
   const inappItems = (inapp.items || []).map((n) => ({
     id: `inapp:${n.id}`,
+    notification: n,
     icon: notifIcon(n.type),
     tone: n.readAt ? 'slate' : 'indigo',
     text: notificationTitle(n) + (n.body ? ` — ${notificationBody(n)}` : ''),
@@ -2851,7 +2855,7 @@ async function showNotifications(previous=null) {
     title: t('notif.title') + ' (' + inapp.unread + ')',
     body: items.length ? items.map((n,i)=>`<div class="ops-alert ${n.unread?'is-unread':''}">
       <button class="ops-note" data-note="${i}">${iconChip(n.icon,n.tone)}<span>${esc(n.label||n.text)}</span></button>
-      ${!n.id.startsWith('inapp:')?`<button class="btn btn-ghost" data-dismiss="${i}" aria-label="${esc(t('common.close'))}"><span class="ms">close</span></button>`:''}</div>`).join('') : `<div class="table-empty">${esc(t('notif.none'))}</div>`,
+      ${!n.id.startsWith('inapp:')?`<button class="btn btn-ghost" data-dismiss="${i}" aria-label="${esc(t('common.close'))}"><span class="ms">close</span></button>`:notificationAction('remove', 'common.delete', 'delete', notificationTitle(n.notification))}</div>`).join('') : `<div class="table-empty">${esc(t('notif.none'))}</div>`,
     foot: `${NotificationSound.button()}${alerts.length ? `<button class="btn btn-outline" id="notif-clear-all">${esc(t('ops.clear'))}</button>`:''}
       <button class="btn btn-primary" id="notif-feed">${esc(t('notif.title'))} · ${esc(t('ops.all'))}</button>`,
     onMount(overlay) {
@@ -2862,6 +2866,11 @@ async function showNotifications(previous=null) {
         closeModal();
         if (typeof refreshOnboardingBell === 'function') refreshOnboardingBell();
       };
+      overlay.querySelectorAll('[data-remove]').forEach(btn => btn.onclick = async () => {
+        const note = btn.parentElement.querySelector('[data-note]');
+        const n = items[Number(note.dataset.note)].notification;
+        if (await deleteNotification(notificationTitle(n), n.id)) await showNotifications(note);
+      });
       overlay.querySelectorAll('[data-dismiss]').forEach(btn=>btn.onclick=()=>dismiss([items[Number(btn.dataset.dismiss)]]));
       $('#notif-clear-all',overlay)?.addEventListener('click',()=>dismiss(alerts));
       overlay.querySelectorAll('[data-note]').forEach((it) => it.addEventListener('click', async () => {
