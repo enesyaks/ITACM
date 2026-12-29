@@ -96,7 +96,7 @@ Views.approvals = async function (el, params = {}) {
     return `
       <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
         <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
-          <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''} ${chainPos(r)}</div></td>
+          <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef && r.type !== 'license_assign' ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''} ${chainPos(r)}</div></td>
         <td>${esc(r.requesterName || '—')}</td>
         <td class="cell-sub">${esc(when(r.createdAt))}</td>
         <td class="actions">
@@ -109,7 +109,7 @@ Views.approvals = async function (el, params = {}) {
     return `
       <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
         <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
-          <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''}</div></td>
+          <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef && r.type !== 'license_assign' ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''}</div></td>
         <td>${esc(r.approverName || '—')}</td>
         <td>${statusPill(r.status)}</td>
         <td class="cell-sub">${esc(when(r.createdAt))}${r.decidedAt ? ' · ' + esc(when(r.decidedAt)) : ''}</td>
@@ -194,7 +194,7 @@ Views.approvals = async function (el, params = {}) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
           <span class="pill pill-blue">${esc(typeLabel(r.type))}</span>
           ${statusPill(r.status)}
-          ${r.resourceRef ? `<span class="pill pill-slate"><span class="mono">${esc(r.resourceRef)}</span></span>` : ''}
+          ${r.resourceRef && r.type !== 'license_assign' ? `<span class="pill pill-slate"><span class="mono">${esc(r.resourceRef)}</span></span>` : ''}
           ${chainPos(r)}
         </div>
         <div class="form-grid">

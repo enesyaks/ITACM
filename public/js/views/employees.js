@@ -981,25 +981,16 @@ async function showEmployeeDetail(emp, stacked = false) {
       if (swBtn) swBtn.addEventListener('click', async () => {
         const licenses = (await api('/licenses')).filter((l) =>
           l.lifecycle !== 'cancelled' && l.usedSeats < l.totalSeats);
-        formModal({
+        licenseAssignmentModal({
           title: t('emp.assignSwTitle').replace('{name}', () => emp.fullName),
-          fields: [{
+          employeeId: emp.id,
+          field: {
             name: 'licenseId', label: 'emp.swField', type: 'select', required: true,
             options: [{ value: '', label: t(licenses.length ? 'emp.pickSoftware' : 'emp.noFreeSeats') },
               ...licenses.map((l) => ({ value: l.id, label: `${l.softwareName} (${t('emp.seats').replace('{used}', l.usedSeats).replace('{total}', l.totalSeats)})` }))],
             full: true,
-          }],
-          submitLabel: 'lic.assignSoftware',
-          async onSubmit(d) {
-            if (!d.licenseId) throw new Error(t('emp.errLicense'));
-            const r = await api(`/licenses/${d.licenseId}/assign`, { method: 'POST', body: { employeeId: emp.id } });
-            if (r && r.pendingApproval) {
-              toast(t('emp.sentForApproval'), 'info');
-            } else {
-              toast(t('lic.assignedToast').replace('{name}', () => r.softwareName).replace('{emp}', () => r.employeeName), 'success');
-            }
-            showEmployeeDetail(emp);
           },
+          refresh: () => showEmployeeDetail(emp),
         });
       });
 

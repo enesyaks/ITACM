@@ -1,3 +1,35 @@
+// Both entry points use the same choice and the server's actual outcome.
+function licenseAssignmentModal({ title, field, licenseId, employeeId, refresh }) {
+  formModal({
+    title,
+    fields: [field, {
+      name: 'requestApproval', label: 'lc.approval', type: 'checkbox', full: true,
+      hint: 'lic.approvalHint', value: false,
+    }],
+    submitLabel: 'lic.direct',
+    onMount(overlay, form) {
+      const choice = form.elements.namedItem('requestApproval');
+      const submit = overlay.querySelector('.modal-foot .btn-primary');
+      choice.onchange = () => { submit.textContent = t(choice.checked ? 'lc.approval' : 'lic.direct'); };
+    },
+    async onSubmit(data) {
+      const license = licenseId || data.licenseId;
+      const employee = employeeId || data.employeeId;
+      if (!license || !employee) throw new Error(t(!license ? 'emp.errLicense' : 'lic.errEmployee'));
+      const result = await api(`/licenses/${license}/assign`, {
+        method: 'POST', body: { employeeId: employee, requestApproval: data.requestApproval },
+      });
+      if (result.pendingApproval) {
+        toast(t('asset.sentForApproval'), 'info');
+      } else {
+        toast(t('lic.assignedToast').replace('{name}', () => result.softwareName)
+          .replace('{emp}', () => result.employeeName), 'success');
+      }
+      refresh();
+    },
+  });
+}
+
 Views.licenses = async function (el,params={}) {
   const viewGeneration = el.dataset.navGen;
   // The licence form is composed synchronously, so the company list has to be
@@ -265,26 +297,14 @@ Views.licenses = async function (el,params={}) {
 
     if (b.dataset.assign && canAssign) {
       const l = lic(b.dataset.assign);
-      formModal({
-        title: (t('lic.f.assignTitle') || 'Assign {name} to employee').replace('{name}', l.softwareName),
-        // Server-side search instead of pre-loading every employee into a
-        // <select>: the old list was capped at 500 and silently dropped anyone
-        // past it, and picking a name meant scrolling the whole company.
-        fields: [{
-          name: 'employeeId',
-          label: t('hr.employee') + ' *',
-          type: 'employeeSearch',
-          required: true,
-          placeholder: t('hr.searchEmp'),
-          full: true,
-        }],
-        submitLabel: t('lic.assignSoftware'),
-        async onSubmit(d) {
-          if (!d.employeeId) throw new Error(t('lic.errEmployee'));
-          const r = await api(`/licenses/${l.id}/assign`, { method: 'POST', body: { employeeId: d.employeeId } });
-          toast((t('lic.assignedToast') || '{name} assigned to {emp}').replace('{name}', r.softwareName).replace('{emp}', r.employeeName), 'success');
-          Views.licenses(el);
+      licenseAssignmentModal({
+        title: t('lic.f.assignTitle').replace('{name}', () => l.softwareName),
+        licenseId: l.id,
+        field: {
+          name: 'employeeId', label: t('hr.employee') + ' *', type: 'employeeSearch',
+          required: true, placeholder: t('hr.searchEmp'), full: true,
         },
+        refresh: () => Views.licenses(el),
       });
     }
 

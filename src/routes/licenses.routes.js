@@ -1,8 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const { authenticate, requireRole, requirePermission, requireAnyPermission } = require('../middleware/auth');
+const { HttpError } = require('../utils/httpError');
 const { asyncHandler } = require('../utils/asyncHandler');
-const { licenseService, documentService, approvalService } = require('../services');
+const { licenseService, documentService } = require('../services');
 const { validateUpload } = require('../utils/uploadGuard');
 const { contentDisposition } = require('../utils/contentDisposition');
 const { redactCosts, redactDocsMeta, gateCostWrite } = require('../utils/financialAccess');
@@ -101,26 +102,12 @@ router.post('/:id/seats', requirePermission('license', 'update'), asyncHandler(a
 router.post('/:id/assign',
   requireAnyPermission([['license', 'assign'], ['license', 'manage']]),
   asyncHandler(async (req, res) => {
-    const employeeId = req.body.employeeId;
-    // Route through the approval workflow when it is enabled and policy requires
-    // it; otherwise (passive default) fall straight through to the assignment.
-    const ap = await approvalService.createRequest({
-      type: 'license_assign',
-      requesterEmployeeId: employeeId,
-      payload: {
-        licenseId: req.params.id,
-        employeeId,
-        itUser: { uid: req.user.uid, username: req.user.username, email: req.user.email },
-      },
-      resourceRef: req.params.id,
-    });
-    if (ap.required) {
-      return res.status(202).json({ success: true, data: { pendingApproval: true, request: ap.request } });
+    const { employeeId, requestApproval = false } = req.body || {};
+    if (typeof requestApproval !== 'boolean') {
+      throw HttpError.badRequest('requestApproval must be a boolean');
     }
-    res.status(201).json({
-      success: true,
-      data: await licenseService.assignLicense(req.params.id, employeeId, req.user),
-    });
+    const data = await licenseService.assignLicense(req.params.id, employeeId, req.user, { requestApproval });
+    res.status(data.pendingApproval ? 202 : 201).json({ success: true, data });
   }));
 
 /** GET /api/licenses/:id/assignments — İzin: license:read */

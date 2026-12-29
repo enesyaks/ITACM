@@ -113,7 +113,11 @@ test('Inventory safeguards', db.skipReason ? { skip: db.skipReason } : {}, async
     await assets.updateAsset(asset.id, { licenseIds: [] }, actor);
     await licenses.revokeAssignment(assignment.id, actor);
     await licenses.renewLicense(id, { expirationDate: '2099-12-31' }, actor);
-    assert.equal((await request()).required, true);
+    const pending = await request();
+    assert.equal(pending.required, true);
+    await assert.rejects(licenses.assignLicense(id, other.id, actor),
+      { status: 409, details: { code: 'license_approval_pending' } });
+    await approvals.cancel(pending.request.id);
     await licenses.assignLicense(id, other.id, actor);
     assert.equal((await licenses.getLicense(id)).usedSeats, 1);
   });

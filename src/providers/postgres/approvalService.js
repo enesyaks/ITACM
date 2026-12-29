@@ -272,10 +272,13 @@ async function createRequest({ type, requesterEmployeeId, requesterName, payload
   if (type === 'license_assign') {
     if (!isUuid(payload.licenseId)) throw HttpError.badRequest('Invalid license id');
     const { rows: [license] } = await query(
-      'SELECT status, expiration_date, software_name FROM licenses WHERE id = $1', [payload.licenseId]
+      `SELECT l.status, l.expiration_date, l.software_name, e.full_name
+         FROM licenses l LEFT JOIN employees e ON e.id=$2 WHERE l.id=$1`, [payload.licenseId, requesterEmployeeId]
     );
     if (!license) throw HttpError.notFound('License not found');
     require('./licenseService').assertActiveLicense(license);
+    requesterName ||= license.full_name;
+    summary ||= license.software_name;
   }
   const single = firstStep.approvers.length === 1 ? firstStep.approvers[0] : null;
   const stepState = single || !firstStep.approvers.length ? null : JSON.stringify(firstStep.approvers.map((a) => ({ employeeId: a.id, name: a.fullName, status: 'pending' })));

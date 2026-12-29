@@ -502,11 +502,26 @@ async function adjustSeats(licenseId, delta) {
  * Software zimmet: assign one seat of a license to an employee.
  * Transactional — seat count and the assignment row can never diverge.
  */
-async function assignLicense(licenseId, employeeId, itUser) {
+async function assignLicense(licenseId, employeeId, itUser, { requestApproval = false, replay = false } = {}) {
   if (!isUuid(licenseId)) throw HttpError.notFound(`License ${licenseId} not found`);
   if (!employeeId || !isUuid(employeeId)) throw HttpError.badRequest('A valid employeeId is required');
 
-  return withTransaction(async (t) => {
+  // Resolve the configured chain before taking a connection for the seat lock.
+  // An explicit request must never turn into an assignment if routing fails.
+  const approvals = require('./approvalService');
+  let prepared;
+  if (requestApproval) {
+    const { uid, username, email } = itUser;
+    prepared = await approvals.createRequest({
+      type: 'license_assign', requesterEmployeeId: employeeId, resourceRef: licenseId, prepare: true,
+      payload: { licenseId, employeeId, itUser: { uid, username, email } },
+    });
+    if (!prepared.required) {
+      throw HttpError.conflict('License approval unavailable', { code: 'license_approval_unavailable' });
+    }
+  }
+
+  const result = await withTransaction(async (t) => {
     const licRes = await t.query('SELECT * FROM licenses WHERE id = $1 FOR NO KEY UPDATE', [licenseId]);
     const lic = licRes.rows[0];
     if (!lic) throw HttpError.notFound(`License ${licenseId} not found`);
@@ -539,6 +554,21 @@ async function assignLicense(licenseId, employeeId, itUser) {
       );
     }
 
+    // Serialize both actions on the same license. Only the final approval may
+    // fulfill a pending request, which stays pending until replay completes.
+    if (!replay) {
+      const pending = await t.query(`SELECT 1 FROM approval_requests
+        WHERE type='license_assign' AND status='pending' AND requester_employee_id=$1
+          AND lower(payload->>'licenseId')=$2 LIMIT 1`, [employeeId, lic.id]);
+      if (pending.rowCount) {
+        throw HttpError.conflict('License assignment pending', { code: 'license_approval_pending' });
+      }
+    }
+    if (prepared) {
+      const request = await prepared.insert(t.query.bind(t));
+      return { pendingApproval: true, request };
+    }
+
     await t.query('UPDATE licenses SET used_seats = used_seats + 1 WHERE id = $1', [licenseId]);
     const ins = await t.query(
       `INSERT INTO license_assignments
@@ -548,6 +578,8 @@ async function assignLicense(licenseId, employeeId, itUser) {
     );
     return mapRow(ins.rows[0]);
   });
+  if (result.pendingApproval) await approvals.announceStep(result.request);
+  return result;
 }
 
 /** Revoke a software assignment (zimmet düşürme) and free the seat. */
@@ -679,7 +711,7 @@ async function cancelLicense(licenseId, { note } = {}, itUser) {
  *  payload = { licenseId, employeeId, itUser }; itUser is the original requester. */
 async function replayApproved(payload = {}, actor = {}) {
   const itUser = payload.itUser || { uid: 'approval', username: actor.name || 'Approval', email: null };
-  return assignLicense(payload.licenseId, payload.employeeId, itUser);
+  return assignLicense(payload.licenseId, payload.employeeId, itUser, { replay: true });
 }
 
 module.exports = {
