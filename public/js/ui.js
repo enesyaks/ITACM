@@ -1062,7 +1062,7 @@ const UNDO_ICONS = { plain: 'check_circle', caution: 'undo', final: 'lock' };
  * once the work has failed. Without `run` it only informs.
  */
 function confirmAction(id, {
-  name, sub, icon, rows = [], vars = {}, show, undo, reason, select, receipt = false,
+  name, sub, icon, rows = [], vars = {}, show, undo, reason, select, review, receipt = false,
   errorText = approvalErrorText, refresh, leave, run,
 } = {}) {
   const [kind, defaultIcon, busyWord, bullets, defaultUndo, extra = {}] = CONFIRMS[id];
@@ -1093,6 +1093,7 @@ function confirmAction(id, {
         ${name ? `<div class="cfm-record">${mark(icon || defaultIcon)}<div><strong>${esc(name)}</strong>${about ? `<small>${esc(about)}</small>` : ''}</div></div>` : ''}
         ${facts.length ? `<dl>${facts.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>` : ''}
         ${lines.length ? `<ul class="cfm-lines">${lines.map((key) => `<li>${esc(say(key))}</li>`).join('')}</ul>` : ''}
+        ${review?.html || ''}
         ${select ? `<label><span>${esc(select.label)}</span><select data-cfm-value>${select.options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select></label>` : ''}
         ${reason ? `<label><span>${esc(t('cf.reject.label'))}</span><textarea data-cfm-value rows="4" maxlength="${reason.max}" aria-required="true"></textarea><small>${esc(t('cf.reject.help'))}</small></label>` : ''}
         ${receipt ? `<label class="cfm-check"><input type="checkbox" data-cfm-receipt><span>${esc(t('lc.confirm'))}</span></label>` : ''}
@@ -1107,6 +1108,7 @@ function confirmAction(id, {
         const back = $('.modal-foot [data-close]', overlay);
         if (!run) { back.focus(); return; }
         const ok = $('[data-cfm-ok]', overlay);
+        if (review) review.mount(overlay, ok);
         const field = reason || select ? $('[data-cfm-value]', overlay) : null;
         const box = $('.cfm-error', overlay);
         const out = leave ? $('[data-cfm-leave]', overlay) : null;
@@ -1131,7 +1133,7 @@ function confirmAction(id, {
           // A disabled button drops the focus out of the window; the cross still works.
           $('.modal-head [data-close]', overlay)?.focus();
           try {
-            const result = await run(value);
+            const result = await run(value, review?.value());
             finished = true;
             closeModal(false, overlay);
             resolve(result ?? true);

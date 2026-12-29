@@ -67,10 +67,29 @@ function confirmDecision(a, decision, opts) {
   const steps = Array.isArray(a.levels) ? a.levels.length : 0;
   const loan = a.type === 'loan_extension';
   const rejected = decision === 'rejected';
+  let review;
+  if (a.type === 'purchase_request' && a.payload?.offers?.length) {
+    const choose = !rejected && a.currentLevel === 0 && a.payload.offers.length > 1;
+    let selected;
+    review = {
+      html: offerComparison(a, choose),
+      value: () => selected,
+      mount(overlay, ok) {
+        bindOfferFiles(overlay,a);
+        if (!choose) return;
+        ok.disabled = true;
+        overlay.querySelectorAll('input[name=offer]').forEach(input => input.onchange = () => {
+          selected = Number(input.value);
+          ok.disabled = false;
+        });
+      },
+    };
+  }
   const id = rejected ? (loan ? 'denyLoan' : 'reject')
     : { purchase_request: 'purchase', asset_scrap: 'scrap', asset_sale: 'sale', loan_extension: 'loan' }[a.type] || 'request';
   const kind = { asset_scrap: 'lc.scrap', asset_sale: 'lc.sale', purchase_request: 'ws.purchase', loan_extension: 'lc.extension' }[a.type];
   return confirmAction(id, {
+    review,
     name: a.summary || a.resourceRef || t('mtk.apGeneric'),
     sub: [kind && t(kind), a.requesterName],
     rows: [

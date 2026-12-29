@@ -232,3 +232,23 @@ async function addToPurchase(devices, refresh) {
     },
   });
 }
+
+// The original array position identifies a quote, even for equal prices.
+function offerFile(q) {
+  return q.document ? `<button type="button" class="btn btn-outline btn-sm" data-offer-file="${esc(q.document.id)}">
+    <span class="ms">attach_file</span>${esc(q.document.filename)}</button>` : '';
+}
+function offerComparison(a, choose = false) {
+  const offers = a.payload.offers;
+  return `<fieldset class="po-comparison"><legend>${esc(t(choose ? 'po.chooseOffer' : 'po.quotes'))}</legend>
+    ${offers.map((q,i) => `<div class="po-offer">
+      <label>${choose ? `<input type="radio" name="offer" value="${i}">` : a.payload.selected === i ? '✓' : ''}
+        <span>${esc(q.vendor)}</span><strong>${esc(fmtMoney(q.total,q.currency))}</strong></label>
+      ${offerFile(q)}
+      ${a.offerBalances?.[i] ? `<details><summary>${esc(t('po.budgets'))} · ${esc(q.currency)}</summary>${purchaseBalance(a.offerBalances[i])}</details>` : ''}
+    </div>`).join('')}</fieldset>`;
+}
+function bindOfferFiles(root,a) {
+  root.querySelectorAll('[data-offer-file]').forEach(b => b.onclick = () =>
+    viewAuthed('/api/me/approvals/'+encodeURIComponent(a.id)+'/quotes/documents/'+encodeURIComponent(b.dataset.offerFile)+'/download'));
+}

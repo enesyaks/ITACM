@@ -405,24 +405,13 @@ const isOwnTicketRequest = (req, employeeId) => req.type === 'ticket_request' &&
  * under a row lock and refused with 409 if that step is no longer the current one
  * (a double submit, a colleague who was faster, an escalation).
  */
-async function decide(id, { decision, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
+async function decide(id, { decision, quoteIndex, deciderUserId, note = '', deciderName = '', deciderEmployeeId = null, isAdmin = false }) {
   if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
   if(decision==='rejected'&&(typeof note!=='string'||!note.trim()))throw HttpError.badRequest('A rejection reason is required');
   const req = await getRequest(id);
   if (req.status !== 'pending') throw HttpError.badRequest('This request has already been decided');
-  if(req.type==='purchase_request' && req.payload?.snapshot){
-    isAdmin=false;
-    if(decision==='approved'){
-      const {rows:[p]}=await query('SELECT item,quantity,quotes->selected AS quote FROM purchase_drafts WHERE approval_id=$1 AND cancelled_at IS NULL',[id]);
-      const s=req.payload.snapshot;
-      if(!p||p.item!==s.item||p.quantity!==s.quantity||p.quote?.vendor!==s.vendor||p.quote?.total!==s.total||p.quote?.currency!==s.currency)
-        throw HttpError.conflict('Purchase changed. Withdraw and resubmit for approval.');
-      if(req.currentLevel+1<req.levels.length){
-        const next=await resolveStepApprovers(req.requesterEmployeeId,req.levels[req.currentLevel+1],true);
-        if(!next.approvers.length)throw HttpError.conflict('Required approver unavailable');
-      }
-    }
-  }
+  const purchase = req.type === 'purchase_request' && req.payload?.snapshot;
+  if (purchase) isAdmin = false;
   if(req.type==='asset_sale'){
     if(!['approved','rejected'].includes(decision))throw HttpError.badRequest('Invalid decision');
     if(deciderUserId&&req.payload?.itUser?.uid===deciderUserId)throw HttpError.forbidden('Cannot approve your own sale');
@@ -446,11 +435,31 @@ async function decide(id, { decision, deciderUserId, note = '', deciderName = ''
     if (!authorized) throw HttpError.forbidden('You are not the approver for this request');
   }
 
+  let choice;
+  if (purchase && decision === 'approved') {
+    const { rows:[draft] } = await query(`SELECT item,quantity,department,quotes,selected FROM purchase_drafts
+      WHERE approval_id=$1 AND cancelled_at IS NULL`, [id]);
+    const old = draft?.quotes[draft.selected];
+    const changed = () => HttpError.conflict('Purchase changed. Withdraw and resubmit for approval.');
+    if (!draft || draft.item !== purchase.item || draft.quantity !== purchase.quantity ||
+        (req.payload.offers && JSON.stringify(draft.quotes) !== JSON.stringify(req.payload.offers)) ||
+        (purchase.vendor && (!old || purchase.vendor !== old.vendor || purchase.total !== old.total || purchase.currency !== old.currency))) throw changed();
+    if (req.currentLevel === 0 && draft.quotes.length > 1) {
+      if (!Number.isInteger(quoteIndex) || !draft.quotes[quoteIndex]) throw HttpError.badRequest('Invalid purchase details');
+      const q = draft.quotes[quoteIndex];
+      req.levels = await require('./procurementService').approvalLevels(query, q, draft.department);
+      req.payload = { ...req.payload, offers:draft.quotes, selected:quoteIndex, amount:q.total,
+        snapshot:{ item:draft.item, quantity:draft.quantity, ...q } };
+      req.summary = `${draft.quantity} × ${draft.item} · ${q.vendor} · ${q.total} ${q.currency}`;
+      choice = { draft, q };
+    } else if (!old || quoteIndex != null) throw changed();
+  }
+
   // The slot this decision fills; an admin without one fills the first pending.
   const slot = parallel ? (myEntry || req.stepState.find((e) => e.status === 'pending')) : null;
   const trimmedNote = String(note || '').slice(0, 1000);
   const entry = historyRow({
-    level: req.currentLevel, decision, deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null,
+    level: req.currentLevel, decision, ...(choice ? { quoteIndex, vendor:choice.q.vendor } : {}), deciderName: deciderName || null, deciderEmployeeId: deciderEmployeeId || null,
     approverName: (slot ? slot.name : req.approverName) || null, note: trimmedNote || null,
   });
   // Resolved before the lock: it reads the org chart on other connections.
@@ -465,6 +474,17 @@ async function decide(id, { decision, deciderUserId, note = '', deciderName = ''
         ? (cur.stepState || []).some((e) => e.employeeId === slot.employeeId && e.status === 'pending')
         : !cur.stepState?.length && cur.approverEmployeeId === req.approverEmployeeId);
     if (!sameStep) throw HttpError.conflict(STEP_CHANGED);
+    if (choice) {
+      const { draft, q } = choice;
+      const levels = await require('./procurementService').approvalLevels(t.query.bind(t), q, draft.department);
+      if (levels.join() !== req.levels.join()) throw HttpError.conflict(STEP_CHANGED);
+      const chosen = await t.query(`UPDATE purchase_drafts SET selected=$2 WHERE approval_id=$1 AND cancelled_at IS NULL
+        AND quotes=$3::jsonb AND item=$4 AND quantity=$5 AND department IS NOT DISTINCT FROM $6`,
+      [id,quoteIndex,JSON.stringify(draft.quotes),draft.item,draft.quantity,draft.department]);
+      if (!chosen.rowCount) throw HttpError.conflict(STEP_CHANGED);
+      await t.query('UPDATE approval_requests SET payload=$2::jsonb, levels=$3::jsonb, summary=$4 WHERE id=$1',
+        [id,JSON.stringify(req.payload),JSON.stringify(req.levels),req.summary]);
+    }
 
     const save = async (sets, params) => {
       const { rows } = await t.query(
@@ -703,7 +723,7 @@ async function dispatchReject(req, { deciderName }) {
 // An unresolved ticket step retains its position and the remaining template.
 async function announceStep(req) {
   if (req.approverEmployeeId || req.stepState?.length) {
-    notify(req).catch(() => {});
+    await notify(req).catch(() => {});
     return;
   }
   const id = req.payload.ticketId;
@@ -792,11 +812,9 @@ async function retryWaitingTickets() {
 
 async function notify(request) {
   const providers = require('./index');
-  try {
-    if (providers.notificationService && providers.notificationService.sendApprovalNotice) {
-      await providers.notificationService.sendApprovalNotice(request);
-    }
-  } catch { /* email is best-effort */ }
+  // Mail delivery must not block the approver inbox.
+  Promise.resolve().then(() => providers.notificationService?.sendApprovalNotice?.(request))
+    .catch(e => console.warn('[approval] mail:',e.message));
   try {
     if (providers.inappService && request) {
       // Current approver(s): the single approver, or each pending parallel one.
@@ -823,13 +841,23 @@ async function notifyRequesterDecision(request, decision, deciderName) {
   const providers = require('./index');
   try {
     if (providers.inappService) {
-      await providers.inappService.createForEmployee(request.requesterEmployeeId, {
+      const buyer = request.type === 'purchase_request' && request.payload?.buyerId;
+      const recipient = await providers.inappService.createForEmployee(request.requesterEmployeeId, {
         type: 'approval_' + decision,
         title: `${request.summary || 'Your request'} — ${decision === 'approved' ? 'approved' : 'rejected'}`,
         body: deciderName ? `Decided by ${deciderName}.` : null,
         link: request.type === 'ticket_request' ? '#/my-tickets' : '#/approvals',
         linkPortal: '#/my-tickets',
       });
+      if (buyer) {
+        await query(`INSERT INTO notifications(user_id,type,title,body,link)
+          SELECT id,$2,$3,$4,$5 FROM users WHERE id=$1 AND status='Active'
+          AND NOT EXISTS(SELECT 1 FROM notifications WHERE id=$6 AND user_id=$1)`,
+        [buyer,'approval_'+decision,`${request.summary} — ${decision}`,deciderName ? `Decided by ${deciderName}.` : null,
+          '#/purchases?open='+request.payload.purchaseId,recipient?.id || null]);
+        if (recipient) await query('UPDATE notifications SET link=$3 WHERE id=$1 AND user_id=$2',
+          [recipient.id,buyer,'#/purchases?open='+request.payload.purchaseId]);
+      }
     }
   } catch { /* in-app is best-effort */ }
   try {
@@ -845,7 +873,7 @@ module.exports = {
   isEnabled,
   createRequest, announceStep, routeWaitingTicket, retryWaitingTickets,
   previewChain,
-  getRequest, approverContext, approverDoc,
+  getRequest, isPendingApprover, resolveLevel, approverContext, approverDoc,
   listPending,
   listMine,
   listAllPending,

@@ -672,3 +672,14 @@
   .renew-phone { display:inline; }
   .bulk-renew .btn:not(#bulk-buy,#bulk-clear),.bulk-renew .spacer { display:none; }
 }
+
+.po-comparison { display:grid; gap:10px; margin:14px 0; padding:0; min-width:0; border:0 }
+.po-comparison legend { font-weight:650; margin-bottom:8px; color:var(--on-surface) }
+.po-offer { display:grid; gap:8px; padding:12px; border:1px solid var(--outline-variant); border-radius:12px; min-width:0; overflow-wrap:anywhere }
+.po-offer:has(:checked) { border-color:var(--primary); background:color-mix(in srgb,var(--primary) 8%,transparent) }
+.po-comparison .po-offer label { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:0 }
+.po-offer label:has(input) { cursor:pointer; min-height:38px }
+.po-offer label span { flex:1; min-width:9ch }
+.po-offer input[type=radio] { width:18px; height:18px; accent-color:var(--primary) }
+.po-offer summary { cursor:pointer; font-size:13px }
+[data-offer-file] { justify-self:start; white-space:normal; overflow-wrap:anywhere; max-width:100%; height:auto }

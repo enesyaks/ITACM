@@ -102,6 +102,7 @@ router.get(
 router.post(
   '/purchases',
   ...purchaseAccess,
+  require('express').json({ limit:'12mb' }),
   (req,res,next)=>{
     const body=req.body||{};
     if(body.action!=='receive') return next();
@@ -115,6 +116,10 @@ router.post(
     res.json({ success: true, data: await procurement.change(req.body || {}, req.user) });
   })
 );
+
+router.get('/purchases/:id/documents/:docId/download', ...purchaseAccess, asyncHandler(async (req,res) => {
+  await procurement.sendQuote(req.params.id, req.params.docId, res);
+}));
 
 // Budgets sit with purchasing. An unrestricted Admin may set them without buying,
 // and a manager with a shared department reads that one, so both are checked inside.

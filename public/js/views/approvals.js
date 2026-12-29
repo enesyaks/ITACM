@@ -81,11 +81,11 @@ Views.approvals = async function (el, params = {}) {
   async function decide(id, decision) {
     const r = pendingById.get(id);
     const loan = r.type === 'loan_extension';
-    const run = (note) => loan
+    const run = (note, quoteIndex) => loan
       ? api('/assets/lifecycle', { method: 'POST', body: {
         id: r.loanId, action: decision === 'approved' ? 'accept' : 'deny', version: r.version, reason: note,
       } })
-      : api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision, note } });
+      : api(`/approvals/${encodeURIComponent(id)}/decide`, { method: 'POST', body: { decision, note, quoteIndex } });
     if (!await confirmDecision(r, decision, { sub: [typeLabel(r.type), r.requesterName], refresh: load, run,
       errorText: (err) => lifecycleMessage(approvalErrorText(err)) })) return;
     toast(decision === 'approved' ? T('Approved — action processed', 'Onaylandı — aksiyon işleme alındı') : T('Request rejected', 'Talep reddedildi'), 'success');
@@ -208,6 +208,7 @@ Views.approvals = async function (el, params = {}) {
           ${pendingNow && waiting.length ? field(T('Waiting on', 'Bekleyen onay'), waiting.map((n) => esc(n)).join(', ')) : ''}
           ${!pendingNow && r.decidedBy ? field(T('Decided by', 'Karar veren'), `${esc(r.decidedBy)} <span class="cell-sub">· ${esc(when(r.decidedAt))}</span>`) : ''}
         </div>
+        ${canApprove && r.payload?.offers?.length ? offerComparison(r) : ''}
         ${purchaseBalance(r.balance)}
         ${r.decisionNote ? `<div class="form-field full"><label>${esc(T('Decision note', 'Karar notu'))}</label><div class="tk-desc">${esc(r.decisionNote)}</div></div>` : ''}
         <ol class="path20">${(r.levels||[]).map((_,i)=>`<li class="${i===r.currentLevel?'now':''}">${i+1} · ${esc(i<r.currentLevel||r.status==='approved'?T('Approved','Onaylandı'):i===r.currentLevel?(pendingNow?waiting.join(', ')||'…':r.status):'—')}</li>`).join('')}</ol>
@@ -221,6 +222,7 @@ Views.approvals = async function (el, params = {}) {
              <button class="btn btn-outline" id="ap-withdraw" style="color:var(--rose-700)"><span class="ms ms-sm">undo</span> ${esc(T('Withdraw', 'Geri çek'))}</button>`
           : `<button class="btn btn-outline" data-close>${esc(T('Close', 'Kapat'))}</button>`,
       onMount(ov) {
+        if (canApprove && r.payload?.offers?.length) bindOfferFiles(ov,r);
         $('#ap-approve', ov)?.addEventListener('click', () => { closeModal(); decide(r.id, 'approved'); });
         $('#ap-reject', ov)?.addEventListener('click', () => { closeModal(); decide(r.id, 'rejected'); });
         $('#ap-withdraw', ov)?.addEventListener('click', () => withdraw(r, ov));

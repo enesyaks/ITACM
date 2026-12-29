@@ -106,7 +106,7 @@ Views.myTickets = async function (el, params) {
   const decideAppr = async (id, decision) => {
     const reload = () => { closeModal(true); Views.myTickets(el); };
     if (!await confirmDecision(byApprId.get(id), decision, { refresh: reload,
-      run: (note = '') => api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision, note } }) })) return;
+      run: (note = '', quoteIndex) => api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision, note, quoteIndex } }) })) return;
     reload();
     toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
   };
@@ -147,6 +147,7 @@ Views.myTickets = async function (el, params) {
           ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(deskTime(a.createdAt))}</span>`) : ''}
           ${a.approverName ? field(t('mtk.apWaiting'), esc(a.approverName)) : ''}
         </div>
+        ${a.payload?.offers?.length ? offerComparison(a) : ''}
         ${purchaseBalance(a.balance)}
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(a.history) : ''}
         <div id="mtk-appr-context"></div>`,
@@ -156,6 +157,8 @@ Views.myTickets = async function (el, params) {
       onMount(ov) {
         $('#mtk-appr-approve', ov)?.addEventListener('click', () => decideAppr(a.id, 'approved'));
         $('#mtk-appr-reject', ov)?.addEventListener('click', () => decideAppr(a.id, 'rejected'));
+        if (a.payload?.offers?.length) bindOfferFiles(ov,a);
+        if (a.type !== 'ticket_request') return;
         // Load the ticket's worklog + attachments for the approver — including
         // staff-internal notes/files (IT price research) the requester never sees.
         const dl = (docId) => '/api/me/approvals/' + encodeURIComponent(a.id) + '/documents/' + encodeURIComponent(docId) + '/download';

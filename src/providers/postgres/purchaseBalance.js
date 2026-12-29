@@ -118,12 +118,25 @@ async function addToApprovals(requests, user, employeeId) {
     : a.approverEmployeeId === employeeId || a.history?.some((h) => h.deciderEmployeeId === employeeId));
   const purchases = requests.filter((a) => a.type === 'purchase_request' && a.payload?.purchaseId);
   if (!purchases.length) return requests;
+  // Older pending drafts stored only the buyer's suggested quote.
+  const legacy = purchases.filter(a => a.status === 'pending' && a.currentLevel === 0 && a.payload.snapshot && !a.payload.offers);
+  if (legacy.length) {
+    const { rows } = await query('SELECT approval_id,quotes FROM purchase_drafts WHERE approval_id=ANY($1::uuid[])',[legacy.map(a=>a.id)]);
+    for (const a of legacy) a.payload.offers = rows.find(p=>p.approval_id===a.id)?.quotes;
+  }
   const all = await require('./renewalAccess').readsAllBudgets(user);
   const asked = all ? purchases : purchases.filter(mine);
   const own = all || !asked.length ? null : await ofOwnDepartment(asked.map((a) => a.payload.purchaseId), employeeId);
   const shown = asked.filter((a) => all || own.has(a.payload.purchaseId));
   const found = await forPurchases(shown.map((a) => a.payload.purchaseId));
-  for (const a of shown) a.balance = found.get(a.payload.purchaseId)?.balance || null;
+  for (const a of shown) {
+    const result = found.get(a.payload.purchaseId);
+    a.balance = result?.balance || null;
+    if (a.payload.offers?.length > 1 && a.currentLevel === 0) {
+      a.offerBalances = result?.balances;
+      a.balance = null;
+    }
+  }
   return requests;
 }
 

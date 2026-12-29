@@ -85,6 +85,7 @@ router.post('/:id/decide', asyncHandler(async (req, res) => {
   const data = await approvalService.decide(req.params.id, {
     deciderUserId: req.user.uid || req.user.id,
     decision,
+    quoteIndex: req.body?.quoteIndex,
     note,
     deciderName: (emp && emp.fullName) || (req.user && req.user.email) || 'Unknown',
     deciderEmployeeId: emp && emp.id,

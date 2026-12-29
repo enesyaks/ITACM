@@ -186,6 +186,7 @@ router.post('/approvals/:id/decide', asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
   const data = await approvalService.decide(req.params.id, {
     deciderUserId: req.user.uid || req.user.id,
+    quoteIndex: req.body?.quoteIndex,
     decision: req.body && req.body.decision,
     note: (req.body && req.body.note) || '',
     deciderName: (emp && emp.fullName) || (req.user && req.user.email) || 'Unknown',
@@ -206,6 +207,14 @@ router.post('/approvals/:id/cancel', asyncHandler(async (req, res) => {
 }));
 // The ticket worklog + attachments an approver may review — includes staff-internal
 // notes/files (e.g. IT's price research) that the requester never sees.
+router.get('/approvals/:id/quotes/documents/:docId/download', asyncHandler(async (req,res) => {
+  const emp = await currentEmployee(req);
+  const a = await approvalService.getRequest(req.params.id);
+  if (a.type !== 'purchase_request' || a.status !== 'pending' || !approvalService.isPendingApprover(a, emp?.id)) {
+    throw HttpError.forbidden('You are not an approver for this request');
+  }
+  await require('../providers/postgres/procurementService').sendQuote(a.payload.purchaseId, req.params.docId, res, a.id);
+}));
 router.get('/approvals/:id/context', requireTicketing, asyncHandler(async (req, res) => {
   const emp = await currentEmployee(req);
   res.json({ success: true, data: emp ? await approvalService.approverContext(req.params.id, emp.id) : { comments: [], documents: [] } });

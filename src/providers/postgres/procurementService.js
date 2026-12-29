@@ -45,6 +45,11 @@ async function list(user) {
         'replacedAt',r.replaced_at,'replacedBy',n.asset_tag,
         'category',x.category,'location',x.location,'department',nullif(btrim(h.department),'')) ORDER BY x.asset_tag)
         FROM purchase_renewals r JOIN assets x ON x.id=r.asset_id LEFT JOIN employees h ON h.id=x.current_employee_id LEFT JOIN assets n ON n.id=r.replaced_by WHERE r.draft_id=p.id),'[]'::json) AS renewals,
+      a.status='pending' AND NOT EXISTS(SELECT 1 FROM employees manager JOIN users u ON lower(u.email)=lower(manager.email)
+        WHERE manager.id=a.approver_employee_id AND u.status='Active') AS missing_login,
+      a.status='pending' AND NOT EXISTS(SELECT 1 FROM employees e2 JOIN users u ON lower(e2.email)=lower(u.email)
+        JOIN notifications n ON n.user_id=u.id WHERE e2.id=a.approver_employee_id AND u.status='Active'
+          AND n.type='approval_request' AND n.link='#/approvals?open='||a.id::text) AS missing_notice,
       a.status AS approval_status,a.approver_name,a.decision_note,e.full_name AS requester
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id LEFT JOIN employees e ON e.id=p.requester_id
     WHERE p.cancelled_at IS NULL ORDER BY p.received_at NULLS FIRST,p.created_at DESC`);
@@ -61,10 +66,10 @@ async function list(user) {
 }
 // Quotes are append-only. Resolve the manager before holding a connection for the
 // transaction, then check the current draft state under the row lock.
-async function prepareSubmission(input) {
+async function prepareSubmission(input, actor) {
   const { id } = input;
-  const index = Number(input.index);
-  requireValue(/^\d+$/.test(String(input.index)) && Number.isInteger(index) && isUuid(input.requester));
+  const index = Number(input.index ?? 0);
+  requireValue(/^\d+$/.test(String(input.index ?? 0)) && Number.isInteger(index) && isUuid(input.requester));
   const {
     rows: [p],
   } = await query('SELECT item,quantity,quotes,department,device_department FROM purchase_drafts WHERE id=$1', [id]);
@@ -75,17 +80,22 @@ async function prepareSubmission(input) {
     input.requester,
   ]);
   requireValue(emp, 'Select an active requester');
+  const multiple = p.quotes.length > 1;
+  if (input.quoteCount != null && input.quoteCount !== p.quotes.length) throw rerouted();
   const q = p.quotes[index];
   const department = payingDepartment(p, emp);
-  const levels = await approvalLevels(query, q, department);
+  const levels = multiple ? ['manager'] : await approvalLevels(query, q, department);
   const preview=await approvals.previewChain(emp.id,levels);
   requireValue(preview.length===levels.length&&preview.every(s=>s.approvers.length),'The manager or a required approver is unavailable');
   if (input.action === 'preview') {
     requireValue((await approvals.getConfig()).enabled, 'Enable approvals and assign an active manager first');
     const rows = await balance.totals({ departments: [department] });
     const { rows: [now] } = await query('SELECT extract(year FROM now())::int AS year');
-    return { department, steps: preview.map(step => step.approvers),
-      balance: balance.forItem(rows, { department, year: now.year, quotes: [q], selected: 0 }).balance };
+    const manager = await approvals.resolveLevel(emp.id, 'manager');
+    const login = await query(`SELECT 1 FROM employees e JOIN users u ON lower(u.email)=lower(e.email)
+      WHERE e.id=$1 AND u.status='Active' LIMIT 1`,[manager?.id]);
+    return { department, missingLogin: !login.rowCount, steps: preview.map(step => step.approvers),
+      ...balance.forItem(rows, { department, year: now.year, quotes: p.quotes, selected: multiple ? null : 0 }) };
   }
   const plan = await approvals.createRequest({
     type: 'purchase_request',
@@ -93,12 +103,13 @@ async function prepareSubmission(input) {
     requesterName: emp.full_name,
     levels,
     resourceRef: 'PO-' + id.slice(0, 8),
-    payload: { purchaseId: id,amount:q.total,snapshot:{item:p.item,quantity:p.quantity,...q} },
-    summary: `${p.quantity} × ${p.item} · ${q.vendor} · ${q.total} ${q.currency}`,
+    payload: { purchaseId: id, buyerId:actor?.uid, offers:p.quotes,
+      ...(multiple ? {} : { amount:q.total }), snapshot:{item:p.item,quantity:p.quantity,...(multiple ? {} : q)} },
+    summary: multiple ? `${p.quantity} × ${p.item}` : `${p.quantity} × ${p.item} · ${q.vendor} · ${q.total} ${q.currency}`,
     prepare: true,
   });
   requireValue(plan.insert, 'Enable approvals and assign an active manager first');
-  return { plan, index, emp, department, levels, quote: q };
+  return { plan, index: multiple ? null : 0, emp, department, levels, quote: q, original:p };
 }
 
 // A department can be merged away while a budget or purchase is being written to
@@ -153,7 +164,26 @@ async function change(input, actor) {
   }
   requireValue(isUuid(id));
   if (action === 'preview') return prepareSubmission(input);
-  const prepared = action === 'submit' ? await prepareSubmission(input) : null;
+  if (action === 'notify') {
+    // Only the current manager of this exact pending submission may receive it.
+    requireValue(isUuid(input.approvalId));
+    return withTransaction(async c => {
+      const { rows:[a] } = await c.query(`SELECT a.id, a.summary, a.requester_name, u.id AS recipient
+        FROM purchase_drafts p JOIN approval_requests a ON a.id=p.approval_id
+        JOIN employees e ON e.id=a.approver_employee_id JOIN users u ON lower(u.email)=lower(e.email)
+        WHERE p.id=$1 AND a.id=$2 AND p.cancelled_at IS NULL AND a.type='purchase_request'
+        AND a.status='pending' AND a.deciding_at IS NULL AND u.status='Active' FOR UPDATE OF a`,[id,input.approvalId]);
+      requireValue(a, 'This purchase is no longer open');
+      await c.query(`INSERT INTO notifications(user_id,type,title,body,link)
+        SELECT $1,'approval_request',$2,$3,$4 WHERE NOT EXISTS
+        (SELECT 1 FROM notifications WHERE user_id=$1 AND type='approval_request' AND link=$4)`,
+      [a.recipient,a.summary,(a.requester_name || 'A requester')+' needs your approval.','#/approvals?open='+a.id]);
+      return {id};
+    });
+  }
+  const prepared = action === 'submit' ? await prepareSubmission(input, actor) : null;
+  const file = action === 'quote' && input.attachment
+    ? await require('../../utils/uploadGuard').validateUpload(input.attachment) : null;
   const readable = action === 'receive' ? await renewals.readerForDraft(actor, id) : null;
   let request, shown;
   await withDepartments(async (c) => {
@@ -179,6 +209,11 @@ async function change(input, actor) {
       const vendor = String(input.vendor || '').trim();
       requireValue(draft && vendor.length && vendor.length <= 120 && p.quotes.length < 40);
       const quote = { vendor, total: amount(input.total), currency: currency(input.currency) };
+      if (file) {
+        const { rows:[doc] } = await c.query(`INSERT INTO purchase_quote_files(purchase_id,filename,mime,content)
+          VALUES($1,$2,$3,$4) RETURNING id,filename`,[id,file.filename,file.mime,file.buffer]);
+        quote.document = doc;
+      }
       await c.query('UPDATE purchase_drafts SET quotes=quotes||$2::jsonb WHERE id=$1', [
         id,
         JSON.stringify([quote]),
@@ -191,8 +226,14 @@ async function change(input, actor) {
       const { rows: [now] } = await run(
         "SELECT nullif(btrim(department),'') AS department FROM employees WHERE id=$1 AND status='Active' FOR SHARE", [emp.id]);
       if (!now || now.department !== emp.department || payingDepartment(p, now) !== department
-        || (await approvalLevels(run, quote, department)).join() !== levels.join()) throw rerouted();
+        || p.item !== prepared.original.item || p.quantity !== prepared.original.quantity
+        || JSON.stringify(p.quotes) !== JSON.stringify(prepared.original.quotes)
+        || (index !== null && (await approvalLevels(run, quote, department)).join() !== levels.join())) throw rerouted();
       request = await plan.insert(run);
+      // The account can be disabled after the preview. Roll back the draft
+      // submission rather than leaving an interactive request without an inbox.
+      if (actor?.uid && !(await run(`SELECT 1 FROM employees e JOIN users u ON lower(u.email)=lower(e.email)
+        WHERE e.id=$1 AND u.status='Active' LIMIT 1`,[request.approverEmployeeId])).rowCount) throw rerouted();
       await c.query(
         `UPDATE purchase_drafts SET selected=$2,approval_id=$3,requester_id=$4,
           department=$5 WHERE id=$1`,
@@ -261,4 +302,15 @@ async function change(input, actor) {
   if (action === 'quote') return { id, balance: shown.balances.at(-1) };
   return shown ? { id, balance: shown.balance } : { id };
 }
-module.exports = { list, change };
+async function sendQuote(id, docId, res, approvalId = null) {
+  if (!isUuid(id) || !isUuid(docId)) throw HttpError.notFound('Attachment not found');
+  const { rows:[doc] } = await query(`SELECT f.* FROM purchase_quote_files f JOIN purchase_drafts p ON p.id=f.purchase_id
+    WHERE f.purchase_id=$1 AND f.id=$2 AND ($3::uuid IS NULL OR p.approval_id=$3)
+      AND EXISTS(SELECT 1 FROM jsonb_array_elements(p.quotes) q WHERE q->'document'->>'id'=f.id::text)`,[id,docId,approvalId]);
+  if (!doc) throw HttpError.notFound('Attachment not found');
+  res.setHeader('Cache-Control','private, no-store');
+  res.setHeader('Content-Type',doc.mime);
+  res.setHeader('Content-Disposition',require('../../utils/contentDisposition').contentDisposition(doc.filename,{inline:true}));
+  res.send(doc.content);
+}
+module.exports = { list, change, approvalLevels, sendQuote };
