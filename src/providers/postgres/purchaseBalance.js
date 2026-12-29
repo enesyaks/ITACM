@@ -10,7 +10,36 @@
  *
  * Amounts are kept per currency and never converted or added across currencies.
  */
-const { query } = require('./pool');
+const { query, withTransaction } = require('./pool');
+const { HttpError } = require('../../utils/httpError');
+
+const DEPARTMENT = "CASE p.budget_mode WHEN 'off' THEN NULL WHEN 'central' THEN p.budget_department ELSE p.department END";
+
+async function policy(run = query, lock = false) {
+  const { rows:[value] } = await run('SELECT mode,department FROM purchase_budget_policy WHERE id=1' + (lock ? ' FOR SHARE' : ''));
+  return value;
+}
+
+function charge(setting, department) {
+  if (setting.mode === 'off') return null;
+  return setting.mode === 'central' ? setting.department : department;
+}
+
+async function setPolicy(user, {mode, department}) {
+  await require('./renewalAccess').requireAccess(user);
+  if (!['department','central','off'].includes(mode)) throw HttpError.badRequest('Invalid purchase details');
+  return withTransaction(async c => {
+    if (mode === 'central') {
+      if (typeof department !== 'string' || !(await c.query('SELECT 1 FROM departments WHERE name=$1 FOR SHARE',[department])).rowCount)
+        throw HttpError.badRequest('Unknown department');
+    } else department = null;
+    const {rows:[previous]} = await c.query('SELECT mode,department FROM purchase_budget_policy WHERE id=1 FOR UPDATE');
+    await c.query('UPDATE purchase_budget_policy SET mode=$1,department=$2 WHERE id=1',[mode,department]);
+    await c.query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES('purchase.budget_policy',$1,$2)",
+      [user.uid, {previous,mode,department}]);
+    return {mode,department};
+  });
+}
 
 const STATE = "CASE WHEN p.ordered_at IS NOT NULL THEN 'ordered' ELSE a.status END";
 const YEAR = 'extract(year FROM coalesce(p.ordered_at,now()))::int';
@@ -20,10 +49,10 @@ const money = (n) => Math.round(n * 100) / 100;
 async function totals({ departments = null, year = null } = {}, run = query) {
   const { rows } = await run(
     `WITH items AS (
-      SELECT p.department,${YEAR} AS year,p.quotes->p.selected->>'currency' AS currency,
+      SELECT ${DEPARTMENT} AS department,${YEAR} AS year,p.quotes->p.selected->>'currency' AS currency,
         (p.quotes->p.selected->>'total')::numeric AS total,${STATE} AS state,p.quantity,p.received_quantity
       FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id
-      WHERE p.cancelled_at IS NULL AND p.selected IS NOT NULL
+      WHERE p.cancelled_at IS NULL AND p.selected IS NOT NULL AND p.budget_mode <> 'off'
         AND (p.ordered_at IS NOT NULL OR a.status IN ('approved','pending'))
     ), spent AS (
       SELECT department,year,currency,
@@ -86,7 +115,7 @@ function forItem(rows, p) {
 async function forPurchases(ids, { department = null, run = query } = {}) {
   if (!ids.length) return new Map();
   const { rows: items } = await run(
-    `SELECT p.id,coalesce(p.department,$2) AS department,p.quotes,p.selected,${STATE} AS state,${YEAR} AS year
+    `SELECT p.id,CASE WHEN p.budget_mode='off' THEN NULL ELSE coalesce(${DEPARTMENT},$2) END AS department,p.quotes,p.selected,${STATE} AS state,${YEAR} AS year
      FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id WHERE p.id=ANY($1::uuid[])`,
     [ids, department],
   );
@@ -101,10 +130,10 @@ async function forPurchases(ids, { department = null, run = query } = {}) {
 async function ofOwnDepartment(ids, employeeId) {
   const { rows } = await query(
     `SELECT p.id FROM purchase_drafts p JOIN employees me ON me.id=$2
-     LEFT JOIN employees r ON r.id=p.requester_id AND r.department=p.department
-     WHERE p.id=ANY($1::uuid[]) AND (me.department=p.department OR r.manager_employee_id=me.id
+     LEFT JOIN employees r ON r.id=p.requester_id AND r.department=(${DEPARTMENT})
+     WHERE p.id=ANY($1::uuid[]) AND (me.department=(${DEPARTMENT}) OR r.manager_employee_id=me.id
        OR EXISTS(SELECT FROM departments d LEFT JOIN teams t ON t.department_id=d.id
-         WHERE d.name=p.department AND me.id IN (d.manager_employee_id,t.lead_employee_id)))`, [ids, employeeId]);
+         WHERE d.name=(${DEPARTMENT}) AND me.id IN (d.manager_employee_id,t.lead_employee_id)))`, [ids, employeeId]);
   return new Set(rows.map((r) => r.id));
 }
 
@@ -124,6 +153,9 @@ async function addToApprovals(requests, user, employeeId) {
     const { rows } = await query('SELECT approval_id,quotes FROM purchase_drafts WHERE approval_id=ANY($1::uuid[])',[legacy.map(a=>a.id)]);
     for (const a of legacy) a.payload.offers = rows.find(p=>p.approval_id===a.id)?.quotes;
   }
+  // Hide budget figures in review while tracking is off. Historical reporting
+  // and settlement still use the policy recorded on each submission.
+  if ((await policy()).mode === 'off') return requests;
   const all = await require('./renewalAccess').readsAllBudgets(user);
   const asked = all ? purchases : purchases.filter(mine);
   const own = all || !asked.length ? null : await ofOwnDepartment(asked.map((a) => a.payload.purchaseId), employeeId);
@@ -144,4 +176,4 @@ async function addToApprovals(requests, user, employeeId) {
 const lock = (client, department) =>
   client.query("SELECT pg_advisory_xact_lock(hashtext('purchase:budget'),hashtext($1))", [department || '']);
 
-module.exports = { totals, forItem, forPurchases, addToApprovals, lock, STATE, YEAR };
+module.exports = { policy, setPolicy, charge, DEPARTMENT, totals, forItem, forPurchases, addToApprovals, lock, STATE, YEAR };

@@ -168,7 +168,8 @@ async function purchaseOrders(el, host, params) {
       };
     }
     function item(p) {
-      const editable = !p.approvalId || ['cancelled', 'rejected'].includes(p.approvalStatus);
+      const rejected = p.approvalStatus === 'rejected';
+      const editable = !p.approvalId || p.approvalStatus === 'cancelled' || rejected;
       const state=stateOf(p);
       const sorted = p.quotes
         .map((q, i) => ({ ...q, i }))
@@ -179,11 +180,15 @@ async function purchaseOrders(el, host, params) {
       const unit = p.receivedAt && !p.consumableId && p.selected != null && p.receipts.some((x) => x.tag);
       return `<details class="dv-sec" data-po="${esc(p.id)}" ${focusIds.includes(p.id)?'open':''}><summary>${esc(p.item)} × ${p.quantity} · ${esc(t(state))}${
         closing.length ? ` <span class="pill pill-amber">${esc(t('old.title'))} · ${closing.length}</span>` : ''}</summary>
-        ${progress(p.receivedAt?5:p.orderedAt?4:p.approvalStatus==='approved'?3:editable?1:2)}
+        ${rejected ? `<section class="po-rejection">
+          <strong><span class="ms" aria-hidden="true">cancel</span>${esc(t('mtk.apRejected'))}</strong>
+          <span>${esc([p.decidedBy,p.decidedAt && fmtDateTime(p.decidedAt)].filter(Boolean).join(' · '))}</span>
+          ${p.decisionNote ? `<div><b>${esc(t('v120.rejection.reason'))}</b><div>${esc(p.decisionNote)}</div></div>` : ''}
+        </section>` : progress(p.receivedAt?5:p.orderedAt?4:p.approvalStatus==='approved'?3:editable?1:2)}
+        ${purchaseDescription(p.requestDescription)}
         ${p.approvalStatus==='pending' ? `<p class="po-hint">${esc(t('ch.status.pending_approval'))} · ${esc(p.approverName || '—')}</p>` : ''}
-        ${editable && sorted.length > 1 ? `<p class="po-hint">${esc(t('po.managerChoice'))}</p>` : ''}
+        ${!rejected && editable && sorted.length > 1 ? `<p class="po-hint">${esc(t('po.managerChoice'))}</p>` : ''}
         ${p.missingLogin ? `<p class="notice notice-amber">${esc(t('po.noLogin'))}</p>` : ''}
-        ${p.approvalStatus==='rejected' && p.decisionNote ? `<p class="po-hint">${esc(p.decisionNote)}</p>` : ''}
         <p class="cell-sub">${esc([p.department, old && t('po.forOld').replace('{n}', old)].filter(Boolean).join(' · '))}</p>
         <p class="cell-sub">${esc(['PO-' + p.id.slice(0, 8), p.requester, p.invoiceRef, p.warrantyEnd && fmtDate(p.warrantyEnd),
           p.expectedDelivery && `${t('v120.delivery')} · ${fmtDate(p.expectedDelivery)}`].filter(Boolean).join(' · '))}</p>
@@ -199,10 +204,10 @@ async function purchaseOrders(el, host, params) {
                 ${title}<span class="ms" aria-hidden="true">edit</span><span>${esc(t('common.edit'))}</span></button>`
             : title}${offerFile(q)}</div>`;
         }).join('')}
-        ${p.receivedAt ? '' : `<div data-balance aria-live="polite">${purchaseBalance(p.balances[chosen])}</div>`}
+        ${rejected || p.receivedAt ? '' : `<div data-balance aria-live="polite">${purchaseBalance(p.balances[chosen])}</div>`}
         <div class="ws-task">
          ${p.missingNotice && !p.missingLogin ? button('notify','notify') : ''}
-         ${editable && sorted.length ? `<button class="btn btn-primary" type="button" data-action="submit">${esc(t('lc.approval'))}</button>` : ''}
+         ${editable && sorted.length ? `<button class="btn btn-primary" type="button" data-action="submit">${esc(t(rejected?'vf.resend':'lc.approval'))}</button>` : ''}
          ${editable ? button('quote', 'add') + button('cancel', 'cancel') : ''}
          ${p.approvalStatus === 'approved' && !p.orderedAt ? button('order', 'order')+`<button class="btn btn-outline btn-sm" data-action="revise">${t('v120.revise.and.request.approval.again')}</button>` : ''}
          ${p.orderedAt && !p.receivedAt ? button('receive', 'receive') : ''}
@@ -297,7 +302,7 @@ async function purchaseOrders(el, host, params) {
       const quoteIndex = action === 'editQuote' ? Number(b.dataset.index) : undefined;
       const editing = current?.quotes[quoteIndex];
       let fileInput;
-      let previewBox, previewVersion=0, ready=false, person=null, moved=false;
+      let policy, previewBox, previewVersion=0, ready=false, person=null, moved=false;
       async function preview(chosen) {
         person=chosen;
         const version=++previewVersion;
@@ -305,13 +310,14 @@ async function purchaseOrders(el, host, params) {
         const submit=previewBox.closest('.modal').querySelector('[form=modal-form]');
         submit.disabled=true;
         previewBox.textContent=person?t('common.loading'):
-          current.deviceDepartment?t('po.requesterFrom').replace('{name}',()=>current.department):'';
+          current.deviceDepartment?t('hr.department')+' · '+current.department:'';
         if(!person)return;
         try {
           const result=await api(url,{method:'POST',body:{action:'preview',id,quoteCount,quoteVersions,requester:person.id}});
           if(version!==previewVersion)return;
+          policy=result.policy;
           previewBox.innerHTML=`<span>${esc(t('hr.reviewer')+' · '+result.steps.map(step=>step.join(', ')).join(' → '))}</span>
-            ${current.deviceDepartment ? `<span>${esc(t('po.deptFixed').replace('{name}', () => result.department))}</span>` : ''}
+            ${result.budgetDepartment ? `<span>${esc(t('po.limit'))} · ${esc(result.budgetDepartment)}</span>` : ''}
             ${result.missingLogin ? `<p class="notice notice-amber">${esc(t('po.noLogin'))}</p>` : ''}
             ${purchaseBalance(result.balance)}`;
           ready=!result.missingLogin;
@@ -332,14 +338,16 @@ async function purchaseOrders(el, host, params) {
         { name:'description', label:'tk.description', type:'textarea', full:true, value:editing?.description || '' },
         { type:'html',full:true,html:`<label>${esc(t('tk.attach'))}<input data-offer-upload type="file" accept="application/pdf,image/png,image/jpeg,image/webp"></label><small>${esc(t('tk.attachHint'))}</small>` }
       ];
+      const description = { name:'requestDescription', type:'textarea', full:true, label:'po.description', value:current?.requestDescription || '' };
       const forms = {
-        create: [{ ...field('item'), placeholder:t('cat.findPh') }, { ...field('quantity', 'number'), value: 1 }],
+        create: [{ ...field('item'), placeholder:t('cat.findPh') }, { ...field('quantity', 'number'), value: 1 }, description],
         revise: [{type:'html',full:true,html:esc(t('v120.cancel.approval.and.reopen.the.purchase'))}],
         quote: [field('vendor'), field('total', 'number'), rates(), ...offerFields],
         editQuote: offerFields,
         submit: [
           { name: 'requester', type: 'employeeSearch', full: true, label: t('tk.requester'), required: true, onChange:preview,
             ...(action === 'submit' ? requesterSource(current) : {}) },
+          description,
           {type:'html',full:true,html:'<div data-po-preview role="status"></div>'},
         ],
         receive: action!=='receive'?[]:[
@@ -376,7 +384,7 @@ async function purchaseOrders(el, host, params) {
       let saved;
       formModal({
         title:editing ? t('common.edit')+' · '+editing.vendor : b.textContent.replace(/^add\s*/,''), wide:true, fields,
-        submitLabel:editing?'common.save':action==='create'?'po.create':action==='submit'?'lc.approval':action==='revise'?'common.confirm':b.textContent,
+        submitLabel:editing?'common.save':action==='create'?'po.create':action==='submit'?(current.approvalStatus==='rejected'?'vf.resend':'lc.approval'):action==='revise'?'common.confirm':b.textContent,
         onClose(){
           if(saved && o.isConnected && el.dataset.navGen===generation) {
             toast(t('common.saved'),'success');
@@ -407,6 +415,7 @@ async function purchaseOrders(el, host, params) {
             f.elements.units.max=current.quantity-current.receivedQuantity;
           }
           fileInput = f.querySelector('[data-offer-upload]');
+          if (f.elements.requestDescription) f.elements.requestDescription.maxLength = 2000;
           if (fileInput) f.elements.description.maxLength = 2000;
           if (editing) f.querySelectorAll('[data-offer-file]').forEach(btn => btn.onclick = () =>
             viewAuthed('/api/dashboard/purchases/'+encodeURIComponent(id)+'/documents/'+encodeURIComponent(btn.dataset.offerFile)+'/download'));
@@ -428,6 +437,7 @@ async function purchaseOrders(el, host, params) {
           }
           try {
             saved=await api(url,{method:'POST',body:{...d,id,quoteCount,quoteVersions,attachment,action,requestId,
+              ...(action === 'submit' ? {policy,requestDescription:d.requestDescription ?? ''} : {}),
               ...(editing ? {quoteIndex,version:editing.version ?? 0,description:d.description ?? ''} : {}),
               approvalId:current?.approvalId,...(hardware?readReceipt():{}),...readOld()}});
           }catch(err){
@@ -445,7 +455,7 @@ async function purchaseOrders(el, host, params) {
 }
 
 /** Budget and sharing forms. Sharing is for the Owner and an unrestricted Admin, as before. */
-async function setupPlan(host, year, reload, used) {
+async function setupPlan(host, year, reload, used, policy) {
   const path = '/assets/renewals/access';
   try {
     const shares = Auth.can('manageRenewals');
@@ -467,8 +477,39 @@ async function setupPlan(host, year, reload, used) {
     ${picker}<button class="btn btn-primary" ${managers.length ? '' : 'disabled'}>${t('lc.share')}</button></form>
     ${!managers.length ? t('lc.empty') : ''}
     ${grants.map((g, i) => `<div><span><strong>${esc(g.full_name)} · ${esc(g.name)}</strong><br>${esc(g.email)}</span><button class="btn btn-outline" data-remove="${i}">${t('common.remove')}</button></div>`).join('')}</details>` : ''}`;
+    if (policy && shares) {
+      const modes = {off:'ops.action.off',department:'po.byDepartment',central:'po.central'};
+      host.insertAdjacentHTML('afterbegin', `<section class="card card-pad po-policy">
+        <strong>${esc(t('po.tracking'))}</strong>
+        <p class="cell-sub">${esc(t('po.policyHint'))}</p>
+        <form><label>${esc(t('po.tracking'))}<select class="input" name="mode">
+          ${Object.entries(modes).map(([key,label])=>`<option value="${key}" ${policy.mode===key?'selected':''}>${esc(t(label))}</option>`).join('')}
+        </select></label>${picker}<button class="btn btn-primary">${esc(t('common.save'))}</button></form>
+      </section>`);
+      const form = host.querySelector('.po-policy form');
+      const {mode,department} = form.elements;
+      const submit = form.querySelector('button');
+      department.value = departments.find(d => d.name === policy.department)?.id || '';
+      function sync() {
+        department.disabled = mode.value !== 'central';
+        department.closest('label').hidden = department.disabled;
+        submit.disabled = mode.value === policy.mode && (department.disabled || departments.find(d => d.id === department.value)?.name === policy.department);
+      }
+      sync();
+      form.onchange = sync;
+      form.onsubmit = async e => {
+        e.preventDefault();
+        submit.disabled=true;
+        try {
+          await api('/dashboard/budgets/policy',{method:'PUT',body:{mode:mode.value,
+            department:mode.value==='central' ? departments.find(d=>d.id===department.value)?.name : null}});
+          toast(t('common.saved'),'success');
+          reload();
+        } catch(err) { toast(err.message,'error'); sync(); }
+      };
+    }
     const reread = async () => {
-      await setupPlan(host, year, reload, used);
+      await setupPlan(host, year, reload, used, policy);
       host.querySelector('details:last-child').open = true;
     };
     async function save(button, body, plan = false) {
@@ -552,7 +593,7 @@ async function purchaseBudgets(host, year = new Date().getFullYear()) {
     return;
   }
   if (!grid.isConnected) return;
-  if (report.canEdit) setupPlan(host.querySelector('.renew-tools'), year, reload, report.rows.map((x) => x.department));
+  if (report.canEdit) setupPlan(host.querySelector('.renew-tools'), year, reload, report.rows.map((x) => x.department), report.policy);
   const line = (p, currency) => `<li><strong>${esc(p.po)}${p.asset ? ' · ' + esc(p.asset) : ''}</strong><br>${esc(p.item)} × ${p.quantity}${
     currency ? `<br>${esc(t('po.received'))} ${p.received}/${p.quantity} · ${esc(fmtMoney(p.total, currency))} · ${esc(p.ordered ? fmtDate(p.ordered) : t('lc.approvedOpen'))}` : ''}</li>`;
   const card = (x) => {

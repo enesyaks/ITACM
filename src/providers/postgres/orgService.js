@@ -95,7 +95,8 @@ async function removeDepartmentTx(run, name, { reassignTo } = {}) {
 
   if (destId) await movePurchases(run, clean, target, deptId);
   else if ((await run(`SELECT 1 FROM purchase_budgets WHERE department = $1 UNION ALL
-      SELECT 1 FROM purchase_drafts WHERE department = $1 AND received_at IS NULL AND cancelled_at IS NULL LIMIT 1`, [clean])).rowCount) {
+      SELECT 1 FROM purchase_budget_policy WHERE department=$1 UNION ALL
+      SELECT 1 FROM purchase_drafts WHERE (department = $1 OR budget_department=$1) AND received_at IS NULL AND cancelled_at IS NULL LIMIT 1`, [clean])).rowCount) {
     throw HttpError.badRequest(`"${clean}" has a budget or an open purchase. Choose a department to move them to.`, { code: 'department_has_purchases', value: clean });
   }
   await run('DELETE FROM departments WHERE id = $1', [deptId]);
@@ -118,6 +119,8 @@ async function movePurchases(run, from, to, fromId) {
        ON CONFLICT (department, fiscal_year, currency) DO UPDATE SET amount = purchase_budgets.amount + EXCLUDED.amount`,
       [to, b.fiscal_year, b.currency, b.amount]);
   }
+  await run('UPDATE purchase_budget_policy SET department=$2 WHERE department=$1',[from,to]);
+  await run('UPDATE purchase_drafts SET budget_department=$2 WHERE budget_department=$1',[from,to]);
   const { rowCount: purchases } = await run('UPDATE purchase_drafts SET department = $2 WHERE department = $1', [from, to]);
   const { rows: [{ rules }] } = await run(
     "SELECT count(*)::int AS rules FROM center_policy, jsonb_array_elements(rules) x WHERE id = 1 AND x->>'department' = $1", [from]);

@@ -9,6 +9,10 @@ const renewals = require('./purchaseRenewals');
 function requireValue(ok, msg = 'Invalid purchase details') {
   if (!ok) throw HttpError.badRequest(msg);
 }
+function requestDescription(value = '') {
+  requireValue(typeof value === 'string' && value.length <= 2000);
+  return value.trim();
+}
 function amount(value) {
   const n = Number(value);
   requireValue(Number.isFinite(n) && n > 0 && n < 1e12 && /^\d+(\.\d{1,2})?$/.test(String(value)));
@@ -50,13 +54,18 @@ async function list(user) {
       a.status='pending' AND NOT EXISTS(SELECT 1 FROM employees e2 JOIN users u ON lower(e2.email)=lower(u.email)
         JOIN notifications n ON n.user_id=u.id WHERE e2.id=a.approver_employee_id AND u.status='Active'
           AND n.type='approval_request' AND n.link='#/approvals?open='||a.id::text) AS missing_notice,
-      a.status AS approval_status,a.approver_name,a.decision_note,e.full_name AS requester
+      a.status AS approval_status,a.approver_name,a.decision_note,a.decided_by,a.decided_at,e.full_name AS requester
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id LEFT JOIN employees e ON e.id=p.requester_id
     WHERE p.cancelled_at IS NULL ORDER BY p.received_at NULLS FIRST,p.created_at DESC`);
   const shown = renewals.reader(user);
   for (const p of rows) p.renewals = await renewals.redact(p.renewals, shown);
   const totals = await balance.totals();
-  const items = rows.map(({ state, ...p }) => ({ ...p, ...balance.forItem(totals, { ...p, year: p.budget_year, state }) }));
+  const setting = await balance.policy();
+  const items = rows.map(({ state, ...p }) => {
+    const draft = !p.approval_id || ['rejected','cancelled'].includes(p.approval_status);
+    const department = draft ? balance.charge(setting,p.department) : balance.charge({mode:p.budget_mode,department:p.budget_department},p.department);
+    return { ...p, ...balance.forItem(totals, { ...p, department, year:p.budget_year, state }) };
+  });
   // Older clients read `amount`, `committed` and `approvedUnordered`, as text.
   const budgets = totals.filter((b) => b.budget !== null).map(({ budget, year, ordered, approved, ...b }) => ({
     ...b, fiscalYear: year, amount: budget.toFixed(2), ordered, approved,
@@ -72,7 +81,7 @@ async function prepareSubmission(input, actor) {
   requireValue(/^\d+$/.test(String(input.index ?? 0)) && Number.isInteger(index) && isUuid(input.requester));
   const {
     rows: [p],
-  } = await query('SELECT item,quantity,quotes,department,device_department FROM purchase_drafts WHERE id=$1', [id]);
+  } = await query('SELECT item,quantity,quotes,department,device_department,request_description FROM purchase_drafts WHERE id=$1', [id]);
   requireValue(p?.quotes[index]);
   const {
     rows: [emp],
@@ -87,32 +96,36 @@ async function prepareSubmission(input, actor) {
   }
   const q = p.quotes[index];
   const department = payingDepartment(p, emp);
+  const policy = await balance.policy();
+  const budgetDepartment = balance.charge(policy,department);
+  if (input.policy && (input.policy.mode !== policy.mode || input.policy.department !== policy.department)) throw rerouted();
   const levels = multiple ? ['manager'] : await approvalLevels(query, q, department);
   const preview=await approvals.previewChain(emp.id,levels);
   requireValue(preview.length===levels.length&&preview.every(s=>s.approvers.length),'The manager or a required approver is unavailable');
   if (input.action === 'preview') {
     requireValue((await approvals.getConfig()).enabled, 'Enable approvals and assign an active manager first');
-    const rows = await balance.totals({ departments: [department] });
+    const rows = budgetDepartment ? await balance.totals({ departments: [budgetDepartment] }) : [];
     const { rows: [now] } = await query('SELECT extract(year FROM now())::int AS year');
     const manager = await approvals.resolveLevel(emp.id, 'manager');
     const login = await query(`SELECT 1 FROM employees e JOIN users u ON lower(u.email)=lower(e.email)
       WHERE e.id=$1 AND u.status='Active' LIMIT 1`,[manager?.id]);
-    return { department, missingLogin: !login.rowCount, steps: preview.map(step => step.approvers),
-      ...balance.forItem(rows, { department, year: now.year, quotes: p.quotes, selected: multiple ? null : 0 }) };
+    return { department, policy, budgetDepartment, missingLogin: !login.rowCount, steps: preview.map(step => step.approvers),
+      ...balance.forItem(rows, { department:budgetDepartment, year: now.year, quotes: p.quotes, selected: multiple ? null : 0 }) };
   }
+  const description = requestDescription(input.requestDescription ?? p.request_description);
   const plan = await approvals.createRequest({
     type: 'purchase_request',
     requesterEmployeeId: emp.id,
     requesterName: emp.full_name,
     levels,
     resourceRef: 'PO-' + id.slice(0, 8),
-    payload: { purchaseId: id, buyerId:actor?.uid, offers:p.quotes,
+    payload: { purchaseId: id, buyerId:actor?.uid, offers:p.quotes, requestDescription:description,
       ...(multiple ? {} : { amount:q.total }), snapshot:{item:p.item,quantity:p.quantity,...(multiple ? {} : q)} },
     summary: multiple ? `${p.quantity} × ${p.item}` : `${p.quantity} × ${p.item} · ${q.vendor} · ${q.total} ${q.currency}`,
     prepare: true,
   });
   requireValue(plan.insert, 'Enable approvals and assign an active manager first');
-  return { plan, index: multiple ? null : 0, emp, department, levels, quote: q, original:p };
+  return { plan, policy, description, index: multiple ? null : 0, emp, department, levels, quote: q, original:p };
 }
 
 // A department can be merged away while a budget or purchase is being written to
@@ -133,13 +146,18 @@ async function change(input, actor) {
         +input.quantity > 0 &&
         +input.quantity <= 1000000
     );
+    const description = requestDescription(input.requestDescription);
     if (input.renewalAssetId != null) {
       requireValue(actor && require('./renewalAccess').manages(actor) && isUuid(input.renewalAssetId) && +input.quantity===1);
-      return withDepartments(c => renewals.openSingle(c,item,input.renewalAssetId));
+      return withDepartments(async c => {
+        const draft = await renewals.openSingle(c,item,input.renewalAssetId);
+        if (description) await c.query('UPDATE purchase_drafts SET request_description=$2 WHERE id=$1',[draft.id,description]);
+        return draft;
+      });
     }
-    const { rows } = await query('INSERT INTO purchase_drafts(item,quantity) VALUES($1,$2) RETURNING id', [
+    const { rows } = await query('INSERT INTO purchase_drafts(item,quantity,request_description) VALUES($1,$2,$3) RETURNING id', [
       item,
-      input.quantity,
+      input.quantity, description,
     ]);
     return rows[0];
   }
@@ -203,7 +221,7 @@ async function change(input, actor) {
       requireValue(!p.ordered_at && p.status==='approved' && p.approval_id===input.approvalId);
       await c.query(`UPDATE approval_requests SET status='cancelled',history=history||$2::jsonb
         WHERE id=$1 AND status='approved'`,[p.approval_id,JSON.stringify([{decision:'cancelled',at:new Date(),note:'Purchase returned for revision'}])]);
-      await c.query('UPDATE purchase_drafts SET selected=NULL,approval_id=NULL WHERE id=$1',[id]);
+      await c.query('UPDATE purchase_drafts SET selected=NULL,approval_id=NULL,budget_mode=DEFAULT,budget_department=NULL WHERE id=$1',[id]);
     } else if (action === 'cancel') {
       requireValue(draft);
       await c.query('UPDATE purchase_drafts SET cancelled_at=now() WHERE id=$1', [id]);
@@ -246,6 +264,8 @@ async function change(input, actor) {
         || p.item !== prepared.original.item || p.quantity !== prepared.original.quantity
         || JSON.stringify(p.quotes) !== JSON.stringify(prepared.original.quotes)
         || (index !== null && (await approvalLevels(run, quote, department)).join() !== levels.join())) throw rerouted();
+      const current = await balance.policy(run,true);
+      if (current.mode !== prepared.policy.mode || current.department !== prepared.policy.department) throw rerouted();
       request = await plan.insert(run);
       // The account can be disabled after the preview. Roll back the draft
       // submission rather than leaving an interactive request without an inbox.
@@ -253,15 +273,15 @@ async function change(input, actor) {
         WHERE e.id=$1 AND u.status='Active' LIMIT 1`,[request.approverEmployeeId])).rowCount) throw rerouted();
       await c.query(
         `UPDATE purchase_drafts SET selected=$2,approval_id=$3,requester_id=$4,
-          department=$5 WHERE id=$1`,
-        [id, index, request.id, emp.id, department]
+          department=$5,budget_mode=$6,budget_department=$7,request_description=$8 WHERE id=$1`,
+        [id, index, request.id, emp.id, department, current.mode, current.department, prepared.description]
       );
     } else if (action === 'order') {
       requireValue(p.status === 'approved' && !p.ordered_at, 'Manager approval is required');
       if (input.approvalId) requireValue(input.approvalId===p.approval_id, 'Purchase changed. Revise and request approval again.');
       const s=p.payload?.snapshot, q=p.quotes[p.selected];
       if(s)requireValue(s.item===p.item&&s.quantity===p.quantity&&s.vendor===q?.vendor&&s.total===q.total&&s.currency===q.currency,'Purchase changed. Revise and request approval again.');
-      await balance.lock(c,p.department);
+      if (p.budget_mode !== 'off') await balance.lock(c,p.budget_department || p.department);
       if(input.expected)requireValue(require('./itCalendar').validDate(input.expected));
       await c.query('UPDATE purchase_drafts SET ordered_at=now(),expected_delivery=$2 WHERE id=$1', [id,input.expected||null]);
     } else if (action === 'receive') {

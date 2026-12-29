@@ -98,9 +98,11 @@ test('offer comparison preserves vendor indices, prices, descriptions and files'
   offers[1].description = '<notes>';
   offers[1].document = {id:'doc',filename:'price.pdf'};
   offers[1].extraDocuments = [{id:'terms',filename:'terms.pdf'}];
-  const request = {currentLevel:0,payload:{offers,snapshot:{quantity:2}}};
+  const request = {currentLevel:0,payload:{offers,snapshot:{quantity:2},requestDescription:'General <info>'}};
   const table = ctx.offerComparison(request, 'detail');
   assert.equal((table.match(/name="previewOffer"/g)||[]).length,4);
+  assert.match(table,/General &#60;info&#62;[\s\S]*<table/);
+  assert.doesNotMatch(table,/Remaining budget|After this order/);
   assert.match(table,/60 TRY/);
   assert.match(table,/&#60;notes&#62;/);
   assert.match(table,/price\.pdf.*?terms\.pdf/s);

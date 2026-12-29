@@ -16,13 +16,13 @@ async function report(user, year, allowed) {
   const tags = `(SELECT string_agg(a.asset_tag,', ' ORDER BY a.asset_tag) FROM purchase_renewals r
     JOIN assets a ON a.id=r.asset_id WHERE r.draft_id=p.id)`;
   const { rows: items } = await query(
-    `SELECT p.department,p.quotes->p.selected->>'currency' AS currency,'PO-'||left(p.id::text,8) AS po,
+    `SELECT ${balance.DEPARTMENT} AS department,p.quotes->p.selected->>'currency' AS currency,'PO-'||left(p.id::text,8) AS po,
       ${tags} AS asset,p.item,p.quantity,p.received_quantity AS received,
       (p.quotes->p.selected->>'total')::float AS total,to_json(p.ordered_at)#>>'{}' AS ordered,to_json(p.received_at)#>>'{}' AS completed,
       CASE WHEN p.ordered_at IS NULL THEN 0
         ELSE round((p.quotes->p.selected->>'total')::numeric*p.received_quantity/p.quantity,2) END::float AS actual
     FROM purchase_drafts p LEFT JOIN approval_requests a ON a.id=p.approval_id
-    WHERE p.cancelled_at IS NULL AND p.selected IS NOT NULL AND ${balance.STATE} IN ('ordered','approved')
+    WHERE p.cancelled_at IS NULL AND p.selected IS NOT NULL AND p.budget_mode <> 'off' AND ${balance.STATE} IN ('ordered','approved')
       AND ${balance.YEAR}=$1 ORDER BY p.item,p.id`,
     [year],
   );

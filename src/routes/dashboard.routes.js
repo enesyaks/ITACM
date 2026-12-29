@@ -124,10 +124,16 @@ router.get('/purchases/:id/documents/:docId/download', ...purchaseAccess, asyncH
 // Budgets sit with purchasing. An unrestricted Admin may set them without buying,
 // and a manager with a shared department reads that one, so both are checked inside.
 const budgetAccess = require('../providers/postgres/renewalAccess');
+router.put('/budgets/policy', authenticate, asyncHandler(async (req,res) => {
+  const balance = require('../providers/postgres/purchaseBalance');
+  res.json({success:true,data:await balance.setPolicy(req.user,req.body || {})});
+}));
 router.get('/budgets', authenticate, asyncHandler(async (req, res) => {
   const { report } = require('../providers/postgres/renewalReport');
   res.set('Cache-Control', 'private, no-store');
-  res.json({ success: true, data: await report(req.user, Number(req.query.year), await budgetAccess.budgetScope(req.user)) });
+  const data = await report(req.user, Number(req.query.year), await budgetAccess.budgetScope(req.user));
+  if (budgetAccess.manages(req.user)) data.policy = await require('../providers/postgres/purchaseBalance').policy();
+  res.json({ success:true, data });
 }));
 router.post('/budgets', authenticate, asyncHandler(async (req, res) => {
   if (!(await budgetAccess.writesBudgets(req.user))) throw HttpError.forbidden('Budget access required');

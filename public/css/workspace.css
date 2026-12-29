@@ -714,3 +714,14 @@
 .po-edit-offer > span:not(:first-child) { color:var(--primary) }
 .po-edit-offer:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--primary) 9%,transparent) }
 .po-description { display:block; white-space:pre-wrap; overflow-wrap:anywhere; margin-block-start:4px }
+
+.po-request-note,.po-rejection { margin:14px 0; padding:14px 16px; border-radius:12px; line-height:1.5; background:var(--surface-low); overflow-wrap:anywhere }
+.po-request-note > div,.po-rejection > div > div { margin-top:5px; white-space:pre-wrap }
+.po-rejection { border-inline-start:4px solid var(--rose-700); background:color-mix(in srgb,var(--rose-700) 7%,var(--surface)) }
+.po-rejection > strong { display:inline-flex; align-items:center; gap:6px; vertical-align:middle }
+.po-rejection > span { margin-inline-start:12px; font-size:13px; color:var(--on-surface-variant) }
+.po-rejection > div { margin-top:10px }
+.po-rejection b,.po-request-note strong { font-size:13px; color:var(--on-surface-variant) }
+.renew-tools .po-policy { grid-column:1/-1 }
+.renew-tools .po-policy label[hidden] { display:none }
+.po-policy p { margin:6px 0 0; line-height:1.5 }

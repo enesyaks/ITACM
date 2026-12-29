@@ -199,7 +199,7 @@ async function addToPurchase(devices, refresh) {
       { name: 'item', label: t('po.newItem'), placeholder: t('cat.findPh'), required: true, nonBlank: true, full: true },
       { type: 'html', full: true, html: `
         ${[...groups].filter(([name]) => name).map(([name, list]) => `<div class="renew-group"><strong>${esc(name)} · ${list.length}</strong>${tags(list)}</div>`).join('')}
-        ${homeless.length ? `<fieldset class="renew-ask"><legend>${esc(t('po.askDept'))}</legend>
+        ${homeless.length ? `<fieldset class="renew-ask"><legend>${esc(t('hr.department'))}</legend>
           ${homeless.length > 1 ? `<label><b>${esc(t('po.forAll'))}</b>${choose('data-all')}</label>` : ''}
           ${homeless.map((x) => `<label><span><span class="mono">${esc(x.assetTag)}</span> ${esc([x.brand, x.model].filter(Boolean).join(' '))}</span>${choose(`required data-asset="${esc(x.id)}"`)}</label>`).join('')}
         </fieldset>` : ''}
@@ -242,6 +242,9 @@ function offerFile(q) {
 function offerDescription(q) {
   return q.description ? `<span class="cell-sub po-description">${esc(q.description)}</span>` : '';
 }
+function purchaseDescription(text) {
+  return text ? `<div class="po-request-note"><strong>${esc(t('po.description'))}</strong><div>${esc(text)}</div></div>` : '';
+}
 function offerComparison(a, choose = false, selected) {
   const { offers, snapshot } = a.payload;
   const quantity = Number(snapshot?.quantity);
@@ -260,7 +263,7 @@ function offerComparison(a, choose = false, selected) {
     if (b.budget == null) return field === 'remaining' ? esc(t('po.noMatch')) : '';
     return `<span class="${b[field] < 0 ? 'po-short' : ''}">${esc(fmtMoney(b[field],b.currency))}</span>`;
   });
-  return `<section class="po-comparison">
+  return `${purchaseDescription(a.payload.requestDescription)}<section class="po-comparison">
     <strong>${esc(label)}</strong>
     <div class="po-scroll" tabindex="0" role="region" aria-label="${esc(label)}">
       <table style="--offers:${offers.length}">
