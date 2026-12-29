@@ -40,6 +40,24 @@ test('license assignment is direct unless IT opts into approval', db.skipReason 
   const blocked = await db.makeLicense();
   assert.equal((await assign(blocked,'true')).status,400);
   assert.equal((await assign(blocked,true,manager.emp.id)).status,409);
+  for (const role of ['HR', 'Portal', 'Admin']) {
+    const approver = await app.login(role);
+    const employee = await app.login('Portal', { managerId: approver.emp.id });
+    const result = await assign(await db.makeLicense(), true, employee.emp.id);
+    assert.equal(result.status, 202);
+    const { id, summary } = result.body.data.request;
+    // In-app delivery happens after the assignment transaction commits.
+    let notice;
+    for (let attempt = 0; attempt < 50 && !notice; attempt++) {
+      const feed = await call(approver, 'GET', '/api/me/notifications');
+      notice = feed.body.data.items.find(n => n.type === 'approval_request' && n.title === summary);
+      if (!notice) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(notice?.link, '#/approvals?open=' + id, role);
+    const route = role === 'Admin' ? '/api/approvals/pending' : '/api/me/approvals/pending';
+    assert.ok((await call(approver, 'GET', route)).body.data.some(a => a.id === id));
+    assert.ok(!(await call(holder, 'GET', '/api/me/approvals/pending')).body.data.some(a => a.id === id));
+  }
   await configure(false);
   assert.equal((await assign(blocked,true)).status,409);
   assert.equal(await used(blocked),0);

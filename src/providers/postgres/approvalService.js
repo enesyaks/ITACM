@@ -808,8 +808,9 @@ async function notify(request) {
           type: 'approval_request',
           title: request.summary || 'Approval needed',
           body: `${request.requesterName || 'A requester'} needs your approval.`,
-          link: '#/approvals',
-          linkPortal: '#/my-tickets',
+          // Keep the ID across role changes. The router carries this same
+          // deep link to the personal approval dialog for HR and Portal.
+          link: '#/approvals?open=' + encodeURIComponent(request.id),
         });
       }
     }

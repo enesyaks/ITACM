@@ -114,6 +114,8 @@ function selfServiceTarget(rawHash, params) {
   if (rawHash === '#/approvals' && params && params.open) {
     return `#/my-tickets?approval=${encodeURIComponent(params.open)}`;
   }
+  // Older approval notifications did not identify the request.
+  if (rawHash === '#/approvals') return '#/my-tickets';
   if (rawHash === '#/tickets' && params && params.open) {
     return `#/my-tickets?open=${encodeURIComponent(params.open)}`;
   }

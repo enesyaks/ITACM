@@ -139,7 +139,7 @@ Views.myTickets = async function (el, params) {
       wide: true,
       body: `
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
-          ${apPill('pending')}${a.resourceRef ? ` <span class="pill pill-slate"><span class="mono">${esc(a.resourceRef)}</span></span>` : ''} ${step}
+          ${apPill('pending')}${a.type === 'license_assign' ? `<span class="pill pill-slate">${esc(t('lic.pageTitle'))}</span>` : a.resourceRef ? ` <span class="pill pill-slate"><span class="mono">${esc(a.resourceRef)}</span></span>` : ''} ${step}
         </div>
         <div class="form-grid">
           ${field(t('tk.requester'), esc(a.requesterName || '—'))}
