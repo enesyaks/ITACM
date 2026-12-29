@@ -6848,6 +6848,9 @@ body.ai-open .ai-panel { opacity: 1; visibility: visible; transform: none; }
 .combo.has-value .combo-clear { display: inline-flex; }
 .combo-menu { margin-top: 4px; max-height: 240px; overflow-y: auto;
   border: 1px solid var(--outline-variant); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--shadow-card); }
+/* Keep short template lists fully visible inside the scrollable ticket form. */
+#tk-c-tpl-host .combo-menu { max-height: none; }
+#tk-c-tpl-host .combo-menu:has(.combo-item:nth-child(11)) { max-height: 480px; }
 .combo-item { display: flex; flex-direction: column; gap: 1px; width: 100%; text-align: left; padding: 8px 12px;
   border: 0; border-bottom: 1px solid var(--outline-variant); background: none; cursor: pointer; }
 .combo-item:last-child { border-bottom: 0; }

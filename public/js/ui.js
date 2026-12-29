@@ -892,6 +892,7 @@ function mountEmployeeSearchField(container, {
  * setSelected, clear }. onSelect(item|null) fires on every pick.
  */
 function mountCombobox(container, {
+  maxResults = 60,
   items = [], labelOf = (x) => String(x), subOf = () => '', idOf = (x) => x.id,
   value = null, placeholder = '', emptyText = null, onSelect = null, disabled = false,
 } = {}) {
@@ -922,7 +923,7 @@ function mountCombobox(container, {
   };
   const renderMenu = () => {
     const q = input.value.trim().toLowerCase();
-    filtered = items.filter((it) => !q || (labelOf(it) + ' ' + subOf(it)).toLowerCase().includes(q)).slice(0, 60);
+    filtered = items.filter((it) => !q || (labelOf(it) + ' ' + subOf(it)).toLowerCase().includes(q)).slice(0, maxResults);
     activeIdx = -1;
     if (!filtered.length) {
       menu.innerHTML = `<div class="combo-empty">${esc(emptyText || t('common.noResults') || 'No results')}</div>`;

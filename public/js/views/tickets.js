@@ -1941,7 +1941,7 @@ Views.tickets = async function (el, params = {}) {
         </div>
 
         <div class="tkc-grp tkc-class"><h4 class="full"><span class="ms">tune</span>${esc(t('desk.routing'))}</h4>
-          ${templates.length ? `<div class="form-field span2"><label>${esc(t('tk.template'))}</label>
+          ${templates.length ? `<div class="form-field span2"><label>${esc(t('tk.template'))} <span class="cell-sub">(${choices.length})</span></label>
             <div id="tk-c-tpl-host"></div></div>` : ''}
           <div class="form-field full" id="tk-c-type-wrap"><label>${esc(t('tk.type'))}</label>
             <select id="tk-c-type"><option value="incident">${esc(tkTypeLabel('incident'))}</option><option value="request">${esc(tkTypeLabel('request'))}</option></select></div>
@@ -2115,6 +2115,7 @@ Views.tickets = async function (el, params = {}) {
         if (tplHost) {
           tplPicker = mountCombobox(tplHost, {
             items: choices,
+            maxResults: choices.length,
             labelOf: (tp) => tp.name || '—',
             subOf: (tp) => {
               const chain = Array.isArray(tp.approvalLevels) && tp.approvalLevels.length
