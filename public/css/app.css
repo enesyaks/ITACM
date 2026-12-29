@@ -7056,8 +7056,8 @@ th.tk-sortable.active { color: var(--primary); }
 
 /* Yolculuk cizgisi. */
 .mtkd-rail { display: flex; flex-direction: column; }
-.mtkd-step { display: grid; grid-template-columns: 24px 1fr; gap: 12px; }
-.mtkd-rail { display: flex; flex-direction: column; align-items: center; }
+.mtkd-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; }
+.mtkd-step > .mtkd-rail { align-items: center; }
 .mtkd-dot {
   width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; flex: 0 0 auto;
   border: 2px solid var(--outline-variant); background: var(--surface);
@@ -7068,7 +7068,7 @@ th.tk-sortable.active { color: var(--primary); }
 .mtkd-step.is-done .mtkd-line { background: var(--emerald-600); }
 .mtkd-step.is-now .mtkd-dot { border-color: var(--amber-600); box-shadow: 0 0 0 3px var(--amber-100); }
 .mtkd-step.is-no .mtkd-dot { border-color: var(--rose-700); background: var(--rose-700); }
-.mtkd-sbody { display: flex; flex-direction: column; gap: 3px; padding-bottom: 16px; }
+.mtkd-sbody { overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 3px; padding-bottom: 16px; }
 .mtkd-step.is-last .mtkd-sbody { padding-bottom: 0; }
 .mtkd-stitle { font-weight: 600; font-size: 14px; }
 .mtkd-step.is-todo .mtkd-stitle { font-weight: 500; color: var(--on-surface-variant); }
