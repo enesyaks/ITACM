@@ -16,57 +16,62 @@ const express = require('express');
 const router = express.Router();
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ticketService, settingsService } = require('../services');
-const { renderCsatPage } = require('../utils/csatPage');
+const { renderCsatPage, language } = require('../utils/csatPage');
 
-async function chrome() {
-  try {
-    const s = await settingsService.getSettings();
-    return { lang: s.language || 'en', company: s.companyName || 'ITACM' };
-  } catch { return { lang: 'en', company: 'ITACM' }; }
+router.use((req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
+
+async function pageOptions(req, res) {
+  const settings = await settingsService.getSettings().catch(() => ({}));
+  const explicit = language(req.query.lang);
+  return {
+    lang: explicit || language(settings.language) || 'en',
+    followPreference: req.method === 'GET' && !explicit,
+    company: settings.companyName || 'ITACM',
+    nonce: res.locals.cspNonce, token: req.params.token, windowDays: ticketService.CSAT_WINDOW_DAYS,
+  };
 }
 
-const windowDays = ticketService.CSAT_WINDOW_DAYS;
+function score(value) {
+  return ['1','2','3','4','5'].includes(value) ? Number(value) : 0;
+}
 
-router.get('/:token', asyncHandler(async (req, res) => {
-  const { lang, company } = await chrome();
-  const picked = Math.round(Number(req.query.r));
-  let ticket = null;
-  try { ticket = await ticketService.getByCsatToken(req.params.token); } catch { /* rendered as gone */ }
-  // The service decides whether the link can be used at all — used already, out
-  // of time, or the ticket is not resolved. The page only renders the verdict.
-  res.status(ticket ? 200 : 404).type('html').send(renderCsatPage({
-    ticket, token: req.params.token, lang, company, nonce: res.locals.cspNonce, windowDays,
-    picked: picked >= 1 && picked <= 5 ? picked : 0,
-    error: ticket ? (ticket.state === 'ok' ? '' : ticket.state) : 'gone',
-  }));
-}));
-
-router.post('/:token', express.urlencoded({ extended: false, limit: '32kb' }), asyncHandler(async (req, res) => {
-  const { lang, company } = await chrome();
-  const body = req.body || {};
+// Read the stored state again after a refused submission. In particular a
+// second tab must see the first score, never the value from its own form.
+async function show(req, res, options, failure = null) {
+  let ticket;
   try {
-    const out = await ticketService.submitCsatByToken(req.params.token, {
-      rating: body.rating, comment: body.comment,
-    });
-    return res.type('html').send(renderCsatPage({
-      ticket: { number: out.number }, picked: out.rating, done: true, lang, company,
-      nonce: res.locals.cspNonce, windowDays,
-    }));
+    ticket = await ticketService.getByCsatToken(req.params.token);
   } catch (err) {
-    let ticket = null;
-    try { ticket = await ticketService.getByCsatToken(req.params.token); } catch { /* gone */ }
-    // Only a deliberate 4xx explains itself. Anything else — a database that is
-    // down, a bug — is shown as a plain refusal: this page is served to the
-    // public, and an internal message is a free look inside.
-    const shown = err && err.status && err.status < 500 ? err.message : 'Something went wrong. Please try the link again.';
-    // A spent or expired link gets its own page rather than the form with a red
-    // line under it: there is nothing left to submit, so offering the button
-    // again would only invite a second refusal.
-    const state = ticket && ticket.state !== 'ok' ? ticket.state : '';
-    return res.status(ticket ? (err.status || 400) : 404).type('html').send(renderCsatPage({
-      ticket, token: req.params.token, lang, company, nonce: res.locals.cspNonce, windowDays,
-      error: ticket ? (state || shown) : 'gone',
+    const gone = err.status === 404;
+    return res.status(gone ? 404 : 503).type('html').send(renderCsatPage({
+      ...options, error: gone ? 'gone' : 'unavailable',
     }));
+  }
+  const error = ticket.state === 'ok' ? failure?.error : ticket.state;
+  return res.status(failure?.status || 200).type('html').send(renderCsatPage({
+    ...options, ticket, error, done: ticket.state === 'rated' && req.query.sent === '1',
+    picked: ticket.state === 'rated' ? ticket.csatRating : score(failure ? req.body?.rating : req.query.r),
+    comment: failure && typeof req.body?.comment === 'string' ? req.body.comment.slice(0,4000) : '',
+  }));
+}
+
+router.get('/:token', asyncHandler(async (req, res) => show(req, res, await pageOptions(req, res))));
+
+router.post('/:token', express.urlencoded({ extended: false, limit: '64kb' }), asyncHandler(async (req, res) => {
+  const options = await pageOptions(req, res);
+  const rating = score(req.body?.rating);
+  if (!rating) return show(req, res, options, { status:400, error:'invalid' });
+  try {
+    await ticketService.submitCsatByToken(req.params.token, {
+      rating, comment: typeof req.body.comment === 'string' ? req.body.comment : '',
+    });
+    // Reloading the receipt must not replay the form.
+    return res.redirect(303, '/csat/' + encodeURIComponent(req.params.token) + '?lang=' + options.lang + '&sent=1');
+  } catch (err) {
+    return show(req, res, options, { status:err.status || 503, error:'retry' });
   }
 }));
 

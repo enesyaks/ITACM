@@ -2019,7 +2019,11 @@ async function submitMyCsat(id, body, user) {
     throw HttpError.badRequest('You can only rate a resolved ticket');
   }
   const comment = body && body.comment ? String(body.comment).trim().slice(0, 4000) : null;
-  await query('UPDATE tickets SET csat_rating = $1, csat_comment = $2, csat_at = now() WHERE id = $3', [rating, comment, id]);
+  // The portal and the email form compete for the same single response.
+  const result = await query(`UPDATE tickets SET csat_rating=$1, csat_comment=$2, csat_at=now()
+    WHERE id=$3 AND requester_employee_id=$4 AND status IN ('resolved','closed') AND csat_at IS NULL`,
+    [rating, comment, id, emp.id]);
+  if (!result.rowCount) throw HttpError.conflict('This rating is no longer available', { code: 'csat_rated' });
   return getMyTicket(id, user);
 }
 
@@ -2109,8 +2113,9 @@ async function submitCsatByToken(token, body = {}) {
   // first one to reach the row wins and the second finds nothing to update.
   const { rows } = await query(
     `UPDATE tickets SET csat_rating = $2, csat_comment = $3, csat_at = now()
-      WHERE csat_token = $1 AND csat_at IS NULL RETURNING id, number`,
-    [String(token).trim(), rating, comment]
+      WHERE csat_token = $1 AND csat_at IS NULL AND status IN ('resolved','closed')
+        AND resolved_at >= now() - $4 * interval '1 day' RETURNING id, number`,
+    [String(token).trim(), rating, comment, CSAT_WINDOW_DAYS]
   );
   if (!rows[0]) throw HttpError.badRequest('This ticket has already been rated', { code: 'csat_rated' });
   await query(

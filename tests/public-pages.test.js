@@ -58,7 +58,7 @@ test('a spent link shows the score and no way to change it', () => {
 test('an expired link points somewhere useful instead of nowhere', () => {
   const html = renderCsatPage({ ticket: TICKET, error: 'expired', lang: 'tr', windowDays: 30 });
   assert.match(html, /30 gün/);
-  assert.match(html, /maili yanıtlayın/, 'a dead end is not an acceptable last screen');
+  assert.match(html, /e-postayı yanıtlayın/, 'a dead end is not an acceptable last screen');
   assert.ok(!html.includes('<form'));
 });
 
@@ -71,4 +71,21 @@ test('a dead link says so without hinting at what exists', () => {
   const html = renderCsatPage({ ticket: null, error: 'gone', lang: 'tr' });
   assert.match(html, /geçerli değil/);
   assert.ok(!html.includes('<form'), 'nothing to submit');
+});
+
+test('rating form and receipt follow all supported locales, including Arabic direction', () => {
+  const labels = require('../src/utils/csatLabels.json');
+  assert.equal(Object.keys(labels).length, 12);
+  for (const [lang, words] of Object.entries(labels)) {
+    assert.deepEqual(Object.keys(words), Object.keys(labels.en));
+    assert.equal(words.stars.length, 5);
+    const form = renderCsatPage({ticket:TICKET, lang, token:'abc', picked:1});
+    assert.ok(form.includes(`lang="${lang}" dir="${lang==='ar'?'rtl':'ltr'}"`));
+    assert.ok(form.includes('/csat/abc?lang='+lang));
+    const rated = renderCsatPage({ticket:{...TICKET,csatRating:1}, picked:5, lang, error:'rated'});
+    assert.match(rated,/★☆☆☆☆/);
+    assert.doesNotMatch(rated, /<form|Toner degistirildi|https?:\/\/|undefined|\{[ndr]\}/);
+    assert.ok(rated.includes(words.saved));
+    assert.ok(rated.includes(words.once));
+  }
 });

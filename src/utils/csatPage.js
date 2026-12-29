@@ -1,239 +1,153 @@
 'use strict';
 
-/**
- * The page a requester lands on from the rating links in a resolution email.
- *
- * Self-contained for the same reason the mailbox-OAuth page is: whoever follows
- * this link has no session and may have no account at all — the whole point is
- * that people outside the app can answer — so none of public/css or the client
- * i18n is in play. Everything it needs travels inline.
- *
- * It asks for one more click than the link already carried, and that is
- * deliberate: mail providers follow links in messages to scan them, and a score
- * recorded by a scanner is worse than no score, because it is indistinguishable
- * from a real one. So the link chooses a rating, and the person confirms it.
- *
- * Strings follow the handoverLabels table + alias shape: the instance language
- * decides, and anything unmapped falls back to English.
- */
+// Public email links must work without an account, client bundle or JavaScript.
+const labels = require('./csatLabels.json');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;',
+}[c]));
 
-const LABELS = {
-  en: {
-    title: 'How did we do?',
-    lede: 'Your request {n} was resolved. One star is poor, five is excellent.',
-    resolution: 'What was done',
-    commentLabel: 'Anything you would like to add? (optional)',
-    commentPh: 'What worked, what did not…',
-    send: 'Send my rating',
-    pick: 'Pick a rating first',
-    thanksTitle: 'Thank you',
-    thanksBody: 'Your rating for {n} has been recorded.',
-    goneTitle: 'This rating link is not valid',
-    goneBody: 'It may have been replaced by a newer message, or the ticket may have been removed.',
-    notResolved: 'This request is not resolved yet, so there is nothing to rate.',
-    ratedTitle: 'Already rated',
-    ratedBody: 'You gave {n} {r} out of 5. A ticket is rated once, so this link is now closed.',
-    expiredTitle: 'This rating link has closed',
-    expiredBody: 'Ratings are open for {d} days after a request is resolved. If something is still wrong, reply to the email and it lands back on the ticket.',
-    window: 'This link is open for {d} days and can be used once.',
-    stars: ['Poor', 'Not great', 'Fine', 'Good', 'Excellent'],
-  },
-  tr: {
-    title: 'Nasıldık?',
-    lede: '{n} numaralı talebiniz çözüldü. Bir yıldız kötü, beş yıldız çok iyi.',
-    resolution: 'Yapılan işlem',
-    commentLabel: 'Eklemek istediğiniz bir şey var mı? (isteğe bağlı)',
-    commentPh: 'Ne iyi gitti, ne gitmedi…',
-    send: 'Değerlendirmemi gönder',
-    pick: 'Önce bir puan seçin',
-    thanksTitle: 'Teşekkürler',
-    thanksBody: '{n} için değerlendirmeniz kaydedildi.',
-    goneTitle: 'Bu değerlendirme bağlantısı geçerli değil',
-    goneBody: 'Daha yeni bir mesajla değişmiş ya da kayıt kaldırılmış olabilir.',
-    notResolved: 'Bu talep henüz çözülmedi, değerlendirilecek bir şey yok.',
-    ratedTitle: 'Zaten değerlendirildi',
-    ratedBody: '{n} için 5 üzerinden {r} verdiniz. Bir talep bir kez değerlendirilir, bu bağlantı artık kapalı.',
-    expiredTitle: 'Bu değerlendirme bağlantısı kapandı',
-    expiredBody: 'Değerlendirme, talep çözüldükten sonra {d} gün açık kalır. Hâlâ bir sorun varsa maili yanıtlayın, doğrudan kaydın altına düşer.',
-    window: 'Bu bağlantı {d} gün açık ve bir kez kullanılabilir.',
-    stars: ['Kötü', 'İdare eder', 'Fena değil', 'İyi', 'Çok iyi'],
-  },
-  de: {
-    title: 'Wie waren wir?',
-    lede: 'Ihre Anfrage {n} wurde gelöst. Ein Stern ist schlecht, fünf sind ausgezeichnet.',
-    resolution: 'Was getan wurde',
-    commentLabel: 'Möchten Sie etwas ergänzen? (optional)',
-    commentPh: 'Was hat funktioniert, was nicht…',
-    send: 'Bewertung senden',
-    pick: 'Bitte zuerst eine Bewertung wählen',
-    thanksTitle: 'Danke',
-    thanksBody: 'Ihre Bewertung für {n} wurde gespeichert.',
-    goneTitle: 'Dieser Bewertungslink ist ungültig',
-    goneBody: 'Er wurde möglicherweise durch eine neuere Nachricht ersetzt, oder das Ticket wurde entfernt.',
-    notResolved: 'Diese Anfrage ist noch nicht gelöst, es gibt nichts zu bewerten.',
-    ratedTitle: 'Bereits bewertet',
-    ratedBody: 'Sie haben {n} mit {r} von 5 bewertet. Ein Ticket wird einmal bewertet, dieser Link ist nun geschlossen.',
-    expiredTitle: 'Dieser Bewertungslink ist geschlossen',
-    expiredBody: 'Bewertungen sind {d} Tage nach der Lösung möglich. Wenn etwas weiterhin nicht stimmt, antworten Sie auf die E-Mail — sie landet wieder am Ticket.',
-    window: 'Dieser Link ist {d} Tage offen und einmal verwendbar.',
-    stars: ['Schlecht', 'Mäßig', 'Geht so', 'Gut', 'Ausgezeichnet'],
-  },
-};
-
-const ALIASES = { fr: 'en', es: 'en', it: 'en', pt: 'en', nl: 'en', pl: 'en', ru: 'en', ar: 'en', ja: 'en' };
-
-function labels(lang) {
-  const code = String(lang || 'en').slice(0, 2).toLowerCase();
-  return LABELS[code] || LABELS[ALIASES[code]] || LABELS.en;
+function language(value) {
+  const code = String(value || '').toLowerCase().split(/[-_]/)[0];
+  return Object.hasOwn(labels, code) ? code : '';
 }
 
-const esc = (s) => String(s == null ? '' : s)
-  .replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-const STYLE = `
-  :root{
-    --ink:#1b1b24; --muted:#777587; --line:#c7c4d8; --soft:#f0ecf9;
-    --brand:#3525cd; --star:#e8a33d; --ok:#0d9488; --bad:#ba1a1a;
-  }
-  *{box-sizing:border-box}
-  html,body{height:100%}
-  body{
-    margin:0; background:#eeeaf6; color:var(--ink);
-    font-family:'Inter',system-ui,-apple-system,'Segoe UI',sans-serif;
-    font-size:14px; line-height:1.5; -webkit-font-smoothing:antialiased;
-    display:flex; align-items:center; justify-content:center; padding:24px;
-  }
-  .sheet{width:100%; max-width:32rem; background:#fff; border:1px solid var(--line);
-    border-radius:14px; padding:30px 30px 26px}
-  .eyebrow{font-size:12.5px; color:var(--muted); margin:0 0 6px}
-  h1{margin:0 0 6px; font-size:22px; font-weight:700; letter-spacing:-.015em}
-  .lede{margin:0 0 20px; color:var(--muted)}
-  .note{margin:0 0 20px; padding:12px 14px; background:var(--soft); border-radius:10px;
-    border-left:3px solid var(--ok); white-space:pre-wrap}
-  .note h2{margin:0 0 4px; font-size:12.5px; font-weight:700; color:var(--muted)}
-  /* Radios, not buttons: the choice has to survive with no JavaScript at all.
-     The five are written 5→1 and laid out in reverse, which is what lets a
-     checked star light every star below it with a sibling selector — four out
-     of five has to look like four stars, not like the fourth one. */
-  .stars{display:flex; flex-direction:row-reverse; justify-content:flex-end; gap:6px; margin:0 0 6px}
-  .stars input{position:absolute; opacity:0; width:0; height:0}
-  .stars label{cursor:pointer; font-size:34px; line-height:1; color:var(--line);
-    transition:color .12s, transform .12s; user-select:none}
-  .stars label:hover{transform:translateY(-2px)}
-  .stars input:checked ~ label{color:var(--star)}
-  .stars input:checked + label{color:var(--star)}
-  .stars:hover label{color:var(--line)}
-  .stars label:hover, .stars label:hover ~ label{color:var(--star)}
-  .stars input:focus-visible + label{outline:2px solid var(--brand); outline-offset:3px; border-radius:4px}
-  /* The thank-you state is not a control: plain characters, gold, left aligned. */
-  .done-stars{margin:0; font-size:30px; line-height:1; letter-spacing:4px; color:var(--star)}
-  .starname{min-height:18px; margin:0 0 18px; font-size:12.5px; color:var(--muted)}
-  label.field{display:block; font-size:12.5px; font-weight:600; color:var(--muted); margin:0 0 6px}
-  textarea{width:100%; min-height:84px; padding:10px 12px; font:inherit; color:inherit;
-    border:1px solid var(--line); border-radius:10px; background:#fff; resize:vertical}
-  textarea:focus{outline:2px solid var(--brand); outline-offset:1px; border-color:transparent}
-  button{margin-top:16px; font:inherit; font-weight:600; font-size:13.5px; cursor:pointer;
-    background:var(--brand); color:#fff; border:0; padding:11px 18px; border-radius:9px}
-  button:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
-  .msg{margin:14px 0 0; font-size:13px}
-  .msg.bad{color:var(--bad)}
-  .foot{margin:22px 0 0; padding-top:14px; border-top:1px solid #ececf4; color:#8a889c; font-size:12px}
-  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+const style = `
+@font-face{font-family:Inter;src:url(/fonts/inter-latin-wght-normal.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:Inter;src:url(/fonts/inter-latin-ext-wght-normal.woff2);font-weight:100 900;font-display:swap;unicode-range:U+0100-024F}
+:root{color-scheme:light dark;--bg:light-dark(#eeedf8,#0b1120);--sheet:light-dark(white,#172137);
+  --ink:light-dark(#182037,#f6f7ff);--muted:light-dark(#53617a,#c2cce1);--line:light-dark(#dedfec,#38445e);
+  --accent:light-dark(#5044bf,#b8afff);--soft:light-dark(#f3f2fb,#212d46);--star:#ffd46f}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+body{min-height:100vh;min-height:100svh;margin:0;padding:32px 18px;display:grid;place-items:center;
+  background:radial-gradient(light-dark(#d9d8ea,#1e2942) .8px,transparent 1px) 0 0/18px 18px var(--bg);
+  color:var(--ink);font:15px/1.55 Inter,system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr);width:min(100%,560px);border-radius:22px;
+  filter:drop-shadow(0 16px 24px #10143018);overflow-wrap:anywhere}
+section{background:var(--sheet);border-radius:inherit;padding:clamp(22px,4vw,38px)}
+header,.brand,.badge,footer{display:flex;align-items:center;gap:9px}
+header{justify-content:space-between;flex-wrap:wrap;margin-bottom:30px}
+.brand{font-size:16px;font-weight:730;color:var(--accent)}
+svg{width:18px;height:18px;flex:none}
+.brand svg{width:23px;height:23px}
+.badge{font-size:12px;font-weight:650;color:light-dark(#087455,#85e6c6);background:light-dark(#ecf8f3,#123f40);border-radius:24px;padding:5px 10px;gap:5px}
+h1{font-size:clamp(23px,3vw,28px);line-height:1.23;letter-spacing:-.03em;margin:0 0 12px}
+p,footer{color:var(--muted);margin:0}
+footer{font-size:13px;border-top:1px solid var(--line);margin-top:28px;padding-top:18px}
+.receipt{width:min(100%,760px);grid-template-columns:minmax(0,1fr) 238px}
+.receipt section{border-start-end-radius:0;border-end-end-radius:0}
+aside{color:#fff;background:linear-gradient(145deg,#584bc7,#4739ac);display:grid;place-content:center;justify-items:center;
+  text-align:center;position:relative;padding:28px 20px;border-radius:inherit;border-start-start-radius:0;border-end-start-radius:0}
+aside::before,aside::after{content:"";background:var(--bg);width:26px;height:26px;border-radius:50%;position:absolute;inset-inline-start:-13px;top:-13px}
+aside::after{top:auto;bottom:-13px}
+.seam{position:absolute;inset-block:16px;inset-inline-start:0;border-inline-start:2px dashed #ffffff70}
+aside b{font-size:13px;letter-spacing:.06em}
+.score{font-size:76px;font-weight:750;line-height:1.35;margin:6px 0}
+.score small{font-size:28px;color:#dedaff;font-weight:500}
+.result{color:var(--star);font:29px/1.3 system-ui;letter-spacing:3px}
+.note{margin-top:18px;padding:14px;background:var(--soft);border-radius:12px;white-space:pre-wrap;max-height:14rem;overflow:auto}
+h2,.field{font-size:14px;font-weight:640;margin:0 0 6px}
+.stars{display:flex;justify-content:center;margin-top:22px}
+.stars input{position:absolute;clip-path:inset(50%);width:1px;height:1px}
+.stars label{display:grid;place-items:center;width:min(18%,56px);min-height:48px;cursor:pointer;
+  color:light-dark(#8b94aa,#9ba7c2);font:38px/1 system-ui;border-radius:9px}
+.stars input:focus-visible+label{outline:3px solid var(--accent)}
+.stars label:has(~ input:checked),.stars input:checked+label{color:light-dark(#b96700,var(--star))}
+.stars label:has(~ input:checked)::before,.stars input:checked+label::before{content:"★"}
+.stars label::before{content:"☆"}
+.starname{color:var(--accent);font-weight:600;min-height:25px;text-align:center;margin:4px 0 20px}
+textarea,button{display:block;width:100%;font:inherit;padding:12px;border-radius:12px}
+textarea{margin-top:6px;border:1px solid var(--line);background:var(--soft);color:inherit;resize:vertical}
+button{background:#5143c1;border:none;color:white;font-weight:650;cursor:pointer;margin-top:16px}
+button:hover{background:#4436ad}
+button:disabled{opacity:.7;cursor:wait}
+.bad{color:light-dark(#ac2438,#ffa6ad);margin:12px 0}
+@media(max-width:660px){
+  .receipt{grid-template-columns:minmax(0,1fr)}
+  .receipt section{border-radius:22px 22px 0 0}
+  aside{border-radius:0 0 22px 22px;padding:22px}
+  aside::after{top:-13px;bottom:auto;inset-inline-start:auto;inset-inline-end:-13px}
+  .seam{inset:0 16px auto;border:0;border-top:2px dashed #ffffff70}
+  .score{font-size:54px;margin:0}
+  header{margin-bottom:22px}
+}
 `;
 
-function shell({ lang, title, inner }) {
-  return `<!doctype html>
-<html lang="${esc(String(lang || 'en').slice(0, 2))}">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>${esc(title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-<style>${STYLE}</style>
-<body><main class="sheet">${inner}</main></body>
-</html>`;
+const logo = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 3h5v18H2zm7 0h13v5H9zm0 7h5v11H9zm7 0h6v6h-6z"/></svg>';
+const icon = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">${path}</svg>`;
+const check = icon('<path d="m5 12 4.5 4.5L19 7"/>');
+const lock = icon('<rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V7a4 4 0 018 0v3M12 14v3"/>');
+
+function renderCsatPage({ ticket, picked, token = '', error = '', done = false, company = 'ITACM',
+  lang, nonce = '', windowDays = 30, comment = '', followPreference = false } = {}) {
+  const code = language(lang) || 'en';
+  const L = labels[code];
+  const script = nonce ? `<script nonce="${esc(nonce)}">` : '<script>';
+  const numbered = text => esc(text).replace('{n}', () => `<bdi>${esc(ticket.number)}</bdi>`);
+  const days = text => esc(text.replace('{d}', windowDays));
+  function page(title, body, { score, foot, heading = title } = {}) {
+    const receipt = Number.isInteger(score) && score >= 1 && score <= 5;
+    return `<!doctype html>
+<html lang="${code}" dir="${code === 'ar' ? 'rtl' : 'ltr'}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>${esc(title)}</title>
+${script}
+try {
+  const profile = JSON.parse(localStorage.getItem('itacm_profile') || sessionStorage.getItem('itacm_profile') || '{}') || {};
+  const mode = JSON.parse(localStorage.getItem('itacm:workspace:' + (profile.uid || profile.id || 'guest') + ':theme'));
+  if (mode === 'dark' || mode === 'light') document.documentElement.dataset.theme = mode;
+} catch {}
+${followPreference ? `try {
+  const preferred = localStorage.getItem('itacm:lang');
+  if (${JSON.stringify(Object.keys(labels))}.includes(preferred) && preferred !== document.documentElement.lang) {
+    const url = new URL(location.href);
+    url.searchParams.set('lang',preferred);
+    location.replace(url.href);
+  }
+} catch {}` : ''}
+</script><style>${style}</style></head>
+<body><main class="${receipt ? 'receipt' : 'sheet'}"><section>
+<header><div class="brand">${logo}<bdi>${esc(company)}</bdi></div>
+${receipt ? `<span class="badge">${check}${esc(L.saved)}</span>` : ''}</header>
+<h1>${esc(heading)}</h1>${body}
+${foot ? `<footer>${lock}${foot}</footer>` : ''}</section>
+${receipt ? `<aside><div class="seam"></div><b>${esc(L.score)}</b>
+<div class="score" dir="ltr">${score}<small> / 5</small></div>
+<div class="result" aria-hidden="true">${'★'.repeat(score)}${'☆'.repeat(5-score)}</div></aside>` : ''}
+</main></body></html>`;
+  }
+
+  if (error === 'unavailable') return page(L.retry, '');
+  if (!ticket || error === 'gone') return page(L.goneTitle, `<p>${esc(L.goneBody)}</p>`);
+  if (error === 'not_resolved') return page(L.notResolved, '');
+  if (error === 'expired') return page(L.expiredTitle, `<p>${days(L.expiredBody)}</p>`);
+  if (done || error === 'rated') {
+    return page(done ? L.thanksTitle : L.ratedTitle, `<p>${numbered(done ? L.thanksBody : L.ratedBody)}</p>`, {
+      heading: L.thanksTitle, score: done ? picked : ticket.csatRating, foot: esc(L.once),
+    });
+  }
+
+  const star = n => `<input type="radio" name="rating" id="r${n}" value="${n}" required${picked === n ? ' checked' : ''}>
+    <label for="r${n}" title="${esc(L.stars[n-1])}" aria-label="${n} / 5 · ${esc(L.stars[n-1])}"></label>`;
+  return page(L.title, `<p>${numbered(L.lede)}</p>
+    ${ticket.resolutionNote ? `<div class="note"><h2>${esc(L.resolution)}</h2><bdi>${esc(ticket.resolutionNote)}</bdi></div>` : ''}
+    <form method="POST" action="/csat/${encodeURIComponent(token)}?lang=${code}">
+      <div class="stars" role="radiogroup" aria-label="${esc(L.score)}">${[1,2,3,4,5].map(star).join('')}</div>
+      <p class="starname" aria-live="polite">${esc(L.stars[picked-1] || L.pick)}</p>
+      <label class="field" for="comment">${esc(L.commentLabel)}</label>
+      <textarea id="comment" name="comment" rows="3" maxlength="4000" dir="auto" placeholder="${esc(L.commentPh)}">${esc(comment)}</textarea>
+      ${error ? `<p role="alert" class="bad">${esc(error === 'invalid' ? L.pick : L.retry)}</p>` : ''}
+      <button type="submit">${esc(L.send)}</button>
+    </form>
+    ${script}
+      const form = document.querySelector('form');
+      form.addEventListener('change', e => {
+        if (e.target.name === 'rating') document.querySelector('.starname').textContent = e.target.labels[0].title;
+      });
+      form.addEventListener('submit', () => { form.querySelector('button').disabled = true; });
+      window.addEventListener('pageshow', () => { form.querySelector('button').disabled = false; });
+    </script>`, { foot: days(L.window) });
 }
 
-/**
- * @param {object} o
- * @param {object} [o.ticket]   { number, subject, resolutionNote, csatRating }
- * @param {number} [o.picked]   1-5, the star the link carried
- * @param {string} [o.token]    posted back on submit
- * @param {string} [o.error]    'gone' | 'not_resolved' | a message to show
- * @param {boolean} [o.done]    the rating was recorded
- * @param {string} [o.company]
- * @param {string} [o.lang]
- * @param {string} [o.nonce]   CSP nonce for the inline script; without it the
- *                             page still works, it just stops narrating the star
- * @returns {string} a complete HTML document
- */
-function renderCsatPage({ ticket, picked = 0, token = '', error = '', done = false, company = 'ITACM', lang, nonce = '', windowDays = 30 } = {}) {
-  const L = labels(lang);
-  const foot = `<div class="foot">${esc(company)}</div>`;
-
-  if (error === 'gone' || !ticket) {
-    return shell({ lang, title: L.goneTitle, inner:
-      `<h1>${esc(L.goneTitle)}</h1><p class="lede">${esc(L.goneBody)}</p>${foot}` });
-  }
-  if (done) {
-    return shell({ lang, title: L.thanksTitle, inner:
-      `<p class="eyebrow">${esc(company)}</p>
-       <h1>${esc(L.thanksTitle)}</h1>
-       <p class="lede">${esc(L.thanksBody.replace('{n}', ticket.number))}</p>
-       <p class="done-stars" role="img" aria-label="${picked}/5">${'★'.repeat(picked)}${'☆'.repeat(5 - picked)}</p>
-       ${foot}` });
-  }
-  if (error === 'not_resolved') {
-    return shell({ lang, title: L.title, inner:
-      `<p class="eyebrow">${esc(company)}</p><h1>${esc(L.title)}</h1>
-       <p class="lede">${esc(L.notResolved)}</p>${foot}` });
-  }
-  // A link that has been used, and one that has run out of time, are dead ends
-  // with something to say: what the score was, or where to go instead.
-  if (error === 'rated') {
-    return shell({ lang, title: L.ratedTitle, inner:
-      `<p class="eyebrow">${esc(company)}</p>
-       <h1>${esc(L.ratedTitle)}</h1>
-       <p class="lede">${esc(L.ratedBody.replace('{n}', ticket.number).replace('{r}', ticket.csatRating || '—'))}</p>
-       <p class="done-stars" role="img" aria-label="${ticket.csatRating || 0}/5">${'★'.repeat(ticket.csatRating || 0)}${'☆'.repeat(5 - (ticket.csatRating || 0))}</p>
-       ${foot}` });
-  }
-  if (error === 'expired') {
-    return shell({ lang, title: L.expiredTitle, inner:
-      `<p class="eyebrow">${esc(company)}</p>
-       <h1>${esc(L.expiredTitle)}</h1>
-       <p class="lede">${esc(L.expiredBody.replace('{d}', windowDays))}</p>${foot}` });
-  }
-
-  const star = (n) => `<input type="radio" name="rating" id="r${n}" value="${n}"${n === picked ? ' checked' : ''}>
-    <label for="r${n}" title="${esc(L.stars[n - 1])}" aria-label="${n} / 5">★</label>`;
-
-  return shell({ lang, title: L.title, inner:
-    `<p class="eyebrow">${esc(company)}</p>
-     <h1>${esc(L.title)}</h1>
-     <p class="lede">${esc(L.lede.replace('{n}', ticket.number))}</p>
-     ${ticket.resolutionNote ? `<div class="note"><h2>${esc(L.resolution)}</h2>${esc(ticket.resolutionNote)}</div>` : ''}
-     <form method="POST" action="/csat/${esc(token)}">
-       <div class="stars" id="stars">${[5, 4, 3, 2, 1].map(star).join('')}</div>
-       <p class="starname" id="starname">${picked ? esc(L.stars[picked - 1]) : ''}</p>
-       <label class="field" for="comment">${esc(L.commentLabel)}</label>
-       <textarea id="comment" name="comment" maxlength="4000" placeholder="${esc(L.commentPh)}"></textarea>
-       <button type="submit">${esc(L.send)}</button>
-       <p class="msg" style="color:var(--muted)">${esc(L.window.replace('{d}', windowDays))}</p>
-       ${error && error !== 'gone' && error !== 'not_resolved' ? `<p class="msg bad">${esc(error)}</p>` : ''}
-     </form>
-     ${foot}
-     <script${nonce ? ` nonce="${esc(nonce)}"` : ''}>
-       // Progressive only: the radios already carry the choice without this.
-       (function(){
-         var names = ${JSON.stringify(L.stars)};
-         var out = document.getElementById('starname');
-         document.getElementById('stars').addEventListener('change', function (e) {
-           if (e.target && e.target.value) out.textContent = names[Number(e.target.value) - 1] || '';
-         });
-       })();
-     </script>` });
-}
-
-module.exports = { renderCsatPage };
+module.exports = { renderCsatPage, language };

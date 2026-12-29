@@ -112,6 +112,39 @@ test('resolution mail and CSAT by token', db.skipReason ? { skip: db.skipReason 
     assert.ok(rows[0].csat_at);
   });
 
+  await t.test('public form preserves language and the first score across refresh and portal submission', async t => {
+    const tk = await openTicket();
+    await svc.updateTicket(tk.id, { status:'resolved', resolutionCode:'fixed', resolutionNote:'Done' }, ACTOR);
+    const token = await svc.ensureCsatToken(tk.id);
+    const app = require('express')();
+    app.use('/csat', require('../../src/routes/csat.routes'));
+    const server = app.listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port + '/csat/' + token + '?lang=tr';
+    const page = await fetch(url + '&r=2');
+    assert.match(page.headers.get('cache-control'), /no-store/);
+    assert.match(await page.text(), /id="r2"[^>]+checked/);
+    const post = rating => fetch(url, { method:'POST', redirect:'manual',
+      body:new URLSearchParams({ rating, comment:'<b>not markup</b>' }) });
+    const bad = await post('2.7');
+    assert.equal(bad.status,400);
+    assert.match(await bad.text(), /&lt;b&gt;not markup/);
+    assert.equal((await svc.getByCsatToken(token)).state,'ok');
+    const submitted = await post('2');
+    assert.equal(submitted.status,303);
+    const receipt = await fetch(new URL(submitted.headers.get('location'),url));
+    const html = await receipt.text();
+    assert.match(html, /lang="tr"/);
+    assert.match(html, /★★☆☆☆/);
+    assert.doesNotMatch(html, /<form|not markup/);
+    const repeat = await post('5');
+    assert.match(await repeat.text(), /★★☆☆☆/);
+    const {rows:[requester]} = await query('SELECT email FROM employees WHERE id=(SELECT requester_employee_id FROM tickets WHERE id=$1)',[tk.id]);
+    await assert.rejects(svc.submitMyCsat(tk.id,{rating:5},requester),{status:409});
+    assert.equal((await svc.getByCsatToken(token)).csatRating,2);
+  });
+
   await t.test('a link is spent by the rating it carries', async () => {
     const tk = await openTicket();
     await svc.updateTicket(tk.id, { status: 'resolved', resolutionCode: 'fixed', resolutionNote: 'Cozuldu' }, ACTOR);
