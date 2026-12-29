@@ -235,20 +235,59 @@ async function addToPurchase(devices, refresh) {
 
 // The original array position identifies a quote, even for equal prices.
 function offerFile(q) {
-  return q.document ? `<button type="button" class="btn btn-outline btn-sm" data-offer-file="${esc(q.document.id)}">
-    <span class="ms">attach_file</span>${esc(q.document.filename)}</button>` : '';
+  return [q.document, ...(q.extraDocuments || [])].filter(Boolean).map(doc =>
+    `<button type="button" class="btn btn-outline btn-sm" data-offer-file="${esc(doc.id)}">
+      <span class="ms">attach_file</span>${esc(doc.filename)}</button>`).join('');
 }
-function offerComparison(a, choose = false) {
-  const offers = a.payload.offers;
-  return `<fieldset class="po-comparison"><legend>${esc(t(choose ? 'po.chooseOffer' : 'po.quotes'))}</legend>
-    ${offers.map((q,i) => `<div class="po-offer">
-      <label>${choose ? `<input type="radio" name="offer" value="${i}">` : a.payload.selected === i ? '✓' : ''}
-        <span>${esc(q.vendor)}</span><strong>${esc(fmtMoney(q.total,q.currency))}</strong></label>
-      ${offerFile(q)}
-      ${a.offerBalances?.[i] ? `<details><summary>${esc(t('po.budgets'))} · ${esc(q.currency)}</summary>${purchaseBalance(a.offerBalances[i])}</details>` : ''}
-    </div>`).join('')}</fieldset>`;
+function offerDescription(q) {
+  return q.description ? `<span class="cell-sub po-description">${esc(q.description)}</span>` : '';
+}
+function offerComparison(a, choose = false, selected) {
+  const { offers, snapshot } = a.payload;
+  const quantity = Number(snapshot?.quantity);
+  const compare = offers.length > 1;
+  const lowest = compare && offers.every(q => q.currency === offers[0].currency)
+    ? Math.min(...offers.map(q => q.total)) : null;
+  const pick = choose && a.currentLevel === 0 && compare;
+  const label = t(pick ? 'po.chooseOffer' : 'po.quotes');
+  const active = pick ? selected : a.payload.selected;
+  const row = (key, render) => `<tr><th scope="row">${esc(t(key))}</th>${offers.map((q,i) =>
+    `<td data-col="${i}" class="${i === active ? 'po-picked' : ''}">${render(q,i) || '—'}</td>`).join('')}</tr>`;
+  const balances = a.offerBalances || [];
+  const budget = (key, field) => row(key, (_,i) => {
+    const b = balances[i];
+    if (!b) return '';
+    if (b.budget == null) return field === 'remaining' ? esc(t('po.noMatch')) : '';
+    return `<span class="${b[field] < 0 ? 'po-short' : ''}">${esc(fmtMoney(b[field],b.currency))}</span>`;
+  });
+  return `<section class="po-comparison">
+    <strong>${esc(label)}</strong>
+    <div class="po-scroll" tabindex="0" role="region" aria-label="${esc(label)}">
+      <table style="--offers:${offers.length}">
+        <thead><tr><th scope="col">${esc(t('po.vendor'))}</th>${offers.map((q,i) =>
+          `<th scope="col" data-col="${i}" class="${i === active ? 'po-picked' : ''}">${pick
+            ? `<label><input type="radio" name="${choose === 'detail' ? 'previewOffer' : 'offer'}" value="${i}" ${i === active ? 'checked' : ''}><span>${esc(q.vendor)}</span></label>`
+            : (i === active ? '✓ ' : '') + esc(q.vendor)}</th>`).join('')}</tr></thead>
+        <tbody>
+          ${row('po.total',q => `<strong>${esc(fmtMoney(q.total,q.currency))}</strong>${q.total === lowest && offers.some(o=>o.total>lowest) ? `<small>${esc(t('po.lowest'))}</small>` : ''}`)}
+          ${quantity > 1 ? row('po.unit',q => esc(fmtMoney(q.total / quantity,q.currency))) : ''}
+          ${row('tk.description',offerDescription)}
+          ${row('tk.attachments',offerFile)}
+          ${balances.some(Boolean) ? budget('po.remaining','remaining') + budget('po.after','after') +
+            row('po.budgets',(_,i) => balances[i] ? `<details><summary>${esc(t('po.limit'))} · ${esc(balances[i].currency)}</summary>${purchaseBalance(balances[i])}</details>` : '') : ''}
+        </tbody>
+      </table>
+    </div>
+  </section>`;
 }
 function bindOfferFiles(root,a) {
+  const comparison = root.querySelector('.po-comparison');
+  comparison?.addEventListener('change', e => {
+    if (e.target.type !== 'radio') return;
+    comparison.querySelectorAll('[data-col]').forEach(cell =>
+      cell.classList.toggle('po-picked', cell.dataset.col === e.target.value));
+  });
+  comparison?.querySelector('input:checked')?.scrollIntoView({block:'nearest',inline:'nearest'});
   root.querySelectorAll('[data-offer-file]').forEach(b => b.onclick = () =>
     viewAuthed('/api/me/approvals/'+encodeURIComponent(a.id)+'/quotes/documents/'+encodeURIComponent(b.dataset.offerFile)+'/download'));
 }

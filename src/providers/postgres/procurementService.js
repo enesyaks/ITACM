@@ -64,7 +64,7 @@ async function list(user) {
   }));
   return { items: mapRows(items), budgets, replacements: await renewals.closing(user) };
 }
-// Quotes are append-only. Resolve the manager before holding a connection for the
+// Quote positions are stable. Resolve the manager before holding a connection for the
 // transaction, then check the current draft state under the row lock.
 async function prepareSubmission(input, actor) {
   const { id } = input;
@@ -82,6 +82,9 @@ async function prepareSubmission(input, actor) {
   requireValue(emp, 'Select an active requester');
   const multiple = p.quotes.length > 1;
   if (input.quoteCount != null && input.quoteCount !== p.quotes.length) throw rerouted();
+  if (input.quoteVersions && p.quotes.some((quote,i) => (quote.version ?? 0) !== input.quoteVersions[i])) {
+    throw HttpError.conflict('This purchase is no longer open');
+  }
   const q = p.quotes[index];
   const department = payingDepartment(p, emp);
   const levels = multiple ? ['manager'] : await approvalLevels(query, q, department);
@@ -182,7 +185,7 @@ async function change(input, actor) {
     });
   }
   const prepared = action === 'submit' ? await prepareSubmission(input, actor) : null;
-  const file = action === 'quote' && input.attachment
+  const file = ['quote','editQuote'].includes(action) && input.attachment
     ? await require('../../utils/uploadGuard').validateUpload(input.attachment) : null;
   const readable = action === 'receive' ? await renewals.readerForDraft(actor, id) : null;
   let request, shown;
@@ -205,19 +208,33 @@ async function change(input, actor) {
       requireValue(draft);
       await c.query('UPDATE purchase_drafts SET cancelled_at=now() WHERE id=$1', [id]);
       await renewals.release(c, id);
-    } else if (action === 'quote') {
-      const vendor = String(input.vendor || '').trim();
-      requireValue(draft && vendor.length && vendor.length <= 120 && p.quotes.length < 40);
-      const quote = { vendor, total: amount(input.total), currency: currency(input.currency) };
+    } else if (action === 'quote' || action === 'editQuote') {
+      requireValue(draft && !p.ordered_at, 'This purchase is no longer open');
+      let quote;
+      if (action === 'editQuote') {
+        requireValue(Number.isInteger(input.quoteIndex) && p.quotes[input.quoteIndex]);
+        quote = p.quotes[input.quoteIndex];
+        if ((quote.version ?? 0) !== input.version || (input.approvalId ?? null) !== p.approval_id) {
+          throw HttpError.conflict('This purchase is no longer open');
+        }
+        quote.version = (quote.version ?? 0) + 1;
+      } else {
+        const vendor = String(input.vendor || '').trim();
+        requireValue(vendor.length && vendor.length <= 120 && p.quotes.length < 40);
+        quote = { vendor, total: amount(input.total), currency: currency(input.currency) };
+        p.quotes.push(quote);
+      }
+      if (input.description !== undefined) {
+        requireValue(typeof input.description === 'string' && input.description.length <= 2000);
+        quote.description = input.description.trim();
+      }
       if (file) {
         const { rows:[doc] } = await c.query(`INSERT INTO purchase_quote_files(purchase_id,filename,mime,content)
           VALUES($1,$2,$3,$4) RETURNING id,filename`,[id,file.filename,file.mime,file.buffer]);
-        quote.document = doc;
+        if (quote.document) (quote.extraDocuments ??= []).push(doc);
+        else quote.document = doc;
       }
-      await c.query('UPDATE purchase_drafts SET quotes=quotes||$2::jsonb WHERE id=$1', [
-        id,
-        JSON.stringify([quote]),
-      ]);
+      await c.query('UPDATE purchase_drafts SET quotes=$2::jsonb WHERE id=$1', [id, JSON.stringify(p.quotes)]);
     } else if (action === 'submit') {
       requireValue(draft);
       const { plan, index, emp, department, levels, quote } = prepared;
@@ -306,7 +323,8 @@ async function sendQuote(id, docId, res, approvalId = null) {
   if (!isUuid(id) || !isUuid(docId)) throw HttpError.notFound('Attachment not found');
   const { rows:[doc] } = await query(`SELECT f.* FROM purchase_quote_files f JOIN purchase_drafts p ON p.id=f.purchase_id
     WHERE f.purchase_id=$1 AND f.id=$2 AND ($3::uuid IS NULL OR p.approval_id=$3)
-      AND EXISTS(SELECT 1 FROM jsonb_array_elements(p.quotes) q WHERE q->'document'->>'id'=f.id::text)`,[id,docId,approvalId]);
+      AND EXISTS(SELECT 1 FROM jsonb_array_elements(p.quotes) q WHERE q->'document'->>'id'=f.id::text
+        OR q->'extraDocuments' @> jsonb_build_array(jsonb_build_object('id',f.id::text)))`,[id,docId,approvalId]);
   if (!doc) throw HttpError.notFound('Attachment not found');
   res.setHeader('Cache-Control','private, no-store');
   res.setHeader('Content-Type',doc.mime);

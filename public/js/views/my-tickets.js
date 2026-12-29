@@ -103,9 +103,9 @@ Views.myTickets = async function (el, params) {
   // Portal account opens the ticket itself instead of a list to hunt through.
   if (params && params.open) openMine(params.open);
   $('#mtk-new', el).addEventListener('click', openCreate);
-  const decideAppr = async (id, decision) => {
+  const decideAppr = async (id, decision, offerIndex) => {
     const reload = () => { closeModal(true); Views.myTickets(el); };
-    if (!await confirmDecision(byApprId.get(id), decision, { refresh: reload,
+    if (!await confirmDecision(byApprId.get(id), decision, { offerIndex, refresh: reload,
       run: (note = '', quoteIndex) => api('/me/approvals/' + encodeURIComponent(id) + '/decide', { method: 'POST', body: { decision, note, quoteIndex } }) })) return;
     reload();
     toast(t(decision === 'approved' ? 'mtk.apApproved' : 'mtk.apRejected'), 'success');
@@ -147,7 +147,7 @@ Views.myTickets = async function (el, params) {
           ${a.createdAt ? field(t('tk.createdCol'), `<span class="cell-sub">${esc(deskTime(a.createdAt))}</span>`) : ''}
           ${a.approverName ? field(t('mtk.apWaiting'), esc(a.approverName)) : ''}
         </div>
-        ${a.payload?.offers?.length ? offerComparison(a) : ''}
+        ${a.payload?.offers?.length ? offerComparison(a, 'detail') : ''}
         ${purchaseBalance(a.balance)}
         ${typeof renderApprovalTimeline === 'function' ? renderApprovalTimeline(a.history) : ''}
         <div id="mtk-appr-context"></div>`,
@@ -155,7 +155,10 @@ Views.myTickets = async function (el, params) {
              <button class="btn btn-outline" id="mtk-appr-reject" style="color:var(--rose-700)"><span class="ms ms-sm">close</span> ${esc(t('ch.reject'))}</button>
              <button class="btn btn-primary" id="mtk-appr-approve"><span class="ms ms-sm">check</span> ${esc(t('ch.approve'))}</button>`,
       onMount(ov) {
-        $('#mtk-appr-approve', ov)?.addEventListener('click', () => decideAppr(a.id, 'approved'));
+        $('#mtk-appr-approve', ov)?.addEventListener('click', () => {
+          const picked = $('input[name=previewOffer]:checked',ov);
+          decideAppr(a.id, 'approved', picked ? Number(picked.value) : undefined);
+        });
         $('#mtk-appr-reject', ov)?.addEventListener('click', () => decideAppr(a.id, 'rejected'));
         if (a.payload?.offers?.length) bindOfferFiles(ov,a);
         if (a.type !== 'ticket_request') return;

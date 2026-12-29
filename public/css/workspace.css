@@ -673,13 +673,44 @@
   .bulk-renew .btn:not(#bulk-buy,#bulk-clear),.bulk-renew .spacer { display:none; }
 }
 
-.po-comparison { display:grid; gap:10px; margin:14px 0; padding:0; min-width:0; border:0 }
-.po-comparison legend { font-weight:650; margin-bottom:8px; color:var(--on-surface) }
-.po-offer { display:grid; gap:8px; padding:12px; border:1px solid var(--outline-variant); border-radius:12px; min-width:0; overflow-wrap:anywhere }
-.po-offer:has(:checked) { border-color:var(--primary); background:color-mix(in srgb,var(--primary) 8%,transparent) }
-.po-comparison .po-offer label { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:0 }
-.po-offer label:has(input) { cursor:pointer; min-height:38px }
-.po-offer label span { flex:1; min-width:9ch }
-.po-offer input[type=radio] { width:18px; height:18px; accent-color:var(--primary) }
-.po-offer summary { cursor:pointer; font-size:13px }
+.modal:has(.po-comparison) { width:min(1100px,100%) }
+.cfm:has(.po-comparison) { grid-template-columns:minmax(0,1fr) }
+.po-comparison { min-width:0; margin:16px 0; color:var(--on-surface) }
+.po-scroll { overflow:auto; margin-top:10px; border:1px solid var(--outline-variant); border-radius:12px }
+.po-scroll table { width:100%; min-width:calc(140px + var(--offers) * 184px); table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:14px; font-variant-numeric:tabular-nums }
+.po-scroll :is(th,td) { text-align:start; vertical-align:top; padding:13px 12px; overflow-wrap:anywhere; line-height:1.45 }
+.po-scroll tr > * + * { border-inline-start:1px solid var(--outline-variant) }
+.po-scroll tbody tr > * { border-top:1px solid var(--outline-variant) }
+.po-scroll th { background:var(--surface-low); font-weight:650 }
+.po-scroll tr > :first-child { width:140px; position:sticky; inset-inline-start:0; z-index:1; font-size:13px; color:var(--on-surface-variant) }
+.po-scroll th label { display:flex; align-items:center; gap:8px; margin:0; cursor:pointer; min-height:28px }
+.po-scroll input[type=radio] { width:18px; height:18px; accent-color:var(--primary); flex:none; margin:0 }
+.po-scroll .po-picked { background:color-mix(in srgb,var(--primary) 11%,var(--surface)) }
+.po-scroll th.po-picked { box-shadow:inset 0 3px var(--primary) }
+.po-scroll td strong { font-size:16px }
+.po-scroll td small { display:block; font-weight:600; color:var(--primary); margin-top:3px }
+.po-scroll .po-description { margin:0; font-size:14px; line-height:1.5 }
+.po-scroll [data-offer-file] { display:flex; font-size:12px; padding:6px; text-align:start }
+.po-scroll [data-offer-file] + [data-offer-file] { margin-top:6px }
+.po-scroll summary { cursor:pointer; font-size:13px }
+.po-scroll .po-balance dl { padding:0 6px }
+.po-scroll .po-balance dl div { display:grid; gap:2px }
+.po-scroll .po-balance dd { white-space:normal; text-align:start; font-size:14px }
+@media(max-width:600px) {
+  .po-scroll tr > :first-child { width:98px }
+  .po-scroll :is(th,td) { padding:10px 7px }
+  .po-scroll table { min-width:calc(98px + var(--offers) * 156px) }
+}
 [data-offer-file] { justify-self:start; white-space:normal; overflow-wrap:anywhere; max-width:100%; height:auto }
+
+.po-offer-row { align-items:center; flex-wrap:wrap }
+.po-edit-offer {
+  flex:1 1 240px; min-width:0; display:flex; gap:6px; align-items:center;
+  text-align:start; color:inherit; background:transparent; font:inherit;
+  border:0; border-radius:10px; padding:10px; cursor:pointer; overflow-wrap:anywhere;
+}
+.po-edit-offer > span:first-child { flex:1; min-width:0 }
+.po-edit-offer > span:last-child { font-size:13px; font-weight:600 }
+.po-edit-offer > span:not(:first-child) { color:var(--primary) }
+.po-edit-offer:is(:hover,:focus-visible) { background:color-mix(in srgb,var(--primary) 9%,transparent) }
+.po-description { display:block; white-space:pre-wrap; overflow-wrap:anywhere; margin-block-start:4px }

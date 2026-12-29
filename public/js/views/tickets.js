@@ -70,14 +70,14 @@ function confirmDecision(a, decision, opts) {
   let review;
   if (a.type === 'purchase_request' && a.payload?.offers?.length) {
     const choose = !rejected && a.currentLevel === 0 && a.payload.offers.length > 1;
-    let selected;
+    let selected = choose ? opts?.offerIndex : undefined;
     review = {
-      html: offerComparison(a, choose),
+      html: offerComparison(a, choose, selected),
       value: () => selected,
       mount(overlay, ok) {
         bindOfferFiles(overlay,a);
         if (!choose) return;
-        ok.disabled = true;
+        ok.disabled = selected == null;
         overlay.querySelectorAll('input[name=offer]').forEach(input => input.onchange = () => {
           selected = Number(input.value);
           ok.disabled = false;

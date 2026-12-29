@@ -193,7 +193,11 @@ async function purchaseOrders(el, host, params) {
         ${unit ? `<p class="po-hint">${esc(t('po.unitPrice').replace('{amount}', () => fmtMoney(p.quotes[p.selected].total / p.quantity, p.quotes[p.selected].currency)))}</p>` : ''}
         ${sorted.map((q) => {
           const text = `${esc(q.vendor)} · ${esc(fmtMoney(q.total, q.currency))}`;
-          return `<div class="ops-line"><span>${!editable && q.i === p.selected ? '✓ ' : ''}${text}</span>${offerFile(q)}</div>`;
+          const title = `<span>${!editable && q.i === p.selected ? '✓ ' : ''}${text}${offerDescription(q)}</span>`;
+          return `<div class="ops-line po-offer-row">${editable
+            ? `<button type="button" class="po-edit-offer" data-action="editQuote" data-index="${q.i}">
+                ${title}<span class="ms" aria-hidden="true">edit</span><span>${esc(t('common.edit'))}</span></button>`
+            : title}${offerFile(q)}</div>`;
         }).join('')}
         ${p.receivedAt ? '' : `<div data-balance aria-live="polite">${purchaseBalance(p.balances[chosen])}</div>`}
         <div class="ws-task">
@@ -289,6 +293,9 @@ async function purchaseOrders(el, host, params) {
         id = b.closest('[data-po]')?.dataset.po;
       const current = data.items.find((x) => x.id === id);
       const quoteCount = action === 'submit' ? current.quotes.length : undefined;
+      const quoteVersions = action === 'submit' ? current.quotes.map(q => q.version ?? 0) : undefined;
+      const quoteIndex = action === 'editQuote' ? Number(b.dataset.index) : undefined;
+      const editing = current?.quotes[quoteIndex];
       let fileInput;
       let previewBox, previewVersion=0, ready=false, person=null, moved=false;
       async function preview(chosen) {
@@ -301,7 +308,7 @@ async function purchaseOrders(el, host, params) {
           current.deviceDepartment?t('po.requesterFrom').replace('{name}',()=>current.department):'';
         if(!person)return;
         try {
-          const result=await api(url,{method:'POST',body:{action:'preview',id,quoteCount,requester:person.id}});
+          const result=await api(url,{method:'POST',body:{action:'preview',id,quoteCount,quoteVersions,requester:person.id}});
           if(version!==previewVersion)return;
           previewBox.innerHTML=`<span>${esc(t('hr.reviewer')+' · '+result.steps.map(step=>step.join(', ')).join(' → '))}</span>
             ${current.deviceDepartment ? `<span>${esc(t('po.deptFixed').replace('{name}', () => result.department))}</span>` : ''}
@@ -321,11 +328,15 @@ async function purchaseOrders(el, host, params) {
       if(!o.isConnected) return;
       let readReceipt, readOld = () => ({});
       const waiting = hardware ? current.renewals.filter((x) => !x.replacedAt) : [];
+      const offerFields = [
+        { name:'description', label:'tk.description', type:'textarea', full:true, value:editing?.description || '' },
+        { type:'html',full:true,html:`<label>${esc(t('tk.attach'))}<input data-offer-upload type="file" accept="application/pdf,image/png,image/jpeg,image/webp"></label><small>${esc(t('tk.attachHint'))}</small>` }
+      ];
       const forms = {
         create: [{ ...field('item'), placeholder:t('cat.findPh') }, { ...field('quantity', 'number'), value: 1 }],
         revise: [{type:'html',full:true,html:esc(t('v120.cancel.approval.and.reopen.the.purchase'))}],
-        quote: [field('vendor'), field('total', 'number'), rates(),
-          { type:'html',full:true,html:`<label>${esc(t('tk.attach'))}<input data-offer-upload type="file" accept="application/pdf,image/png,image/jpeg,image/webp"></label><small>${esc(t('tk.attachHint'))}</small>` }],
+        quote: [field('vendor'), field('total', 'number'), rates(), ...offerFields],
+        editQuote: offerFields,
         submit: [
           { name: 'requester', type: 'employeeSearch', full: true, label: t('tk.requester'), required: true, onChange:preview,
             ...(action === 'submit' ? requesterSource(current) : {}) },
@@ -355,16 +366,17 @@ async function purchaseOrders(el, host, params) {
           type: 'html',
           full: true,
           html: `<div class="po-summary"><strong>${esc(current.item)} × ${current.quantity}</strong>
-            ${(action === 'submit' ? current.quotes : [current.quotes[current.selected]]).filter(Boolean).map(q =>
-              `<span>${esc(q.vendor)} · ${esc(fmtMoney(q.total,q.currency))}</span>`).join('')}
+            ${(action === 'submit' ? current.quotes : [editing || current.quotes[current.selected]]).filter(Boolean).map(q =>
+              `<span>${esc(q.vendor)} · ${esc(fmtMoney(q.total,q.currency))}${editing ? '' : offerDescription(q)}</span>`).join('')}
+            ${editing ? offerFile(editing) : ''}
             ${quoteCount > 1 ? `<small>${esc(t('po.managerChoice'))}</small>` : ''}
             ${hardware ? `<small>${esc(t('po.received'))} · ${current.receivedQuantity} / ${current.quantity}</small>` : ''}</div>`,
         });
       if(action==='create')fields.unshift({type:'html',full:true,html:progress(0)+`<p class="po-hint">${esc(t('po.guide'))}</p>`});
       let saved;
       formModal({
-        title:b.textContent.replace(/^add\s*/,''), wide:true, fields,
-        submitLabel:action==='create'?'po.create':action==='submit'?'lc.approval':action==='revise'?'common.confirm':b.textContent,
+        title:editing ? t('common.edit')+' · '+editing.vendor : b.textContent.replace(/^add\s*/,''), wide:true, fields,
+        submitLabel:editing?'common.save':action==='create'?'po.create':action==='submit'?'lc.approval':action==='revise'?'common.confirm':b.textContent,
         onClose(){
           if(saved && o.isConnected && el.dataset.navGen===generation) {
             toast(t('common.saved'),'success');
@@ -395,6 +407,9 @@ async function purchaseOrders(el, host, params) {
             f.elements.units.max=current.quantity-current.receivedQuantity;
           }
           fileInput = f.querySelector('[data-offer-upload]');
+          if (fileInput) f.elements.description.maxLength = 2000;
+          if (editing) f.querySelectorAll('[data-offer-file]').forEach(btn => btn.onclick = () =>
+            viewAuthed('/api/dashboard/purchases/'+encodeURIComponent(id)+'/documents/'+encodeURIComponent(btn.dataset.offerFile)+'/download'));
           if(action==='quote')Object.assign(f.elements.total,{step:'0.01',min:'0.01'});
         },
         onSubmit:async d=>{
@@ -412,7 +427,8 @@ async function purchaseOrders(el, host, params) {
             attachment = {filename:file.name,base64};
           }
           try {
-            saved=await api(url,{method:'POST',body:{...d,id,quoteCount,attachment,action,requestId,
+            saved=await api(url,{method:'POST',body:{...d,id,quoteCount,quoteVersions,attachment,action,requestId,
+              ...(editing ? {quoteIndex,version:editing.version ?? 0,description:d.description ?? ''} : {}),
               approvalId:current?.approvalId,...(hardware?readReceipt():{}),...readOld()}});
           }catch(err){
             // Approvers and budget are read again, so what is sent next is what is shown.

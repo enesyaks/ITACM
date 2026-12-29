@@ -91,3 +91,24 @@ test('The renewal module switch and its page are gone; every step for an old dev
   for (const file of ['views/approvals.js', 'views/my-tickets.js']) assert.match(read(file), /purchaseBalance\((r|a)\.balance\)/, file);
   assert.match(read('views/tickets.js'), /\.\.\.balanceRows\(a\.balance\)/);
 });
+
+test('offer comparison preserves vendor indices, prices, descriptions and files', () => {
+  const ctx = load();
+  const offers = [300, 120, 440, 90].map((total,i) => ({vendor:'Supplier '+i, total, currency:'TRY'}));
+  offers[1].description = '<notes>';
+  offers[1].document = {id:'doc',filename:'price.pdf'};
+  offers[1].extraDocuments = [{id:'terms',filename:'terms.pdf'}];
+  const request = {currentLevel:0,payload:{offers,snapshot:{quantity:2}}};
+  const table = ctx.offerComparison(request, 'detail');
+  assert.equal((table.match(/name="previewOffer"/g)||[]).length,4);
+  assert.match(table,/60 TRY/);
+  assert.match(table,/&#60;notes&#62;/);
+  assert.match(table,/price\.pdf.*?terms\.pdf/s);
+  assert.match(table,/Lowest price/);
+  assert.doesNotMatch(table,/ checked/);
+  assert.match(ctx.offerComparison(request,true,0),/name="offer" value="0" checked/);
+  offers[2].currency = 'USD';
+  assert.doesNotMatch(ctx.offerComparison(request,true),/Lowest price/);
+  request.currentLevel = 1;
+  assert.doesNotMatch(ctx.offerComparison(request,'detail'),/type="radio"/);
+});
