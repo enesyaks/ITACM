@@ -1,0 +1,43 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const db = require('./helpers/db');
+
+test('IT can reclaim only a current unused seat, once and within scope', db.skipReason ? {skip:db.skipReason} : {}, async t=>{
+  await db.setup();
+  t.after(()=>db.teardown());
+  const {query}=require('../../src/providers/postgres/pool');
+  const v=require('../../src/providers/postgres/verificationService');
+  const lic=require('../../src/providers/postgres/licenseService');
+  const email='holder2@test.local';
+  const employee=await db.makeEmployee({email,fullName:'Holder Two'});
+  const {rows:[holder]}=await query("INSERT INTO users(username,email,password_hash,role) VALUES ('holder2',$1,'x','Portal') RETURNING id AS uid,email,role,username",[email]);
+  const product=await db.makeLicense();
+  const assign=()=>lic.assignLicense(product.id,employee.id,db.IT_USER);
+  await assign();
+  const respond=async result=>{
+    await v.start({months:0,reviewBy:'employee',departments:['IT']},db.IT_USER,['IT'],true);
+    const [item]=(await v.mine(holder)).checks;
+    await v.answer(item.id,{result},holder);
+    return item.id;
+  };
+  const used=async()=> (await query('SELECT used_seats FROM licenses WHERE id=$1',[product.id])).rows[0].used_seats;
+  const old=await respond('unused');
+  assert.equal(await used(),1);
+  await assert.rejects(v.reclaimLicense(old,db.IT_USER,['HR']),{status:404});
+  const newer=await respond('using');
+  await assert.rejects(v.reclaimLicense(old,db.IT_USER),{status:409});
+  await assert.rejects(v.reclaimLicense(newer,db.IT_USER),{status:404});
+  const id=await respond('unused');
+  const issues=async()=> (await v.dashboard(['IT'],true)).issues;
+  assert.deepEqual((await issues()).map(i=>i.actionable),[true,false]);
+  const results=await Promise.allSettled([1,2].map(()=>v.reclaimLicense(id,db.IT_USER,['IT'])));
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal(await used(),0);
+  assert.ok((await issues()).every(i=>i.revoked&&!i.actionable));
+  const {rows:[answer]}=await query('SELECT result,closed_by FROM verification_items WHERE id=$1',[id]);
+  assert.equal(answer.result,'unused');
+  assert.equal(answer.closed_by,db.IT_USER.uid);
+  await assign();
+  await assert.rejects(v.reclaimLicense(id,db.IT_USER));
+  assert.equal(await used(),1);
+});

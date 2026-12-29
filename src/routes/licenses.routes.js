@@ -24,6 +24,11 @@ router.get('/verification',readReview,asyncHandler(async(req,res)=>{
 router.get('/verification/:id',readReview,asyncHandler(async(req,res)=>{
   res.json({success:true,data:await review.detail(req.params.id,req.reviewScope,true)});
 }));
+router.post('/verification/:id/reclaim',readReview,
+  requireAnyPermission([['license','assign'],['license','unassign'],['license','manage']]),
+  asyncHandler(async(req,res)=>{
+    res.json({success:true,data:await review.reclaimLicense(req.params.id,req.user,req.reviewScope)});
+  }));
 router.post('/verification/preview',writeReview,asyncHandler(async(req,res)=>{
   res.json({success:true,data:await review.start(req.body,req.user,req.reviewScope,true,true)});
 }));

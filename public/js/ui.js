@@ -983,6 +983,7 @@ const CONFIRMS = {
   endMine: ['caution', 'logout', 'end', ['cf.end.1'], '', { ok: 'cf.end.ok' }],
   sell: ['final', 'sell', 'do', 2, 'cf.u.no', { purple: true }],
   report: ['caution', 'event_busy', 'del', 1, 'cf.u.again'],
+  reclaimSeat: ['caution', 'assignment_return', 'do', 1, null],
   verifStop: ['caution', 'event_busy', 'do', 2],
   rules: ['caution', 'rule', 'start', 1],
   retryJob: ['caution', 'replay', 'start', 2, '', { ok: 'cf.retry' }],

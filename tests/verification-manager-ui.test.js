@@ -101,3 +101,50 @@ test('items nobody could be asked about are not counted as answers or issues', a
   assert.match(panel.innerHTML, /<strong>2\/5<\/strong>vf\.progress/);
   assert.match(panel.innerHTML, /40% · 2 \/ 5 vf\.progress · 1 vf\.issues · 1 vf\.returned · 4 vf\.unrouted/);
 });
+
+test('unused license: inform the holder that IT must reclaim the seat', async ()=>{
+  const s=screen((url,opts)=>opts?{result:'unused'}:{receipts:[],history:[],checks:[item('seat','license')]});
+  await s.mine();
+  await s.answer('seat','unused');
+  assert.deepEqual(s.toasts,['vf.unusedSent']);
+});
+
+test('license dashboard: require permission and confirmation, refresh after reclaim',async()=>{
+  let allowed=false,confirmed=false,posts=0;
+  const issue={id:'seat',name:'Holder',note:'Zoom Pro',department:'IT',kind:'license',result:'unused',at:new Date(),actionable:true};
+  const btn={dataset:{v:'reclaimSeat'},parentElement:{dataset:{id:'seat'}}};
+  const panel={querySelectorAll:s=>s==='[data-v]'?[btn]:[]};
+  const host={querySelector:()=>panel,querySelectorAll:()=>[]};
+  const context=vm.createContext({
+    Auth:{canIam:(_,action)=>action==='read'||(allowed&&action==='unassign')},
+    location:{hash:''},URLSearchParams,t:k=>k,esc:String,i18nLang:()=>'tr',toast(){},
+    confirmAction:async(action,opts)=>{
+      assert.equal(action,'reclaimSeat');
+      assert.equal(opts.name,'Zoom Pro');
+      assert.equal(opts.sub[0],'Holder');
+      return confirmed&&opts.run();
+    },
+    api:async(url,opts)=>{
+      if(!opts)return {rounds:[],issues:[issue]};
+      assert.equal(url,'/licenses/verification/seat/reclaim');
+      assert.equal(opts.method,'POST');
+      posts++;
+      issue.actionable=false;issue.revoked=new Date();
+      return {softwareName:'Zoom Pro'};
+    }
+  });
+  vm.runInContext(read('verification.js')+';this.V=Verification',context);
+  const render=()=>context.V.admin({querySelector:()=>host},true);
+  await render();
+  assert.doesNotMatch(panel.innerHTML,/data-v="reclaimSeat"/);
+  allowed=true;
+  await render();
+  assert.match(panel.innerHTML,/data-v="reclaimSeat"/);
+  await btn.onclick();
+  assert.equal(posts,0);
+  confirmed=true;
+  await btn.onclick();
+  assert.equal(posts,1);
+  assert.match(panel.innerHTML,/vf.reclaimedSeat/);
+  assert.doesNotMatch(panel.innerHTML,/data-v="reclaimSeat"/);
+});

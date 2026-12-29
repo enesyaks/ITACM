@@ -78,7 +78,7 @@ const Verification = (() => {
               try{
                 const data=await api('/me/verification/'+id,{method:'POST',body:{result,note}});
                 if(ov.isConnected) closeModal();
-                toast(label(data.ticketFailed?'failed':'saved'),data.ticketFailed?'error':'success');
+                toast(label(data.ticketFailed?'failed':result==='unused'?'unusedSent':'saved'),data.ticketFailed?'error':'success');
                 if(el.isConnected && el.closest('#view') && ['accept','dispute'].includes(result)){
                   await Views.myZimmet(el.closest('#view'));
                 }else await mine(el);
@@ -217,6 +217,19 @@ const Verification = (() => {
       ${rest.length?`<details><summary>${esc(label('more').replace('{n}',rest.length))}</summary>${rest.map(line).join('')}</details>`:''}</section>`;
   }
 
+  function seatIssue(i,canReclaim){
+    const manager=i.kind==='license_manager';
+    return `<article class="vf-part" data-issue="${i.id}">
+      <strong>${esc(i.name)} · <bdi dir="ltr">${esc(i.note)}</bdi></strong>
+      <small>${esc([i.department,stamp(i.at)].filter(Boolean).join(' · '))}</small>
+      <small>${manager?esc(t('hr.manager'))+' · '+esc(i.reviewer||'—'):esc(t('ws.employee'))} · ${resultLabel(i.result,viewOf(i.kind))}</small>
+      ${i.actionable?`<div class="vf-actions" data-id="${i.id}"><span class="pill pill-amber">${label('pending')}</span>
+        ${canReclaim?`<button type="button" data-v="reclaimSeat" class="btn btn-outline">${icon('assignment_return')}${esc(t('cf.reclaimSeat.ok'))}</button>`:''}</div>`
+        :i.revoked?`<small><span class="pill pill-emerald">${label('reclaimedSeat')}</span> · ${stamp(i.revoked)}</small>`
+        :`<small>${label('history')}</small>`}
+    </article>`;
+  }
+
   function admin(el,seats=false){
     const endpoint=seats?'/licenses/verification':'/handovers/verification';
     const reviewer=r=>t(r.audience_type==='manager'?'hr.manager':'ws.employee');
@@ -226,6 +239,7 @@ const Verification = (() => {
     if (!Auth.canIam(seats?'license':'handover','read') || !Auth.canIam('employee','read')) return;
     const grid=el.querySelector('.ho-grid');
     const manage=seats?(Auth.canIam('license','assign')||Auth.canIam('license','manage')):Auth.canIam('handover','update');
+    const canReclaim=seats&&(manage||Auth.canIam('license','unassign'));
     host.innerHTML=seats?'<div data-dashboard></div>':`<div class="vf-tabs">${button('basket','assignment',true)}${button('desk','fact_check')}</div><div data-dashboard></div>`;
     const panel=host.querySelector('[data-dashboard]');
     host.querySelectorAll('.vf-tabs button').forEach(btn=>btn.onclick=()=>{
@@ -344,11 +358,11 @@ const Verification = (() => {
               <div class="vf-actions" data-id="${r.id}" data-plan="${r.plan}">${button(r.finished?'report':'open','list')}${manage&&first&&(!seats||!r.finished||r.next_run)?button('channel','tune'):''}${manage&&first&&r.next_run?button('stop','event_busy'):''}</div></article>`;
           }).join('')||`<div class="vf-part">${label('empty')}</div>`}</section>
           <section class="vf"><header>${icon('flag')}<strong>${label('issues')}</strong></header>
-          ${issues.map(i=>`<article class="vf-part" data-issue="${i.id}"><strong>${esc(i.name||'—')}</strong>
-            <small>${seats?t(i.kind==='license_manager'?'hr.manager':'ws.employee')+' · ':''}${resultLabel(i.result,seats?'seat':viewOf(i.kind))} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
+          ${issues.map(i=>seats?seatIssue(i,canReclaim):`<article class="vf-part" data-issue="${i.id}"><strong>${esc(i.name||'—')}</strong>
+            <small>${resultLabel(i.result,viewOf(i.kind))} · ${date(i.at)} ${i.result==='dispute'?ref(i.receipt_id||i.id):''}</small>
             ${i.reviewer?`<small>${label('responder')} · ${esc(i.reviewer)}</small>`:''}
             ${i.labels?`<div class="cell-sub" style="overflow-wrap:anywhere">${esc(i.labels.join(' · '))}</div>`:''}
-            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${seats?'':i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
+            <p style="overflow-wrap:anywhere">${esc(i.note)}</p>${i.review_ticket?`<a href="#/tickets?open=${i.review_ticket}">${label('ticket')} ↗</a>`:label('noTicket')}
             ${manage && i.result==='dispute' && (!i.review_ticket||Auth.canIam('ticket','update'))?
               `<div class="vf-actions" data-id="${i.id}">${button('resend','forward_to_inbox',true)}${i.labels.length===1?button('reclaim','assignment_return'):''}</div>`:''}</article>`).join('')||`<div class="vf-part">${label('none')}</div>`}</section></div>`;
         const focus=new URLSearchParams(location.hash.split('?')[1]).get('dispute');
@@ -389,6 +403,21 @@ const Verification = (() => {
         panel.querySelectorAll('[data-v]').forEach(btn=>btn.onclick=async()=>{
           const {plan,id}=btn.parentElement.dataset;
           const action=btn.dataset.v;
+          if(action==='reclaimSeat'&&canReclaim){
+            const issue=issues.find(i=>i.id===id&&i.actionable);
+            if(!issue)return;
+            const result=await confirmAction(action,{
+              name:issue.note,sub:[issue.name,issue.department],
+              rows:[[label('responder'),issue.reviewer],[label('answerDate'),stamp(issue.at)]],
+              refresh:load,errorText:err=>[404,409].includes(err.status)?label('reviewGone'):err.message,
+              run:()=>api(endpoint+'/'+id+'/reclaim',{method:'POST'})
+            });
+            if(result){
+              toast(t('lic.revokedToast').replace('{name}',()=>result.softwareName).replace('{emp}',()=>issue.name),'success');
+              await load();
+            }
+            return;
+          }
           if(['resend','reclaim'].includes(action)){
             const issue=issues.find(i=>i.id===id);
             const reclaim=action==='reclaim';

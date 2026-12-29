@@ -209,6 +209,28 @@ const unsettled = `i.closed_at IS NULL AND NOT EXISTS (
     AND ((later.result IN ('held','missing','damaged','using','unused','notMine') AND later.answered>coalesce(i.answered,r.started))
       OR (i.result='unrouted' AND later.result='unrouted' AND (lr.started,later.id)>(r.started,i.id))))`;
 
+// Recheck the response under the assignment lock. A later answer or a new
+// assignment (even for the same person) must never release the wrong seat.
+const canReclaim = `(${unsettled} AND ${currentSeat})`;
+const unusedSeats = `FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id
+    JOIN verification_plans p ON p.id=r.plan_id JOIN employees e ON e.id=i.employee_id
+    LEFT JOIN employees reviewer ON reviewer.id=i.reviewer_id
+    LEFT JOIN license_assignments a ON a.id=i.item_id AND a.employee_id=i.employee_id
+    WHERE p.${forLicenses} AND i.kind IN ('license','license_manager') AND i.result='unused'
+    AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1)))`;
+
+async function reclaimLicense(id,user,scope=null) {
+  if (!isUuid(id)) throw HttpError.badRequest('Invalid response');
+  const {rows:[item]}=await query(`SELECT i.item_id ${unusedSeats} AND i.id=$2`,[scope,id]);
+  if (!item) throw HttpError.notFound('Response not found');
+  return require('./licenseService').revokeAssignment(item.item_id,user,async c=>{
+    const found=await c.query(`SELECT i.id ${unusedSeats} AND i.id=$2 AND i.item_id=$3
+      AND ${canReclaim} FOR UPDATE OF i,e`,[scope,id,item.item_id]);
+    if (!found.rowCount) throw HttpError.conflict('Review unavailable');
+    await c.query('UPDATE verification_items SET closed_at=now(),closed_by=$2 WHERE id=$1',[id,user.uid]);
+  });
+}
+
 async function toReview(scope,licenses) {
   const {rows}=await query(`SELECT i.id,i.kind,i.result,i.label,e.full_name AS name,e.department,reviewer.full_name AS reviewer,
       coalesce(i.answered,r.started) AS at,count(*) OVER()::int AS total
@@ -241,10 +263,10 @@ async function dashboard(scope=null,licenses=false) {
     LEFT JOIN verification_items i ON i.round_id=r.id LEFT JOIN employees e ON e.id=i.employee_id
     WHERE (p.${forLicenses})=$2 AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1)))
     GROUP BY r.id,p.id ORDER BY r.started DESC`,[scope,licenses]);
-  const issues = licenses ? await query(`SELECT i.id,i.label AS note,i.kind,e.full_name AS name,coalesce(i.answered,r.started) AS at,i.result
-    FROM verification_items i JOIN verification_rounds r ON r.id=i.round_id JOIN verification_plans p ON p.id=r.plan_id
-    JOIN employees e ON e.id=i.employee_id WHERE p.${forLicenses} AND i.result='unused'
-    AND ($1::text[] IS NULL OR (p.departments <@ $1 AND e.department=ANY($1))) ORDER BY at DESC LIMIT 100`,[scope])
+  const issues = licenses ? await query(`SELECT i.id,i.label AS note,i.kind,e.full_name AS name,e.department,
+    reviewer.full_name AS reviewer,i.answered AS at,i.result,a.revoked_at AS revoked,
+    ${canReclaim} AS actionable
+    ${unusedSeats} ORDER BY actionable DESC,at DESC,i.id LIMIT 100`,[scope])
     : await query(`SELECT h.id,h.receipt_id,h.employee_name AS name,h.disputed_at AS at,h.dispute_reason AS note,h.review_ticket,'dispute' AS result,
     (SELECT jsonb_agg(coalesce(x->>'phoneNumber',x->>'assetTag',x->>'serialNumber')) FROM jsonb_array_elements(h.items) x) AS labels,
     jsonb_array_length(h.dispute_log) AS version,NULL AS kind,NULL AS reviewer
@@ -362,6 +384,9 @@ async function answer(id,body,user,ip) {
     if (!isUuid(id)) throw HttpError.badRequest('Invalid assignment');
     return withTransaction(async c=>{
       const e = await employee(c,user);
+      // Serialize a new license response with IT acting on a previous one.
+      await c.query(`SELECT a.id FROM license_assignments a JOIN verification_items i ON i.item_id=a.id
+        WHERE i.id=$1 AND i.reviewer_id=$2 AND i.kind IN ('license','license_manager') FOR UPDATE OF a`,[id,e.id]);
       const updated = await c.query(`UPDATE verification_items i SET result=$3,answered=now(),response_user=$4
         WHERE i.id=$1 AND i.reviewer_id=$2 AND i.result IS NULL
           AND (i.kind IN ('license','license_manager') OR ($3='notMine' AND i.kind=ANY($5)))
@@ -539,7 +564,7 @@ async function decide(id,body,user,scope){
   return {ticket:ticket?.id};
 }
 
-module.exports = { decide,currentReceipts,remind,setChannel,detail,mine,answer,start,stop,sweep,dashboard,closeReview };
+module.exports = { reclaimLicense,decide,currentReceipts,remind,setChannel,detail,mine,answer,start,stop,sweep,dashboard,closeReview };
 
 async function resolveConfirmedTicket(existing,id,label){
   const desk=require('./ticketService');

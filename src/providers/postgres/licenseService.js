@@ -551,7 +551,7 @@ async function assignLicense(licenseId, employeeId, itUser) {
 }
 
 /** Revoke a software assignment (zimmet düşürme) and free the seat. */
-async function revokeAssignment(assignmentId, itUser) {
+async function revokeAssignment(assignmentId, itUser, beforeRevoke) {
   if (!isUuid(assignmentId)) throw HttpError.notFound(`Assignment ${assignmentId} not found`);
 
   return withTransaction(async (t) => {
@@ -559,6 +559,7 @@ async function revokeAssignment(assignmentId, itUser) {
     const a = res.rows[0];
     if (!a) throw HttpError.notFound(`Assignment ${assignmentId} not found`);
     if (a.revoked_at) throw HttpError.conflict('This assignment is already revoked');
+    if (beforeRevoke) await beforeRevoke(t, a);
 
     await t.query(
       'UPDATE license_assignments SET revoked_at = now(), revoked_by = $2 WHERE id = $1',
