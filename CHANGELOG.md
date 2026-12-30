@@ -4,6 +4,17 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.26.1] — 2026-12-30
+
+### Security
+
+- Fix [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr) by replacing the bundled minimatch 11.0.10 with 11.0.31. The ExcelJS 6.0.2 runtime and browser code are unchanged. Archiver is now installed separately by npm.
+- Add a regression test that reads a streamed Excel export using the browser import library.
+
+### Upgrade
+
+Rebuild the application image or run npm ci from the complete release source, including the vendor directory. No new database migrations since v1.26.0.
+
 ## [1.26.0] — 2026-12-30
 
 ### Before you upgrade

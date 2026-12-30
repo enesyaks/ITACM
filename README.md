@@ -6,7 +6,7 @@
 
 ITACM is an open-source application for IT teams that runs on your own server. It keeps devices, employee handovers, licenses, purchases and support tickets in one place, so you can see who has a device, what went wrong with it and what it has cost.
 
-[![v1.26.0](https://img.shields.io/badge/release-v1.26.0-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.26.0)
+[![v1.26.1](https://img.shields.io/badge/release-v1.26.1-5146D9?style=flat-square)](https://github.com/enesyaks/ITACM/releases/tag/v1.26.1)
 [![MIT](https://img.shields.io/badge/license-MIT-147C73?style=flat-square)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/Docker-Compose-1267AD?style=flat-square)](docker-compose.yml)
 [![12 languages](https://img.shields.io/badge/languages-12-26375D?style=flat-square)](public/js/i18n.js)

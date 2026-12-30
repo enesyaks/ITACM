@@ -7,6 +7,7 @@ ENV NODE_ENV=production
 RUN apk add --no-cache su-exec postgresql-client unzip
 
 COPY package*.json ./
+COPY vendor/ ./vendor/
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY src ./src

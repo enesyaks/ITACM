@@ -1,6 +1,6 @@
 {
   "name": "itacm",
-  "version": "1.26.0",
+  "version": "1.26.1",
   "description": "IT Asset Control Pro — self-hosted IT asset management (PostgreSQL + Docker Compose) with a built-in web UI",
   "main": "server.js",
   "engines": {
@@ -37,7 +37,7 @@
   ],
   "license": "MIT",
   "dependencies": {
-    "@andreeewill/exceljs": "6.0.2",
+    "@andreeewill/exceljs": "file:vendor/andreeewill-exceljs-6.0.2.tgz",
     "@aws-sdk/client-s3": "^3.1194.0",
     "@aws-sdk/lib-storage": "^3.1194.0",
     "@smithy/node-http-handler": "^4.14.2",
@@ -68,6 +68,7 @@
     "url": "https://github.com/enesyaks/ITACM.git"
   },
   "overrides": {
+    "readdir-glob@3": { "minimatch": "^11.0.25" },
     "uuid": "^11.1.1"
   },
   "optionalDependencies": {
