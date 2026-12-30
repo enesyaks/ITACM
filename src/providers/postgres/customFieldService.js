@@ -108,4 +108,11 @@ async function setValues(entity, entityId, values) {
   return getValues(entity, entityId);
 }
 
-module.exports = { listDefs, upsertDef, deleteDef, getValues, setValues, ENTITIES };
+// Only the IDs already returned by the authorized inventory query.
+async function assetValues(ids) {
+  const { rows } = await query(`SELECT entity_id, jsonb_object_agg(field_key, value_text) AS fields
+    FROM custom_field_values WHERE entity='asset' AND entity_id=ANY($1::uuid[]) GROUP BY entity_id`, [ids]);
+  return new Map(rows.map(row => [row.entity_id, row.fields]));
+}
+
+module.exports = { assetValues, listDefs, upsertDef, deleteDef, getValues, setValues, ENTITIES };

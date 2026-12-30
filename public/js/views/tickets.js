@@ -90,9 +90,11 @@ function confirmDecision(a, decision, opts) {
   const kind = { asset_scrap: 'lc.scrap', asset_sale: 'lc.sale', purchase_request: 'ws.purchase', loan_extension: 'lc.extension' }[a.type];
   return confirmAction(id, {
     review,
-    name: a.summary || a.resourceRef || t('mtk.apGeneric'),
+    name: approvalSummary(a) || a.resourceRef || t('mtk.apGeneric'),
     sub: [kind && t(kind), a.requesterName],
     rows: [
+      ...(a.exit ? [[t('hr.notes'), a.exit.notes || '—'],
+        [t('myz.assets') + ' (' + a.exit.assets.length + ')', a.exit.assets.join(', ') || '—']] : []),
       requestAmount(a.payload) || [],
       ...balanceRows(a.balance),
       ...(loan ? [[t('lc.returnDue'), due && fmtDate(due)], [t('lc.newDate'), requested && fmtDate(requested)]] : []),
@@ -1446,13 +1448,22 @@ Views.tickets = async function (el, params = {}) {
     openModal({
       title:t('tk.slaSettings'), icon:'schedule', wide:true,
       body:`<div class="desk-sla">
-        <div class="desk-info"><span class="ms">timer</span><div><strong>${esc(t('desk.clock'))}</strong>
+        <div class="desk-info"><span class="ms">timer</span><div><strong>${esc(t('tk.slaSettings'))}</strong>
           <p>${esc(t('tk.slaHint'))}</p></div></div>
         ${[...TK_PRIORITY].reverse().map(p=>`<section>
           <div>${pill(TK_PRIORITY_PILL[p],tkPriorityLabel(p))}</div>
           ${field(p,'resp','tk.sla.response',cfg[p].responseMins)}
           ${field(p,'res','tk.sla.resolution',cfg[p].resolveMins)}
         </section>`).join('')}
+        <label class="line18"><input type="checkbox" id="sla-work" ${cfg.calendar?'checked':''}>
+          <span>${esc(t('desk.workdays'))}</span></label>
+        <p id="sla-always">${esc(t('desk.clock'))}</p>
+        <fieldset id="sla-calendar">
+          <legend>Europe/Istanbul</legend>
+          <label>${esc(t('desk.starts'))}<input type="time" id="sla-start" value="${esc(cfg.calendar?.start || '09:00')}"></label>
+          <label>${esc(t('desk.ends'))}<input type="time" id="sla-end" value="${esc(cfg.calendar?.end || '18:00')}"></label>
+          <label>${esc(t('desk.holidays'))}<textarea id="sla-holidays" placeholder="2027-01-01">${esc((cfg.calendar?.holidays || []).join('\n'))}</textarea></label>
+        </fieldset>
         <label class="line18"><input type="checkbox" id="sla-escalate" ${cfg.escalateToAdmins?'checked':''}>
         <span>${ui18('late')} → ${esc(t('ops.action.admins'))}</span></label>
         <div role="alert" class="form-error"></div></div>`,
@@ -1476,7 +1487,21 @@ Views.tickets = async function (el, params = {}) {
               if(!ok)valid=false;
             }
           }
-          $('.desk-sla .form-error',ov).textContent=valid?'':t('desk.badMinutes');
+          const work = $('#sla-work',ov).checked;
+          $('#sla-always',ov).hidden = work;
+          $('#sla-calendar',ov).hidden = !work;
+          let error = valid ? '' : t('desk.badMinutes');
+          if (work) {
+            const start = $('#sla-start',ov).value, end = $('#sla-end',ov).value;
+            const holidays = $('#sla-holidays',ov).value.split(/[\s,;]+/).filter(Boolean);
+            if (!start || !end || start >= end || holidays.length > 366 ||
+                holidays.some(x => !/^\d{4}-\d{2}-\d{2}$/.test(x) || !Number.isFinite(Date.parse(x)) || new Date(x).toISOString().slice(0,10) !== x)) {
+              error = t('desk.calendarInvalid');
+              valid = false;
+            }
+            body.calendar = { start, end, holidays };
+          }
+          $('.desk-sla .form-error',ov).textContent=error;
           save.disabled=!valid;
           return valid?body:null;
         }
@@ -2929,7 +2954,7 @@ Views.tickets = async function (el, params = {}) {
               try { await api('/tickets/' + encodeURIComponent(id) + '/documents', { method: 'POST', body: { base64: await readReplyB64(f), filename: f.name, internal: vf.internal, staffOnly: vf.staffOnly, commentId } }); }
               catch { failed++; }
             }
-            if(failed)toast(t('mtk.someAttachFailed').replace('{n}',failed),'error');
+            if(failed)toast(t('mtk.replyAttachFailed').replace('{n}',failed),'error');
             if(ov.isConnected){closeModal(); openTicket(id, opts); refresh(); }
           } catch (err) { reply.inert=false; toast(err.message, 'error'); }
         });

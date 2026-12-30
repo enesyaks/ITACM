@@ -132,7 +132,14 @@ async function assetCaps(user) {
   ]);
   // create/update ≠ list. Listing needs read | manage | assign | unassign.
   const canWrite = !!(manage || create || update);
-  const canList = !!(read || manage || unassign || assign);
+  // A location-constrained read is not an unrestricted read. Keep the
+  // server-side predicate separate from any user-supplied location filter.
+  const scoped = !read && !manage && !unassign && !assign && user.permissionGroupId
+    ? await Promise.all(['location', 'company'].map(type => permissionService.getConstraintScope(user, 'asset', 'read', type))) : [];
+  const [offices, companies] = scoped;
+  const readCompanies = companies?.length ? companies.map(x => x.toLowerCase()) : null;
+  const readLocations = offices?.length ? offices.map(x => x.toLowerCase()) : null;
+  const canList = !!(read || manage || unassign || assign || readLocations || readCompanies);
   const fullInventory = !!(read || manage);
   const unassignScopeOnly = !!(unassign && !assign && !fullInventory);
   const assignScopeOnly = !!(assign && !unassign && !fullInventory);
@@ -145,7 +152,7 @@ async function assetCaps(user) {
     read, create, update, manage, unassign, assign,
     canWrite,
     canManage: canWrite, // write surface alias
-    canList,
+    canList, readLocations, readCompanies,
     fullInventory,
     unassignScopeOnly,
     assignScopeOnly,
@@ -155,6 +162,11 @@ async function assetCaps(user) {
 }
 
 function assertAssetInScope(caps, asset) {
+  if ((caps.readLocations || caps.readCompanies)
+      && !caps.readLocations?.includes(String(asset.location || '').toLowerCase())
+      && !caps.readCompanies?.includes(asset.companyId)) {
+    throw HttpError.forbidden('Asset outside your inventory scope');
+  }
   if (!caps.forcedStatuses) return;
   if (!caps.forcedStatuses.includes(asset.status)) {
     throw HttpError.forbidden(
@@ -179,7 +191,11 @@ router.get('/', asyncHandler(async (req, res) => {
   if (caps.forcedStatuses) {
     query.status = caps.forcedStatuses.join(',');
   }
-  const list = await assetService.listAssets(query);
+  const list = await assetService.listAssets(query, caps.readLocations, caps.readCompanies);
+  if (query.includeFields === '1' && caps.read && await permissionService.checkPermission(req.user, 'integration', 'read')) {
+    const values = await require('../providers/postgres/customFieldService').assetValues(list.items.map(a => a.id));
+    for (const item of list.items) item.customFields = values.get(item.id) || {};
+  }
   res.json({ success: true, data: await redactCosts(req.user, 'asset', list) });
 }));
 
@@ -188,7 +204,7 @@ router.get('/summary', asyncHandler(async (req, res) => {
   const caps = await assetCaps(req.user);
   if (!caps.canList) throw HttpError.forbidden('Access denied: insufficient permissions for asset:read');
   res.json({ success: true, data: await assetService.assetSummary({
-    categories: req.query.categories, status: caps.forcedStatuses?.join(','),
+    readLocations: caps.readLocations, readCompanies: caps.readCompanies, categories: req.query.categories, status: caps.forcedStatuses?.join(','),
   }) });
 }));
 

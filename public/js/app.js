@@ -107,13 +107,13 @@ const HR_ALLOWED_HASHES = new Set(['#/hr', '#/zimmetlerim']);
  * what they came to decide.
  */
 function selfServiceTarget(rawHash, params) {
-  if (!moduleOn('ticketing')) return null;
   if (params && params.approval && (rawHash === '#/tickets' || rawHash === '#/approvals')) {
     return `#/my-tickets?approval=${encodeURIComponent(params.approval)}`;
   }
   if (rawHash === '#/approvals' && params && params.open) {
     return `#/my-tickets?approval=${encodeURIComponent(params.open)}`;
   }
+  if (!moduleOn('ticketing')) return null;
   // Older approval notifications did not identify the request.
   if (rawHash === '#/approvals') return '#/my-tickets';
   if (rawHash === '#/tickets' && params && params.open) {
@@ -437,13 +437,15 @@ async function navigate() {
   const hash = ROUTES[rawHash] ? rawHash : homeHash;
   const route = ROUTES[hash];
   // Portal accounts are confined to their own zimmet page (+ their own tickets).
-  const portalOk = hash === PORTAL_HASH || isSelfServiceHash(hash);
+  // Managers can decide non-ticket requests even without the service desk.
+  const approvalOnly = hash === '#/my-tickets' && !!params.approval && !moduleOn('ticketing');
+  const portalOk = approvalOnly || hash === PORTAL_HASH || isSelfServiceHash(hash);
   if (isPortalUser() && !portalOk) {
     const carried = selfServiceTarget(rawHash, params);
     if (carried) { location.hash = carried; return; }
     location.hash = PORTAL_HASH; return;
   }
-  if (isHrConfined() && !(HR_ALLOWED_HASHES.has(hash) || isSelfServiceHash(hash))) {
+  if (isHrConfined() && !approvalOnly && !(HR_ALLOWED_HASHES.has(hash) || isSelfServiceHash(hash))) {
     const carried = selfServiceTarget(rawHash, params);
     if (carried) { location.hash = carried; return; }
     location.hash = HR_HOME_HASH; return;
@@ -451,7 +453,7 @@ async function navigate() {
   // Mirror permittedNavEntries: a portalOnly route or a disabled optional module
   // must bounce home on direct-URL / stale-bookmark hits (the sidebar hides them).
   if (route.portalOnly && !isPortalUser() && !isHrConfined()) { location.hash = homeHash; return; }
-  if (route.module && !moduleOn(route.module)) { location.hash = homeHash; return; }
+  if (!approvalOnly && route.module && !moduleOn(route.module)) { location.hash = homeHash; return; }
   // Typing #/hr by hand must not work for IT either — approving happens on the
   // Dashboard, and this page is scoped to the people who file the tickets.
   if (route.hrOnly && !isHrUser()) { location.hash = homeHash; return; }
@@ -2256,11 +2258,22 @@ function renderObMigrate() {
   $('#ob-migrate-back', host)?.addEventListener('click', () => {
     obPhase = 'choice'; renderTour();
   });
-  $('#ob-migrate-go', host)?.addEventListener('click', () => submitObMigrate(host));
+  const action = $('#ob-migrate-go', host);
+  const preview = document.createElement('p');
+  preview.setAttribute('role','status');
+  action.parentElement.before(preview);
+  const reset = () => {
+    action.textContent = t('integration.emailTemplatePreview');
+    preview.textContent = '';
+    delete action.dataset.reviewed;
+  };
+  reset();
+  $('#ob-migrate-file',host).addEventListener('change',reset);
+  action.addEventListener('click', () => submitObMigrate(host, preview));
   setObIndicator();
 }
 
-async function submitObMigrate(host) {
+async function submitObMigrate(host, preview) {
   const errBox = $('#ob-migrate-error', host);
   const btn = $('#ob-migrate-go', host);
   const fileInp = $('#ob-migrate-file', host);
@@ -2284,7 +2297,9 @@ async function submitObMigrate(host) {
   }
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch('/api/setup/migrate', {
+    const reviewing = !btn.dataset.reviewed;
+    fileInp.disabled = true;
+    const res = await fetch('/api/setup/migrate' + (reviewing ? '?preview=1' : ''), {
       method: 'POST',
       headers: { 'X-Setup-Token': setupToken },
       body: file,
@@ -2294,12 +2309,20 @@ async function submitObMigrate(host) {
     if (!res.ok || json.success === false) {
       throw new Error(serverText(json?.error, json?.details) || `${t('common.error')} (${res.status})`);
     }
+    if (reviewing) {
+      if (!json.data?.preview) throw new Error(t('common.error'));
+      preview.textContent = file.name + ' · ' + tx('ob.packageSummary',json.data);
+      btn.dataset.reviewed = '1';
+      btn.textContent = t('ob.migrateUpload');
+      return;
+    }
     toast(t('ob.migrateDone'), 'success');
     await loadAppConfig();
     location.reload();
   } catch (err) {
     if (errBox) { errBox.textContent = err.message || String(err); errBox.classList.remove('hidden'); }
   } finally {
+    fileInp.disabled = false;
     if (btn) btn.disabled = false;
   }
 }

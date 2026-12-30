@@ -98,7 +98,7 @@ async function adjustStock(consumableId, delta) {
 
     const next = c.total_stock + change;
     if (next > 2147483647) throw HttpError.badRequest('Stock exceeds the supported maximum');
-    if (next < 0) throw HttpError.conflict(`${c.item_name}: only ${c.total_stock} in stock, cannot remove ${-change}`);
+    if (next < 0) throw HttpError.conflict(`${c.item_name}: only ${c.total_stock} in stock, cannot remove ${-change}`, { code: "stock_short", value: String(c.total_stock) });
 
     await t.query('UPDATE consumables SET total_stock = $2 WHERE id = $1', [consumableId, next]);
     return {

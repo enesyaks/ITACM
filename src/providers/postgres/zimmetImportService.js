@@ -360,16 +360,17 @@ async function commit(batchId, assignments, user) {
     try {
       const emp = isUuid(empId) ? await assertInScope(empId, departments) : null;
       if (!emp) throw HttpError.notFound('Employee not found or outside your scope');
-      await documentService.saveDocument({
+      const saved = await documentService.saveDocument({
         handoverId: null, employeeId: emp.id, employeeName: emp.full_name,
         kind: 'legacy_zimmet', filename: it.filename, mime: it.mime, buffer: it.content,
         uploadedBy: user.uid, uploadedByName: user.username || user.email,
       });
       await query(
-        "UPDATE zimmet_import_items SET status = 'attached', content = NULL, matched_employee_id = $2, matched_employee_name = $3 WHERE id = $1",
-        [it.id, emp.id, emp.full_name]
+        "UPDATE zimmet_import_items SET status = $4, content = NULL, matched_employee_id = $2, matched_employee_name = $3 WHERE id = $1",
+        [it.id, emp.id, emp.full_name, saved.duplicate ? 'skipped' : 'attached']
       );
-      attached += 1;
+      if (saved.duplicate) skipped += 1;
+      else attached += 1;
     } catch (e) {
       errors.push({ itemId: it.id, filename: it.filename, error: e.message });
       await query(

@@ -327,6 +327,12 @@ async function change(b, u, portal = false) {
         id,
         JSON.stringify([{ action, date: target, due: current.previous_due, reason, at: new Date(), portal, actor, name: u.username }]),
       ]);
+      if (action === 'accept' || action === 'deny') {
+        await db.query(`INSERT INTO asset_history
+          (asset_id,asset_tag,action_type,notes,changed_by,changed_by_name)
+          SELECT id,asset_tag,'updated',$2,$3,$4 FROM assets WHERE id=$1`,
+        [l.asset_id, 'loan.' + action + ' ' + current.previous_due + ' → ' + target, actor, u.username]);
+      }
       recipients = await notifyReview(db, id, action, actor, current.requester, portal,
         current.review_log.length + (action === 'extend' ? 1 : 0));
       await db.query("INSERT INTO system_audit_log(action,actor_id,meta) VALUES('loan.review',$1,$2)", [

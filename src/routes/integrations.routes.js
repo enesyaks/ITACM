@@ -210,7 +210,7 @@ router.get('/mail-oauth/callback', asyncHandler(async (req, res) => {
   try { lang = (await settingsService.getSettings()).language || 'en'; } catch { /* default */ }
   const { renderMailOAuthPage } = require('../utils/mailOAuthPage');
   res.status(ok ? 200 : 400).type('html').send(
-    renderMailOAuthPage({ ok, email, provider, message, lang, nonce: res.locals.cspNonce })
+    renderMailOAuthPage({ ok, email, provider, message, lang, cancelled: !ok && req.query.error === 'access_denied' && !req.query.code, nonce: res.locals.cspNonce })
   );
 }));
 
@@ -239,6 +239,10 @@ router.put('/email-templates', authenticate, requirePermission('integration', 'm
 }));
 
 /** ---------- Webhooks (integration:read / integration:manage) ---------- */
+router.get('/webhooks/deliveries', authenticate, requirePermission('integration', 'read'), asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await webhookService.listDeliveries() });
+}));
+
 router.get('/webhooks', authenticate, requirePermission('integration', 'read'), asyncHandler(async (req, res) => {
   res.json({ success: true, data: await webhookService.listWebhooks() });
 }));

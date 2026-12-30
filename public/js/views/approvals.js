@@ -59,6 +59,7 @@ Views.approvals = async function (el, params = {}) {
   const TYPE_LABEL = {
     license_assign: T('Software / license assignment', 'Yazılım / lisans zimmeti'),
     purchase_request: t('ws.purchase'), asset_sale: T('Asset sale', 'Cihaz satışı'),
+    hr_request: t('hr.reviewOffboard'),
     loan_extension: t('lc.extension'),
     asset_scrap: T('Asset scrap', 'Cihaz hurdaya ayırma'),
     ticket_request: T('Service request', 'Servis talebi'),
@@ -95,7 +96,7 @@ Views.approvals = async function (el, params = {}) {
   function pendingRow(r) {
     return `
       <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
-        <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
+        <td><div class="cell-title">${esc(approvalSummary(r) || typeLabel(r.type))}</div>
           <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef && r.type !== 'license_assign' ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''} ${chainPos(r)}</div></td>
         <td>${esc(r.requesterName || '—')}</td>
         <td class="cell-sub">${esc(when(r.createdAt))}</td>
@@ -108,7 +109,7 @@ Views.approvals = async function (el, params = {}) {
   function mineRow(r) {
     return `
       <tr tabindex="0" data-enter-open data-open="${esc(r.id)}" style="cursor:pointer">
-        <td><div class="cell-title">${esc(r.summary || typeLabel(r.type))}</div>
+        <td><div class="cell-title">${esc(approvalSummary(r) || typeLabel(r.type))}</div>
           <div class="cell-sub"><span class="pill pill-blue">${esc(typeLabel(r.type))}</span>${r.resourceRef && r.type !== 'license_assign' ? ` <span class="mono">${esc(r.resourceRef)}</span>` : ''}</div></td>
         <td>${esc(r.approverName || '—')}</td>
         <td>${statusPill(r.status)}</td>
@@ -168,7 +169,7 @@ Views.approvals = async function (el, params = {}) {
 
   async function withdraw(r, ov) {
     const reload = async () => { closeModal(false, ov); await load(); };
-    if (!await confirmAction('withdraw', { name: r.summary || typeLabel(r.type), sub: typeLabel(r.type),
+    if (!await confirmAction('withdraw', { name: approvalSummary(r) || typeLabel(r.type), sub: typeLabel(r.type),
       show: r.type === 'ticket_request' ? [1, 2] : [1], refresh: reload,
       run: () => api('/approvals/' + encodeURIComponent(r.id) + '/cancel', { method: 'POST' }) })) return;
     toast(T('Request withdrawn', 'Talep geri çekildi'), 'success');
@@ -188,7 +189,7 @@ Views.approvals = async function (el, params = {}) {
       : (r.approverName ? [r.approverName] : []);
     const field = (label, val) => `<div class="form-field"><label>${esc(label)}</label><div style="padding-top:4px">${val}</div></div>`;
     openModal({
-      title: r.summary || typeLabel(r.type),
+      title: approvalSummary(r) || typeLabel(r.type),
       wide: true,
       body: `
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
@@ -199,6 +200,7 @@ Views.approvals = async function (el, params = {}) {
         </div>
         <div class="form-grid">
           ${field(T('Requester', 'Talep eden'), esc(r.requesterName || '—'))}
+          ${exitReview(r)}
           ${r.type==='loan_extension' ? field(t('lc.returnDue'),esc(r.payload.due))+
             field(t('lc.newDate'),esc(r.payload.requested))+
             field(t('live.reason'),esc(r.payload.reason || '—')) : ''}

@@ -89,7 +89,7 @@ function postWebhook(href, { body, headers, lookup, timeoutMs }) {
       { method: 'POST', headers, lookup, servername: u.hostname, timeout: timeoutMs },
       (res) => {
         res.resume(); // drain & discard — do not follow 3xx
-        res.on('end', resolve);
+        res.on('end', () => resolve(res.statusCode));
         res.on('error', reject);
       }
     );
@@ -97,6 +97,20 @@ function postWebhook(href, { body, headers, lookup, timeoutMs }) {
     req.on('error', reject);
     req.end(body);
   });
+}
+
+async function listDeliveries() {
+  return (await query('SELECT hook_id, event, status_code, outcome, attempted_at FROM webhook_deliveries ORDER BY id DESC LIMIT 100')).rows;
+}
+
+async function recordDelivery(hook, event, outcome, code = null) {
+  try {
+    await query('INSERT INTO webhook_deliveries(hook_id,event,outcome,status_code) VALUES ($1,$2,$3,$4)',
+      [hook.id, event, outcome, code]);
+    await query('DELETE FROM webhook_deliveries WHERE id <= (SELECT id FROM webhook_deliveries ORDER BY id DESC OFFSET 100 LIMIT 1)');
+  } catch (err) {
+    console.warn('[webhook] delivery log unavailable', err.code);
+  }
 }
 
 async function emit(event, payload) {
@@ -118,9 +132,9 @@ async function emit(event, payload) {
         ({ href, lookup } = await assertSafeOutboundUrlPinned(h.url, { field: 'Webhook URL', max: 500 }));
       } catch {
         console.warn('[webhook] skip unsafe URL for event', event);
-        return;
+        return recordDelivery(h, event, 'blocked');
       }
-      await postWebhook(href, {
+      const code = await postWebhook(href, {
         body,
         headers: {
           'Content-Type': 'application/json',
@@ -129,11 +143,12 @@ async function emit(event, payload) {
         },
         lookup,
         timeoutMs: 8000,
-      });
+      }).catch(() => null);
+      await recordDelivery(h, event, code >= 200 && code < 300 ? 'sent' : 'failed', code);
     }));
   } catch (err) {
     console.warn('[webhook] emit failed:', err.message);
   }
 }
 
-module.exports = { listWebhooks, saveWebhooks, emit, KNOWN_EVENTS, MASKED_SECRET };
+module.exports = { listDeliveries, listWebhooks, saveWebhooks, emit, KNOWN_EVENTS, MASKED_SECRET };

@@ -35,6 +35,7 @@ router.get('/', authenticate, requirePermission('audit', 'read'), async (req, re
       q: req.query.q || '',
       from: req.query.from || '',
       to: req.query.to || '',
+      before: req.query.before || '',
       actor: req.query.actor || '',
     });
     res.json({ success: true, data });

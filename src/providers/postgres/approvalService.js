@@ -363,7 +363,15 @@ async function listPending(approverEmployeeId) {
      )
      ORDER BY created_at DESC`, [approverEmployeeId]
   );
-  return mapRows(rows);
+  const pending = mapRows(rows);
+  const hr = pending.filter(a => a.type === 'hr_request' && a.hrRequestId);
+  if (hr.length) {
+    const { rows: exits } = await query(`SELECT h.id, h.notes,
+      ARRAY(SELECT a.asset_tag FROM assets a WHERE a.current_employee_id=h.employee_id ORDER BY a.asset_tag) AS assets
+      FROM hr_requests h WHERE h.id=ANY($1::uuid[])`, [hr.map(a => a.hrRequestId)]);
+    for (const a of hr) a.exit = exits.find(e => e.id === a.hrRequestId);
+  }
+  return pending;
 }
 
 async function listMine(requesterEmployeeId, { limit = 50 } = {}) {
@@ -615,17 +623,25 @@ async function sweepReminders() {
   let sent = 0;
   for (const row of rows) {
     const request = mapRow(row);
-    const { rowCount } = await query(
+    // Reserve only the still-due step. Restore the previous timestamp on a
+    // refusal, without overwriting a subsequent decision or escalation.
+    const { rows: [claim] } = await query(
       `UPDATE approval_requests SET last_reminded_at = now()
-        WHERE id = $1 AND status = 'pending' AND current_level = $2`, [request.id, request.currentLevel]);
-    if (!rowCount) continue; // decided since it was listed
+        WHERE id = $1 AND status = 'pending' AND current_level = $2
+          AND now() - COALESCE(GREATEST(last_reminded_at, step_started_at),created_at) >= ($3 || ' days')::interval
+        RETURNING last_reminded_at::text AS stamp`,
+      [request.id, request.currentLevel, String(config.reminderDays)]);
+    if (!claim) continue;
+    let outcome;
     try {
-      const providers = require('./index');
-      if (providers.notificationService && providers.notificationService.sendApprovalNotice) {
-        await providers.notificationService.sendApprovalNotice(request, { reminder: true });
-        sent += 1;
-      }
-    } catch { /* reminders are best-effort */ }
+      outcome = await require('./index').notificationService.sendApprovalNotice(request, { reminder: true });
+    } catch { /* retry on the next sweep */ }
+    if (outcome?.sent > 0) sent++;
+    else if (!outcome?.queued) {
+      await query(`UPDATE approval_requests SET last_reminded_at=$3
+        WHERE id=$1 AND status='pending' AND current_level=$2 AND last_reminded_at=$4`,
+      [request.id, request.currentLevel, row.last_reminded_at, claim.stamp]);
+    }
   }
   return sent;
 }
@@ -846,8 +862,9 @@ async function notifyRequesterDecision(request, decision, deciderName) {
         type: 'approval_' + decision,
         title: `${request.summary || 'Your request'} — ${decision === 'approved' ? 'approved' : 'rejected'}`,
         body: deciderName ? `Decided by ${deciderName}.` : null,
-        link: request.type === 'ticket_request' ? '#/my-tickets' : '#/approvals',
-        linkPortal: '#/my-tickets',
+        link: request.type === 'license_assign' ? '#/zimmetlerim?section=licenses' :
+          request.type === 'ticket_request' ? '#/my-tickets' : '#/approvals',
+        linkPortal: request.type === 'license_assign' ? '#/zimmetlerim?section=licenses' : '#/my-tickets',
       });
       if (buyer) {
         await query(`INSERT INTO notifications(user_id,type,title,body,link)

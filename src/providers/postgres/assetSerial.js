@@ -111,7 +111,7 @@ function conflictFromUniqueViolation(err, data) {
     });
   }
   const tag = data.asset_tag != null ? String(data.asset_tag) : "";
-  throw HttpError.conflict(`Asset tag "${tag}" is already registered`);
+  throw HttpError.conflict(`Asset tag "${tag}" is already registered`, { code: "duplicate_tag", value: tag });
 }
 
 module.exports = {

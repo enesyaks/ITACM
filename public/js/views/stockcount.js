@@ -20,6 +20,17 @@ Views.reports = async function (el, initialTab = 'ready') {
   const companyScope = repMultiCompany();
   const presetReports = visibleReportDefs();
   const customSourceKeys = visibleCustomSourceKeys();
+  const sources = { ...CUSTOM_SOURCES };
+  if (customSourceKeys.includes('assets') && Auth.canIam('asset','read') && Auth.canIam('integration','read')) {
+    const defs = await api('/integrations/custom-fields/asset').catch(() => []);
+    if (el.dataset.navGen !== generation) return;
+    sources.assets = {
+      ...sources.assets,
+      fetch: () => fetchInventoryPages(repQ('/assets?includeFields=1')),
+      columns: sources.assets.columns.concat(defs.map(({fieldKey,label}) =>
+        ['cf_' + fieldKey, label, row => row.customFields?.[fieldKey] ?? '']))
+    };
+  }
   const favKey='itacm:reports:'+Auth.profile.uid;
   let favorites=new Set();
   try{ favorites=new Set(JSON.parse(localStorage.getItem(favKey)||'[]')); }catch{}
@@ -128,12 +139,12 @@ Views.reports = async function (el, initialTab = 'ready') {
               ${customSourceKeys.map((k, i) => `
                 <button type="button" class="rep-source-card${i === 0 ? ' on' : ''}" data-source="${esc(k)}">
                   <i class="ms" aria-hidden="true">${sourceIcons[k] || 'table_view'}</i>
-                  <strong>${esc(t('crb.src.' + k) || CUSTOM_SOURCES[k].label)}</strong>
-                  <span>${esc((t('crb.nColumns') || '{n} columns').replace('{n}', CUSTOM_SOURCES[k].columns.length))}</span>
+                  <strong>${esc(t('crb.src.' + k) || sources[k].label)}</strong>
+                  <span>${esc((t('crb.nColumns') || '{n} columns').replace('{n}', sources[k].columns.length))}</span>
                 </button>`).join('')}
             </div>
             <select id="crb-source" aria-label="${esc(t('crb.chooseSource'))}">
-              ${customSourceKeys.map(k => `<option value="${esc(k)}">${esc(t('crb.src.'+k))} (${CUSTOM_SOURCES[k].columns.length})</option>`).join('')}
+              ${customSourceKeys.map(k => `<option value="${esc(k)}">${esc(t('crb.src.'+k))} (${sources[k].columns.length})</option>`).join('')}
             </select>
           </div>
           <div class="rep-builder-step">
@@ -264,7 +275,7 @@ Views.reports = async function (el, initialTab = 'ready') {
     const value = t(key);
     return value && value !== key ? value : fallback;
   }
-  const colLabel = (key,label) => localized('crb.col.'+key,repCol(label));
+  const colLabel = (key,label) => key.startsWith('cf_') ? label : localized('crb.col.'+key,repCol(label));
   function filtLabel(f) {
     const aliases = {cpu:'CPU',ram:'RAM',storage:t('crb.col.storage'), assignment:t('crb.assignment'),
       department:t('hr.department'),holders:t('rep.col.assetsHeld'),state:t('common.status'),
@@ -337,7 +348,7 @@ Views.reports = async function (el, initialTab = 'ready') {
   function renderBuilder() {
     const srcSel = $('#crb-source', el);
     if (!srcSel) return;
-    const def = CUSTOM_SOURCES[srcSel.value];
+    const def = sources[srcSel.value];
     if (!def) return;
     el.querySelectorAll('.rep-source-card').forEach((b) =>
       b.classList.toggle('on', b.dataset.source === srcSel.value));
@@ -431,7 +442,7 @@ Views.reports = async function (el, initialTab = 'ready') {
 
   $('#crb-generate', el)?.addEventListener('click', async () => {
     const srcSel = $('#crb-source', el);
-    const def = CUSTOM_SOURCES[srcSel.value];
+    const def = sources[srcSel.value];
     const slot = $('#report-result', el);
     const srcLabel = t('crb.src.' + srcSel.value) || def.label;
 
@@ -463,6 +474,7 @@ Views.reports = async function (el, initialTab = 'ready') {
         el.querySelector(`#crb-cols input[value="${k}"]`)?.checked);
       if (selCols.length === 0) throw new Error(t('crb.selectCol'));
       showReportResult(slot, `${t('crb.custom')} — ${srcLabel}`, {
+        sortable: true,
         cols: selCols.map(([k, label]) => colLabel(k,label)),
         rows: rows.map((r) => selCols.map(([, , get]) => get(r))),
         summary: `${rows.length} ${t('common.result') || 'rows'} • ${srcLabel}`

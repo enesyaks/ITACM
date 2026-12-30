@@ -262,13 +262,15 @@ async function logFromRequest(req, res) {
   });
 }
 
-function buildUnion({ source = '', q = '', from = '', to = '', actor = '', limit, offset }) {
+function buildUnion({ source = '', q = '', from = '', to = '', before = '', actor = '', limit, offset }) {
   const params = [];
   const push = (v) => { params.push(v); return `$${params.length}`; };
   const timeFilter = (col) => {
     let sql = '';
     if (from) sql += ` AND ${col} >= ${push(from)}`;
-    if (to) sql += ` AND ${col} <= ${push(to)}`;
+    if (before) sql += ` AND ${col} < ${push(before)}`;
+    else if (/^\d{4}-\d{2}-\d{2}$/.test(to)) sql += ` AND ${col} < (${push(to)}::date + 1)`;
+    else if (to) sql += ` AND ${col} <= ${push(to)}`;
     return sql;
   };
   const qFilter = (cols) => {
@@ -430,6 +432,7 @@ async function listEvents(opts = {}) {
     q: opts.q || '',
     from: opts.from || '',
     to: opts.to || '',
+    before: opts.before || '',
     actor: opts.actor || '',
   };
   const countQ = buildUnion(base);

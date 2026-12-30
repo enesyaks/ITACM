@@ -28,7 +28,7 @@ function actor(user) {
 
 const SELECT_COLS = `
   p.id, p.number, p.title, p.description, p.status, p.priority,
-  p.root_cause AS "rootCause", p.workaround,
+  p.root_cause AS "rootCause", p.workaround, p.portal_notice AS "portalNotice",
   p.assignee_user_id AS "assigneeUserId", au.username AS "assigneeName",
   p.created_by_name AS "createdByName",
   p.resolved_at AS "resolvedAt", p.closed_at AS "closedAt",
@@ -102,6 +102,11 @@ async function updateProblem(id, patch, user) {
     if (!title) throw HttpError.badRequest('A title is required', { code: 'title_required' });
     set('title', title);
   }
+  if (patch.portalNotice !== undefined) {
+    const text = String(patch.portalNotice || '').trim();
+    if (text.length > 1000) throw HttpError.badRequest('Notice too long');
+    set('portal_notice',text || null);
+  }
   if (patch.description !== undefined) set('description', patch.description ? String(patch.description).trim().slice(0, 8000) : null);
   if (patch.rootCause !== undefined) set('root_cause', patch.rootCause ? String(patch.rootCause).trim().slice(0, 8000) : null);
   if (patch.workaround !== undefined) set('workaround', patch.workaround ? String(patch.workaround).trim().slice(0, 8000) : null);
@@ -130,6 +135,7 @@ async function updateProblem(id, patch, user) {
         }
       }
       set('status', patch.status);
+      if (['resolved','closed'].includes(patch.status) && patch.portalNotice === undefined) set('portal_notice',null);
       if (patch.status === 'resolved') set('resolved_at', new Date());
       else if (patch.status === 'closed') set('closed_at', new Date());
       else if (patch.status === 'investigating') { set('resolved_at', null); set('closed_at', null); }

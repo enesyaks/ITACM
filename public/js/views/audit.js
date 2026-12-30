@@ -167,6 +167,9 @@ function auditMatch(shapes, raw) {
 }
 
 function auditNotePart(part, history) {
+  if (part === 'Temporary loan returned') return t('lc.returnedNote');
+  const extension = /^loan\.(accept|deny) (.*)$/.exec(part);
+  if (extension) return t('lc.extension') + ' · ' + t(extension[1] === 'accept' ? 'ch.approved' : 'ch.rejected') + ' · ' + extension[2];
   const hit = auditMatch(AUDIT_NOTES, part) || (history ? null : auditMatch(AUDIT_LINES, part));
   if (hit) return hit;
   const change = /^(?:([^:]{1,48}):\s*)?(.*?)\s*→\s*(.+)$/.exec(part);
@@ -591,8 +594,15 @@ Views.audit = async function (el, params = {}) {
   if (params.source) q.set('source', params.source);
   if (params.search) q.set('q', params.search);
   if (params.actor) q.set('actor', params.actor);
-  if (params.from) q.set('from', params.from);
-  if (params.to) q.set('to', params.to);
+  // Calendar dates refer to the same local days as the visible event times.
+  for (const key of ['from', 'to']) {
+    const day = params[key];
+    if (!day) continue;
+    const boundary = new Date(day + 'T00:00:00');
+    if (Number.isNaN(boundary.getTime())) continue;
+    if (key === 'to') boundary.setDate(boundary.getDate() + 1);
+    q.set(key === 'to' ? 'before' : key, boundary.toISOString());
+  }
   q.set('limit', String(PAGE));
   q.set('offset', String((page - 1) * PAGE));
 

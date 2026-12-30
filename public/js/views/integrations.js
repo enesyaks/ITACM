@@ -10,10 +10,11 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
   const readOnly = canRead && !canManage;
   const lockedTip = esc(t('integration.viewLocked') || 'Saved — editing requires integration:manage');
 
-  const [mail, keys, hooks, cfAsset, cfEmp, cfContract, emailTemplates, aiCfg] = await Promise.all([
+  const [mail, keys, hooks, deliveries, cfAsset, cfEmp, cfContract, emailTemplates, aiCfg] = await Promise.all([
     api('/integrations/notifications'),
     api('/integrations/api-keys'),
     api('/integrations/webhooks'),
+    api('/integrations/webhooks/deliveries'),
     api('/integrations/custom-fields/asset'),
     api('/integrations/custom-fields/employee'),
     api('/integrations/custom-fields/contract'),
@@ -515,6 +516,12 @@ Views.integrations = async function (el, params = Object.fromEntries(new URLSear
           <button class="btn btn-outline btn-sm" id="int-hook-add">${esc(t('int.hook.add'))}</button>
           <button class="btn btn-primary btn-sm" id="int-hook-save">${esc(t('common.save'))}</button>
         </div>` : ''}
+        <h4>${esc(t('int.deliveries'))}</h4>
+        <div id="hook-history" style="overflow:auto"><table class="table"><tbody>
+          ${deliveries.map(d => `<tr><td>${esc(new Date(d.attempted_at).toLocaleString())}</td>
+            <td>${esc(hooks.find(h => h.id === d.hook_id)?.name || d.hook_id)}</td>
+            <td>${esc(d.event)}</td><td>${esc(t('int.delivery.' + d.outcome))} · ${esc(d.status_code || '—')}</td></tr>`).join('') || '—'}
+        </tbody></table></div>
       </section>
 
       <section class="card card-pad int-pane" data-int="customfields" style="margin-bottom:16px">
@@ -1656,11 +1663,20 @@ GET /api/integrations/licenses/:id/sam</pre>
       ticketUrl: ((typeof location !== 'undefined' && location.origin) || 'http://localhost:8000')
         + '/#/tickets?open=4f6a1c2e-0000-4000-8000-000000000000',
       // Approvals
+      approvalUrl: location.origin + '/#/approvals?open=4f6a1c2e-0000-4000-8000-000000000000',
+      requestUrl: location.origin + '/#/my-tickets?open=4f6a1c2e-0000-4000-8000-000000000000',
       summary: 'New laptop for Ada Lovelace',
       resourceRef: ' (REQ-2087)',
       decision: 'approved',
       deciderName: 'Approved by Mehmet Y. · Finance',
     };
+    if (i18nLang() === 'tr') Object.assign(vars, {
+      subject:'Üçüncü kattaki yazıcı çevrimdışı', priority:'Yüksek', event:'İşlemde',
+      snippet:'Toner sipariş edildi.', replyText:'Yeni toner yarın sabah teslim edilecek.',
+      department:'Satış', notes:'İlk gün bağlantı istasyonu gerekiyor.', requestedBy:'İK Ekibi',
+      summary:'Ada Lovelace için yeni dizüstü bilgisayar', decision:'onaylandı',
+      deciderName:'Mehmet Y. · Finans', slaType:'Çözüm', credentials:'Mevcut hesabınızla giriş yapın.'
+    });
     const subject = applyEmailTplPreviewVars($('#int-tpl-subject', el)?.value || '', vars, { html: false });
     const bodyHtml = applyEmailTplPreviewVars($('#int-tpl-html', el)?.value || '', vars, { html: true });
     const bodyText = applyEmailTplPreviewVars($('#int-tpl-text', el)?.value || '', vars, { html: false });

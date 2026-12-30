@@ -236,7 +236,8 @@ test('approval steps', db.skipReason ? { skip: db.skipReason } : {}, async (t) =
     await approvals.sweepEscalations();
     const due = await approvals.getRequest(id);
     assert.equal(due.approverEmployeeId, chief.id);
-    assert.ok(due.lastRemindedAt);
+    // No SMTP transport is configured in this fixture.
+    assert.equal(due.lastRemindedAt, null);
   });
 
   await t.test('AN7: upgrading does not escalate a request that was already waiting', async () => {
@@ -248,5 +249,21 @@ test('approval steps', db.skipReason ? { skip: db.skipReason } : {}, async (t) =
       require.resolve('../../src/providers/postgres/migrations/133_approval_step_clock.sql'), 'utf8'));
     await approvals.sweepEscalations();
     assert.equal((await approvals.getRequest(id)).approverEmployeeId, second.id);
+  });
+  await t.test('only a delivered reminder counts, concurrent sweeps claim it once', async t => {
+    await configure({ reminderDays: 3 });
+    const { id } = await secondStep();
+    await pass(id, '4 days');
+    const notifications = require('../../src/providers/postgres').notificationService;
+    let calls = 0;
+    t.mock.method(notifications, 'sendApprovalNotice', async request => {
+      if (request.id !== id) return { skipped: true };
+      calls++;
+      return { sent: 1 };
+    });
+    const counts = await Promise.all([approvals.sweepReminders(), approvals.sweepReminders()]);
+    assert.equal(counts[0] + counts[1], 1);
+    assert.equal(calls, 1);
+    assert.ok((await approvals.getRequest(id)).lastRemindedAt);
   });
 });

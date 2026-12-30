@@ -874,7 +874,7 @@ async function assetForm(asset, done) {
           <div class="form-field" id="af-location-wrap"><label id="af-location-label">${esc(t('asset.f.location'))}</label>
             <select name="location" id="af-location">
               <option value="">${esc(t('asset.f.noLocation'))}</option>
-              ${(AppConfig.locations || []).map((l) => {
+              ${[...new Set([...(AppConfig.locations || []), asset?.location].filter(Boolean))].map((l) => {
                 const sel = asset ? asset.location === l : AppConfig.defaultLocation === l;
                 return `<option ${sel ? 'selected' : ''}>${esc(l)}</option>`;
               }).join('')}

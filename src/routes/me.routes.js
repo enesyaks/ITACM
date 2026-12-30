@@ -112,6 +112,13 @@ const requireTicketing = asyncHandler(async (req, res, next) => {
   next();
 });
 
+// Only deliberately published text is public to signed-in portal users.
+router.get('/service-notices', requireTicketing, asyncHandler(async (req,res) => {
+  const {rows} = await query(`SELECT portal_notice AS message FROM problems
+    WHERE portal_notice IS NOT NULL AND status IN ('new','investigating','known_error') ORDER BY updated_at DESC`);
+  res.json({success:true,data:rows});
+}));
+
 router.get('/tickets', requireTicketing, asyncHandler(async (req, res) => {
   res.json({ success: true, data: await ticketService.listMyTickets(req.user, {limit:req.query.limit, offset:req.query.offset}) });
 }));

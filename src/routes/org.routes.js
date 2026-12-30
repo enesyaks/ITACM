@@ -22,6 +22,9 @@ router.post('/acting/:id/confirm', requirePermission('employee','manage'), async
 
 /** PATCH /api/org/departments/:id — set (or clear) the department manager. İzin: employee:manage */
 router.patch('/departments/:id', requirePermission('employee', 'manage'), asyncHandler(async (req, res) => {
+  if (Object.hasOwn(req.body || {},'parentId')) {
+    return res.json({success:true, data:await orgService.moveDepartment(req.params.id,req.body.parentId)});
+  }
   const { managerEmployeeId } = req.body || {};
   const data = await orgService.setDepartmentManager(req.params.id, managerEmployeeId ?? null);
   res.json({ success: true, data });

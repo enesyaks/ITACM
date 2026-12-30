@@ -209,7 +209,10 @@ Views.consumables = async function (el) {
           const r = await api(`/consumables/${b.dataset.stock}/stock`, { method: 'POST', body: { delta: Number(b.dataset.delta) } });
           toast(t('con.stockNow').replace('{name}', (c && c.itemName) || '').replace('{n}', r.totalStock), 'success');
           if(generation===el.dataset.navGen)await Views.consumables(el);
-        } catch (err) { toast(err.message, 'error'); }
+        } catch (err) {
+          toast(err.message, 'error');
+          if (err.status===409 && generation===el.dataset.navGen) await Views.consumables(el);
+        }
         finally {controls.forEach(button=>button.disabled=false);}
       }
       if (b.dataset.adjust) {

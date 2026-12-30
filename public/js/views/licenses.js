@@ -16,9 +16,15 @@ function licenseAssignmentModal({ title, field, licenseId, employeeId, refresh }
       const license = licenseId || data.licenseId;
       const employee = employeeId || data.employeeId;
       if (!license || !employee) throw new Error(t(!license ? 'emp.errLicense' : 'lic.errEmployee'));
-      const result = await api(`/licenses/${license}/assign`, {
-        method: 'POST', body: { employeeId: employee, requestApproval: data.requestApproval },
-      });
+      let result;
+      try {
+        result = await api(`/licenses/${license}/assign`, {
+          method: 'POST', body: { employeeId: employee, requestApproval: data.requestApproval },
+        });
+      } catch (err) {
+        if (err.status === 409) await refresh();
+        throw err;
+      }
       if (result.pendingApproval) {
         toast(t('asset.sentForApproval'), 'info');
       } else {

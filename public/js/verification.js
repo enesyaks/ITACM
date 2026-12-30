@@ -65,7 +65,7 @@ const Verification = (() => {
         const view=viewOf(all.find(r=>r.id===id)?.kind);
         const seat=view!=='team'&&seatResults.includes(result);
         const issue=!seat&&!['accept','held','notMine'].includes(result);
-        const info=seat?'licenseInfo':result==='accept'?'ask':result==='notMine'?'notTeamInfo':view==='team'?'teamUse':'held';
+        const info=seat?'licenseInfo':result==='accept'?'selectedReceipt':result==='notMine'?'notTeamInfo':view==='team'?'teamUse':'held';
         openModal({title:resultLabel(result,view),body:`<div class="vf-confirm"><strong>${esc(name)}</strong>
           ${issue?`<p>${AppConfig.ticketingEnabled?label('ticketHint'):''}</p><label>${label('reason')}<textarea required maxlength="600" rows="4"></textarea></label>`:`<p>${label(info)}</p>`}</div>`,
           foot:`<button class="btn btn-outline" data-close>${esc(t('common.cancel'))}</button>${button('confirm','done',true)}`,
@@ -76,7 +76,7 @@ const Verification = (() => {
               if(issue&&!note){ov.querySelector('textarea').focus();return;}
               save.disabled=true;
               try{
-                const data=await api('/me/verification/'+id,{method:'POST',body:{result,note}});
+                const data=await api('/me/verification/'+id,{method:'POST',body:{result,note,language:i18nLang()}});
                 if(ov.isConnected) closeModal();
                 toast(label(data.ticketFailed?'failed':result==='unused'?'unusedSent':'saved'),data.ticketFailed?'error':'success');
                 if(el.isConnected && el.closest('#view') && ['accept','dispute'].includes(result)){

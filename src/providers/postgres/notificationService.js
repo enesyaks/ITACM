@@ -210,12 +210,12 @@ function normalizeSmtpTransport(smtp) {
 
 async function getMailConfig() {
   const { rows } = await query(
-    'SELECT smtp_json, notify_json, company_name, company_logo, company_address FROM app_settings WHERE id = 1'
+    'SELECT smtp_json, notify_json, company_name, company_logo, company_address, language FROM app_settings WHERE id = 1'
   );
   const smtp = materializeSmtp(rows[0]?.smtp_json || {});
   const notify = { ...DEFAULT_NOTIFY, ...(rows[0]?.notify_json || {}) };
   return {
-    smtp, notify,
+    smtp, notify, language: rows[0]?.language,
     companyName: rows[0]?.company_name || 'ITACM',
     companyLogo: rows[0]?.company_logo || null,
     companyAddress: rows[0]?.company_address || null,
@@ -1136,7 +1136,7 @@ async function sendApprovalNotice(request, { reminder = false } = {}) {
     const { rows } = await query('SELECT id, email FROM employees WHERE id = ANY($1)', [[...new Set(ids)]]);
     const recipients = rows.filter((r) => r.email);
     if (!recipients.length) return { skipped: true, reason: 'approver has no email' };
-    const { smtp, companyName, companyLogo, companyAddress, notify } = await getMailConfig();
+    const { smtp, companyName, companyLogo, companyAddress, notify, language } = await getMailConfig();
     if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
@@ -1148,7 +1148,7 @@ async function sendApprovalNotice(request, { reminder = false } = {}) {
       approvalUrl: approvalUrl(base, request) || base,
       appUrl: base,
     });
-    const subject = reminder ? `[Reminder] ${rendered.subject}` : rendered.subject;
+    const subject = reminder ? `[${language === 'tr' ? 'Hatırlatma' : 'Reminder'}] ${rendered.subject}` : rendered.subject;
     const logo = logoAttachment(companyLogo);
     const html = templateHtml(rendered.bodyHtml, { companyName, hasLogo: !!logo, address: companyAddress });
     const results = [];
@@ -1156,7 +1156,7 @@ async function sendApprovalNotice(request, { reminder = false } = {}) {
       results.push(await sendMail({ topic: 'approval', audience: request.id ? { kind: 'approver', approvalId: request.id } : undefined,
         to: r.email, subject, text: rendered.bodyText, html, attachments: logo ? [logo] : undefined }));
     }
-    return { sent: results.length };
+    return { sent: results.filter(r => r?.sent).length, queued: results.filter(r => r?.queued).length };
   } catch (err) {
     return { skipped: true, reason: err.message };
   }
@@ -1169,7 +1169,7 @@ async function sendApprovalDecisionEmail(request, { decision, deciderName } = {}
     const { rows } = await query('SELECT email FROM employees WHERE id = $1', [request.requesterEmployeeId]);
     const to = rows[0] && rows[0].email;
     if (!to) return { skipped: true, reason: 'requester has no email' };
-    const { smtp, companyName, companyLogo, companyAddress, notify } = await getMailConfig();
+    const { smtp, companyName, companyLogo, companyAddress, notify, language } = await getMailConfig();
     if (!hasMailTransport(smtp)) return { skipped: true, reason: 'no smtp host' };
     const base = appBaseUrl(notify) || process.env.APP_URL || 'http://localhost:8000';
     const templates = await getEmailTemplates();
@@ -1179,9 +1179,9 @@ async function sendApprovalDecisionEmail(request, { decision, deciderName } = {}
     const rendered = renderTemplate(templates.approval_decision, {
       companyName,
       summary: request.summary || 'Your request',
-      decision: decision === 'approved' ? 'approved' : 'rejected',
-      deciderName: deciderName ? `Decided by ${deciderName}.` : '',
-      requestUrl: (request.type === 'ticket_request' && ticketId ? ticketUrl(base, ticketId) : '') || base,
+      decision: language === 'tr' ? (decision === 'approved' ? 'onaylandı' : 'reddedildi') : (decision === 'approved' ? 'approved' : 'rejected'),
+      deciderName: deciderName ? (language === 'tr' ? `Karar veren · ${deciderName}` : `Decided by ${deciderName}.`) : '',
+      requestUrl: request.type === 'license_assign' ? base + '/#/zimmetlerim?section=licenses' : (request.type === 'ticket_request' && ticketId ? ticketUrl(base, ticketId) : '') || base,
       appUrl: base,
     });
     const logo = logoAttachment(companyLogo);

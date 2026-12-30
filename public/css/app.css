@@ -6403,6 +6403,7 @@ body.ai-open .ai-panel { opacity: 1; visibility: visible; transform: none; }
 .tk-cdoc .ms-sm, .mtk-cdoc .ms-sm { color: var(--primary); flex: none; }
 .tk-cdoc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .tkd-reply-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.kb-card, .m-kb-card, .kb-attach, .kb-pdf-head, .modal-title, .tk-desc { overflow-wrap: anywhere; min-width: 0; }
 .tk-desc { white-space: pre-wrap; }
 .tk-activity { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--on-surface-variant); }
 .tk-activity li { margin: 3px 0; }

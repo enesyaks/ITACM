@@ -373,7 +373,7 @@ async function mine(user) {
       UNION ALL SELECT i.id,i.answered,i.result,CASE WHEN i.kind LIKE '%_manager' THEN concat_ws(' · ',h.full_name,i.label) ELSE i.label END,i.kind LIKE '%_manager',i.kind
       FROM verification_items i LEFT JOIN employees h ON h.id=i.employee_id
       WHERE coalesce(i.reviewer_id,i.employee_id)=$1 AND i.response_user=$2 ORDER BY at DESC LIMIT 20`, values: [e.id,user.uid] });
-    return { receipts: receipts.rows.map(r=>({id:r.id,receiptId:r.receipt_id,date:r.transaction_date,labels:r.items.map(i=>[i.assetTag || i.phoneNumber,i.brand,i.model,i.serialNumber,i.conditionNote].filter(Boolean).join(' · '))})), checks:checks.rows, history:history.rows };
+    return { receipts: receipts.rows.map(r=>({id:r.id,receiptId:r.receipt_id,date:r.transaction_date,labels:r.items.map(i=>[...new Set([i.phoneNumber || i.assetTag,i.brand,i.model,i.serialNumber,i.conditionNote].filter(Boolean))].join(' · '))})), checks:checks.rows, history:history.rows };
   });
 }
 
@@ -458,8 +458,9 @@ async function answer(id,body,user,ip) {
   try {
     const settings = await require('./settingsService').getSettings();
     if (!settings.ticketingEnabled) return {result};
-    // Everyone reads the same ticket: its subject is in the language of the installation.
-    const word = key => require('../../../public/js/i18n')(key,String(settings.language || 'en').slice(0,2));
+    // Use the reporting employee’s UI language for the incident title.
+    const locale = typeof body.language === 'string' && /^[a-z]{2}$/.test(body.language) ? body.language : settings.language;
+    const word = key => require('../../../public/js/i18n')(key,String(locale || 'en').slice(0,2));
     const subject = [word('notif.k.handover'),word('vf.'+(result==='missing'?'lost':result)),label].join(' · ');
     const ticket = await require('./ticketService').createMyTicket({type:'incident',subject:subject.slice(0,140),description:label+'\n'+note},user,assetId);
     await query(`UPDATE ${table} SET review_ticket=$2 WHERE id=$1`,[id,ticket.id]);

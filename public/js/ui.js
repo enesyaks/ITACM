@@ -213,7 +213,18 @@ function fmtDateTime(v) {
 }
 
 /* ---- toasts ---- */
+function approvalSummary(a) {
+  return a.type === 'hr_request' ? String(a.summary || '').replace(/^Offboarding/, t('hr.reviewOffboard')) : a.summary;
+}
+
+function exitReview(a) {
+  if (!a.exit) return '';
+  return `<div class="form-field full"><label>${esc(t('hr.notes'))}</label><div class="tk-desc">${esc(a.exit.notes || '—')}</div>
+    <label>${esc(t('myz.assets'))} (${a.exit.assets.length})</label><div class="tk-desc">${esc(a.exit.assets.join(', ') || '—')}</div></div>`;
+}
+
 function toast(message, type = 'info') {
+  if (message === t('mtk.apNotPending') && Array.from(document.querySelectorAll('#toast-root .toast')).some(el => el.textContent === message)) return;
   const el = document.createElement('div');
   el.className = 'toast' + (type === 'error' ? ' toast-error' : type === 'success' ? ' toast-success' : type === 'warning' ? ' toast-warning' : '');
   el.textContent = message; // textContent: no markup interpretation
@@ -641,6 +652,7 @@ function formModal({ title, fields, submitLabel, wide, onSubmit, onMount: extraM
           if (show) other.focus();
         };
         sel.addEventListener('change', sync);
+        sync();
       });
       if (typeof extraMount === 'function') extraMount(overlay, form);
       form.addEventListener('submit', async (e) => {

@@ -36,7 +36,7 @@ Views.myKb = async function (el) {
   $('#mkb-search', el).addEventListener('input', (e) => { searchVersion++; searchTerm = e.target.value; clearTimeout(searchTimer); searchTimer = setTimeout(refresh, 300); });
 
   async function openArticle(id) {
-    const a = await api('/me/kb/' + encodeURIComponent(id)).catch((e) => { toast(e.message, 'error'); return null; });
+    const a = await api('/me/kb/' + encodeURIComponent(id)).catch((e) => { toast(e.status === 404 ? t('kb.unavailable') : e.message, 'error'); return null; });
     if (!a) return;
     openModal({
       title: a.title,

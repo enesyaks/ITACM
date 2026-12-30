@@ -158,7 +158,7 @@ Views.users = async function (el) {
     </table></div></div>`;
 
   const IAM_CONSTRAINTS = [
-    '', 'department', 'location', 'category', 'cost_limit', 'seats_limit', 'max_assets', 'owner_only',
+    '', 'department', 'location', 'company', 'category', 'cost_limit', 'seats_limit', 'max_assets', 'owner_only',
   ];
   const canEditSystem = Auth.profile?.role === 'Owner';
 
@@ -442,7 +442,8 @@ Views.users = async function (el) {
             </div>
             <div style="flex:1;min-width:160px">
               <label class="cell-sub iam-field-label">${esc(t('iam.limitValue'))}</label>
-              <input type="text" id="iam-add-constraint-value" placeholder='["IT","Finance"] · 50000'>
+              <select id="iam-company" hidden></select>
+              <input type="text" id="iam-add-constraint-value"  placeholder='["IT","Finance"] · 50000'>
             </div>
             <button type="button" class="btn btn-primary" id="iam-add-entry-btn" ${editable ? '' : 'disabled'}>
               <span class="ms">add</span> ${esc(t('common.add'))}
@@ -578,19 +579,30 @@ Views.users = async function (el) {
       };
       document.getElementById('iam-add-resource')?.addEventListener('change', syncAddActions);
 
+      document.getElementById('iam-add-constraint')?.addEventListener('change', async e => {
+        const company = e.target.value === 'company';
+        const select = document.getElementById('iam-company');
+        select.hidden = !company;
+        document.getElementById('iam-add-constraint-value').hidden = company;
+        if (company) {
+          const firms = await Companies.load();
+          select.replaceChildren(new Option('—', ''), ...firms.map(c => new Option(c.name, c.id)));
+        }
+      });
       document.getElementById('iam-add-entry-btn')?.addEventListener('click', async () => {
         if (!editable) return;
         const resource = document.getElementById('iam-add-resource')?.value;
         const action = document.getElementById('iam-add-action')?.value;
         const constraintType = document.getElementById('iam-add-constraint')?.value || null;
-        const rawVal = String(document.getElementById('iam-add-constraint-value')?.value || '').trim();
+        const rawVal = String(document.getElementById(constraintType === 'company' ? 'iam-company' : 'iam-add-constraint-value')?.value || '').trim();
         let constraintValue;
         if (constraintType) {
           if (!rawVal) {
             showErr('iam-add-error', t('iam.limitNeeded'));
             return;
           }
-          try {
+          if (constraintType === 'company') constraintValue = [rawVal];
+          else try {
             constraintValue = JSON.parse(rawVal);
           } catch {
             // plain string / number

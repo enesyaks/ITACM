@@ -1000,9 +1000,13 @@ function assetOrderBySql(sort, order) {
 async function listAssets({
   status, category, categories, employeeId, responsibleEmployeeId,
   infraRole, search, scanCode, location, companyId, sort, order, limit = 100, offset = 0,
-} = {}) {
+} = {}, readLocations = null, readCompanies = null) {
   const where = [];
   const params = [];
+  if (readLocations || readCompanies) {
+    params.push(readLocations, readCompanies);
+    where.push('(lower(a.location) = ANY($1::text[]) OR a.company_id::text = ANY($2::text[]))');
+  }
 
   const asList = (v) => (Array.isArray(v) ? v : String(v || '').split(','))
     .map((x) => String(x).trim()).filter(Boolean);
@@ -1097,7 +1101,7 @@ async function listAssets({
 }
 
 /** The cards above the hardware list: the same categories as the list, before its other filters. */
-async function assetSummary({ categories, status } = {}) {
+async function assetSummary({ categories, status, readLocations = null, readCompanies = null } = {}) {
   const asList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
   const { rows: [n] } = await query(
     `SELECT count(*)::int AS total,
@@ -1106,8 +1110,9 @@ async function assetSummary({ categories, status } = {}) {
             count(*) FILTER (WHERE status = 'In Repair')::int AS "inRepair"
        FROM assets
       WHERE (cardinality($1::text[]) = 0 OR category = ANY($1))
-        AND (cardinality($2::text[]) = 0 OR status = ANY($2))`,
-    [asList(categories), asList(status)]
+        AND (cardinality($2::text[]) = 0 OR status = ANY($2))
+        AND (($3::text[] IS NULL AND $4::text[] IS NULL) OR lower(location) = ANY($3) OR company_id::text = ANY($4))`,
+    [asList(categories), asList(status), readLocations, readCompanies]
   );
   return n;
 }

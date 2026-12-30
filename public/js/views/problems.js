@@ -134,6 +134,10 @@ Views.problems = async function (el) {
       title: `${p.number} · ${p.title}`,
       wide: true,
       body: `
+        ${canUpdate && !['resolved','closed'].includes(p.status) ? `<div class="form-field">
+          <label for="pr-notice">${esc(t('pr.publicNotice'))}</label>
+          <textarea id="pr-notice" maxlength="1000" rows="2">${esc(p.portalNotice || '')}</textarea>
+          <button id="pr-publish" type="button" class="btn btn-outline">${esc(t('common.save'))}</button></div>` : ''}
         <div class="form-grid">
           <div class="form-field"><label>${esc(t('tk.statusCol'))}</label>
             <select id="pr-d-status" ${canUpdate ? '' : 'disabled'}>${PR_STATUS.map((s) => `<option value="${s}"${s === p.status ? ' selected' : ''}>${esc(prStatusLabel(s))}</option>`).join('')}</select></div>
@@ -160,6 +164,7 @@ Views.problems = async function (el) {
           try { await api('/problems/' + encodeURIComponent(id), { method: 'PATCH', body }); toast(t('pr.saved'), 'success'); }
           catch (err) { toast(err.message, 'error'); }
         };
+        $('#pr-publish',ov)?.addEventListener('click',()=>patch({portalNotice:$('#pr-notice',ov).value}));
         // Resolving/closing needs an owner — friendly client pre-check (server enforces too).
         $('#pr-d-status', ov)?.addEventListener('change', (e) => {
           const next = e.target.value;

@@ -93,8 +93,13 @@ const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft' };
  *                                the inline script, and the page silently loses
  *                                both the countdown and the state-stripping
  */
-function renderMailOAuthPage({ ok, email, provider, message, lang, redirectSeconds = 4, nonce = '' } = {}) {
-  const L = labels(lang);
+function renderMailOAuthPage({ cancelled = false, ok, email, provider, message, lang, redirectSeconds = 4, nonce = '' } = {}) {
+  const L = { ...labels(lang) };
+  if (cancelled) {
+    const tr = String(lang).startsWith('tr');
+    L.failTitle = tr ? 'Bağlantı iptal edildi' : 'Connection cancelled';
+    L.failBody = tr ? 'Posta kutusu ayarları değişmedi. İsterseniz yeniden bağlanabilirsiniz.' : 'Mailbox settings were not changed. You can try again.';
+  }
   const other = PROVIDER_NAME[provider] || (ok ? '' : '');
   const secs = ok ? Math.max(0, Number(redirectSeconds) || 0) : 0;
 
@@ -109,7 +114,7 @@ function renderMailOAuthPage({ ok, email, provider, message, lang, redirectSecon
       <span class="end">${esc(other || (email ? email.split('@')[1] : '—'))}</span>
     </div>`;
 
-  const detail = ok
+  const detail = cancelled ? '' : ok
     ? (email ? `<p class="addr">${esc(email)}</p>` : '')
     : `<div class="said">
          <h2>${esc(L.providerSaid)}</h2>

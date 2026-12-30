@@ -105,7 +105,7 @@ router.post('/setup/migrate', migrateLimiter, asyncHandler(async (req, res) => {
   }
   const uploaded = await migrationService.saveUploadStream(req);
   try {
-    const result = await migrationService.importFromArchive(uploaded.path, setupToken);
+    const result = await migrationService.importFromArchive(uploaded.path, setupToken, { preview: req.query.preview === '1' });
     res.json({ success: true, data: result });
   } catch (err) {
     try { require('fs').unlinkSync(uploaded.path); } catch { /* ignore */ }

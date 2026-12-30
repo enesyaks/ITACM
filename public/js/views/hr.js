@@ -238,7 +238,7 @@ Views.hr = async function (el) {
     el.querySelector('.card')?.insertAdjacentHTML('beforebegin', `<section class="card card-pad">
       <h3>${esc(t('nav.approvals'))} · ${assigned.length}</h3>
       ${assigned.map(a => `<div class="hr-verdict">
-        <strong>${esc(a.summary)}</strong> · ${esc(a.requesterName)}
+        <strong>${esc(approvalSummary(a))}</strong> · ${esc(a.requesterName)}
         <button class="btn btn-outline btn-sm" data-review="rejected" data-id="${esc(a.id)}">${esc(t('hr.reject'))}</button>
         <button class="btn btn-primary btn-sm" data-review="approved" data-id="${esc(a.id)}">${esc(t('hr.approve'))}</button>
       </div>`).join('')}</section>`);

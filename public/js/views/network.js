@@ -49,7 +49,7 @@ Views.network = async function (el, params = {}) {
   const [{ items: raw }, figures, empsRes] = await Promise.all([
     api('/assets?' + q.toString()),
     renewMonths ? Renewal.figures() : null,
-    api('/employees?status=Active&limit=500').catch(() => ({ items: [] })),
+    canEdit ? api('/employees?status=Active&limit=500').catch(() => ({ items: [] })) : { items: [] },
   ]);
   if (isStaleView(el)) return;
 

@@ -283,23 +283,23 @@ Views.dashboard = async function (el, params = {}) {
             ? `<div class="table-empty">${esc(t('dash.noExpLic'))}</div>`
             : ''}
           ${(d.alerts.expiredLicenses || []).slice(0, 4).map((l) => `
-            <div class="exp-item">
+            <a class="exp-item" href="#/licenses?open=${encodeURIComponent(l.id)}">
               ${iconChip('vpn_key_off', 'rose')}
               <div>
                 <strong>${esc(l.softwareName)}</strong>
                 <span class="cell-sub">${esc((t('dash.nSeats') || '{n} Seats').replace('{n}', l.totalSeats))}${l.vendor ? ' • ' + esc(l.vendor) : ''}</span>
                 <div class="exp-days urgent">${esc((t('dash.expiredAgo') || 'Expired {n} day(s) ago').replace('{n}', Math.abs(l.daysLeft)))}</div>
               </div>
-            </div>`).join('')}
+            </a>`).join('')}
           ${d.alerts.expiringLicenses.slice(0, 4).map((l) => `
-            <div class="exp-item">
+            <a class="exp-item" href="#/licenses?open=${encodeURIComponent(l.id)}">
               ${iconChip('vpn_key', l.daysLeft <= 14 ? 'amber' : 'indigo')}
               <div>
                 <strong>${esc(l.softwareName)}</strong>
                 <span class="cell-sub">${esc((t('dash.nSeats') || '{n} Seats').replace('{n}', l.totalSeats))}${l.vendor ? ' • ' + esc(l.vendor) : ''}</span>
                 <div class="exp-days ${l.daysLeft <= 7 ? 'urgent' : ''}">${esc((t('dash.expInDays') || 'Exp. in {n} Days').replace('{n}', l.daysLeft))}</div>
               </div>
-            </div>`).join('')}
+            </a>`).join('')}
         </div>
       </div>
     </div>`;

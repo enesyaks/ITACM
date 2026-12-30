@@ -43,8 +43,15 @@ const SYSTEM_GROUPS = Object.freeze({
 });
 
 // Geçerli constraint tipleri
+function validateCompanyScope(resource, action, value) {
+  if (resource !== 'asset' || action !== 'read' || !Array.isArray(value) || !value.length ||
+      !value.every(id => typeof id === 'string' && require('./rowMapper').isUuid(id))) {
+    throw HttpError.badRequest('Company scope requires asset:read and company IDs');
+  }
+}
+
 const CONSTRAINT_TYPES = Object.freeze([
-  'department', 'location', 'category', 'cost_limit',
+  'department', 'location', 'company', 'category', 'cost_limit',
   'seats_limit', 'max_assets', 'owner_only',
 ]);
 
@@ -149,6 +156,9 @@ async function evaluateConstraint(entry, user, context) {
       return allowed.includes(context.department.toLowerCase());
     }
 
+    case 'company':
+      return !!context.companyId && Array.isArray(effectiveConstraints)
+        && effectiveConstraints.includes(context.companyId);
     case 'location': {
       if (!context.location) return false;
       const allowed = Array.isArray(effectiveConstraints)
@@ -556,6 +566,7 @@ async function addPermissionEntry(groupId, { resource, action, constraintType, c
       `Action "${action}" is not valid for resource "${resource}". Use: ${allowed.join(', ') || '(none)'}`
     );
   }
+  if (constraintType === 'company') validateCompanyScope(resource, action, constraintValue);
   if (constraintType && !CONSTRAINT_TYPES.includes(constraintType)) {
     throw HttpError.badRequest(`Invalid constraint type "${constraintType}". Valid: ${CONSTRAINT_TYPES.join(', ')}`);
   }
@@ -643,6 +654,7 @@ async function updatePermissionEntry(entryId, { resource, action, constraintType
   if (ct && !CONSTRAINT_TYPES.includes(ct)) {
     throw HttpError.badRequest(`Invalid constraint type "${ct}"`);
   }
+  if (ct === 'company') validateCompanyScope(resource_, action_, constraintValue !== undefined ? constraintValue : entry.constraint_value);
   const cv = constraintValue !== undefined
     ? JSON.stringify(constraintValue)
     : JSON.stringify(entry.constraint_value);
@@ -794,7 +806,7 @@ async function setUserPermissionGroup(userId, groupId, actor) {
 
 // Array-type (list-scope) constraints. custom_constraints WIDEN a group's scope
 // for these, so handing them out is a grant and must respect no-escalation.
-const LIST_CONSTRAINT_TYPES = Object.freeze(['department', 'location', 'category']);
+const LIST_CONSTRAINT_TYPES = Object.freeze(['department', 'location', 'company', 'category']);
 
 /**
  * No-privilege-escalation for custom_constraints: because mergeConstraints UNIONs

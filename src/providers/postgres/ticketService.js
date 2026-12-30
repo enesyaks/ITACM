@@ -73,6 +73,7 @@ async function getSlaConfig() {
     const o = stored[p] || {};
     merged[p] = { responseMins: sanitizeMins(o.responseMins, d.responseMins), resolveMins: sanitizeMins(o.resolveMins, d.resolveMins) };
   }
+  if (stored.calendar) merged.calendar = stored.calendar;
   merged.escalateToAdmins=stored.escalateToAdmins===true;
   _slaCache = merged;
   _slaCacheAt = Date.now();
@@ -91,6 +92,17 @@ async function saveSlaConfig(input) {
       throw HttpError.badRequest(`${p}: first-response target cannot exceed the resolution target`);
     }
   }
+  if (input.calendar) {
+    const { start, end, holidays } = input.calendar;
+    const validTime = x => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x);
+    const validDay = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) &&
+      Number.isFinite(Date.parse(x)) && new Date(x).toISOString().slice(0, 10) === x;
+    if (!validTime(start) || !validTime(end) || start >= end ||
+        !Array.isArray(holidays) || holidays.length > 366 || !holidays.every(validDay)) {
+      throw HttpError.badRequest('Invalid SLA calendar');
+    }
+    out.calendar = { start, end, holidays: [...new Set(holidays)].sort() };
+  }
   out.escalateToAdmins=input.escalateToAdmins===true;
   await query('UPDATE app_settings SET sla_json = $1::jsonb WHERE id = 1', [JSON.stringify(out)]);
   _slaCache = null;
@@ -100,9 +112,16 @@ async function saveSlaConfig(input) {
 function addMinutes(from, mins) {
   return new Date(new Date(from).getTime() + mins * 60 * 1000);
 }
-function slaDueDates(targets, priority, from) {
+async function slaDueDates(targets, priority, from, run = query, pause = 0) {
   const tgt = targets[priority] || targets.medium || SLA_TARGETS.medium;
-  return { responseDueAt: addMinutes(from, tgt.responseMins), resolveDueAt: addMinutes(from, tgt.resolveMins) };
+  if (!targets.calendar) {
+    return { responseDueAt: addMinutes(from, tgt.responseMins), resolveDueAt: addMinutes(from, tgt.resolveMins + pause / 60000) };
+  }
+  const { rows: [due] } = await run(
+    `SELECT sla_work_due($1, $2 * interval '1 minute', $4) AS "responseDueAt",
+            sla_work_due($1, $3 * interval '1 minute' + $5 * interval '1 ms', $4) AS "resolveDueAt"`,
+    [from, tgt.responseMins, tgt.resolveMins, targets.calendar, pause]);
+  return due;
 }
 
 // Live SLA state for one leg. `doneAt` is when that leg completed
@@ -410,8 +429,8 @@ async function approvalPending(run, approvalId) {
  * as it would have on the answer. Both waits are one stretch, credited once.
  */
 async function releaseApprovalWaits(approvalId = null) {
-  const wait = `GREATEST(COALESCE(ar.decided_at, now()) - t.sla_paused_at, interval '0')`;
-  const resume = `sla_paused_at = NULL, resolve_due_at = t.resolve_due_at + ${wait},
+  const wait = `coalesce(sla_work_wait(t.sla_paused_at, COALESCE(ar.decided_at, now()), t.sla_calendar), interval '0')`;
+  const resume = `sla_paused_at = NULL, resolve_due_at = sla_work_due(t.resolve_due_at, ${wait}, t.sla_calendar),
             sla_pause_ms = t.sla_pause_ms + round(extract(epoch FROM ${wait}) * 1000)::bigint`;
   const next = statusAfterReply('pending', (await getWorkflow()).transitions);
   if (next) {
@@ -484,7 +503,9 @@ async function applyRules(ticket, ctx, a) {
       changed.push(`priority → ${nextPriority}`);
       // The SLA clocks were stamped from the pre-rule priority; re-target them
       // from creation so an escalated ticket gets the tighter deadline it earned.
-      const due = slaDueDates(await getSlaConfig(), nextPriority, ticket.createdAt);
+      const targets = await getSlaConfig();
+      const due = await slaDueDates(targets, nextPriority, ticket.createdAt);
+      set('sla_calendar', targets.calendar || null);
       set('response_due_at', due.responseDueAt);
       set('resolve_due_at', due.resolveDueAt);
     }
@@ -593,9 +614,10 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
   // was, and it was never work. No SLA clock is started — a newsletter must not
   // count against the desk's response time — and nothing is sent back to the
   // sender, because answering an advert is how an address gets more of them.
+  const targets = junk ? {} : await getSlaConfig();
   const { responseDueAt, resolveDueAt } = junk
     ? { responseDueAt: null, resolveDueAt: null }
-    : slaDueDates(await getSlaConfig(), priority, new Date());
+    : await slaDueDates(targets, priority, new Date());
   // The address an emailed ticket arrived from is kept even when it matches an
   // employee: it is how "the same sender wrote twice" is answered for people the
   // install has no row for, and it costs nothing to store for the ones it does.
@@ -608,15 +630,15 @@ async function createTicket(body, user, { asEmployee = null, source = 'staff', s
     `INSERT INTO tickets (id, approval_request_id, number, type, subject, description, priority, category,
         requester_employee_id, requester_user_id, asset_id, created_by, created_by_name, status,
         response_due_at, resolve_due_at, impact, urgency, requester_email,
-        closed_at, resolution_code, resolution_note, sla_paused_at)
+        closed_at, resolution_code, resolution_note, sla_paused_at, sla_calendar)
      VALUES ($21,$22,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17, $12, $13, $14, $15, $16, $18, $19, $20,
-        CASE WHEN $22::uuid IS NOT NULL THEN now() END)
+        CASE WHEN $22::uuid IS NOT NULL THEN now() END, $23)
      RETURNING id`,
     [number, type, subject, description || null, junk ? 'low' : priority, category,
       requesterEmployeeId, asEmployee ? null : a.id, assetId, a.id, a.name,
       responseDueAt, resolveDueAt, effImpact, effUrgency, fromAddr,
       junk ? 'closed' : 'new', junk ? new Date() : null,
-      junk ? 'spam' : null, junk ? String(junk.reason || 'bulk mail').slice(0, 500) : null, id, request?.id || null]
+      junk ? 'spam' : null, junk ? String(junk.reason || 'bulk mail').slice(0, 500) : null, id, request?.id || null, targets.calendar || null]
     );
     return request;
   };
@@ -1250,7 +1272,7 @@ const measuredNow = (t) => `(${t}.linked_to_id IS NULL OR ${alone(t)})`;
  */
 async function keepOwnResolution(run, ids) {
   await run(
-    `UPDATE tickets t SET alone_resolved_at = t.resolved_at, alone_resolve_due_at = t.resolve_due_at, alone_sla_pause_ms = t.sla_pause_ms
+    `UPDATE tickets t SET alone_resolved_at = t.resolved_at, alone_resolve_due_at = t.resolve_due_at, alone_sla_calendar = t.sla_calendar, alone_sla_pause_ms = t.sla_pause_ms
        FROM tickets m
       WHERE t.id = ANY($1::uuid[]) AND m.id = t.linked_to_id AND t.alone_resolved_at IS NULL AND t.resolved_at IS NOT NULL
         AND m.status IN ('resolved','closed','cancelled') AND COALESCE(m.resolved_at, m.closed_at, m.updated_at) < t.resolved_at`,
@@ -1337,10 +1359,10 @@ async function slaDetail({ from, to } = {}) {
       t.resolved_at AS "resolvedAt", t.closed_at AS "closedAt",
       t.response_due_at AS "responseDueAt", t.resolve_due_at AS "resolveDueAt",
       t.sla_paused_at AS "slaPausedAt",
-      ROUND(EXTRACT(EPOCH FROM (t.first_response_at - t.created_at))/3600, 2) AS "responseHours",
-      ROUND(EXTRACT(EPOCH FROM (t.response_due_at  - t.created_at))/3600, 2) AS "responseTargetHours",
-      ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionHours",
-      ROUND((EXTRACT(EPOCH FROM (t.resolve_due_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionTargetHours",
+      ROUND(EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.first_response_at, t.sla_calendar))/3600, 2) AS "responseHours",
+      ROUND(EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.response_due_at, t.sla_calendar))/3600, 2) AS "responseTargetHours",
+      ROUND((EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.resolved_at, t.sla_calendar)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionHours",
+      ROUND((EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.resolve_due_at, t.sla_calendar)) - t.sla_pause_ms / 1000.0)/3600, 2) AS "resolutionTargetHours",
       -- Minutes over target; negative means finished early. NULL when the clock
       -- never applied, which is not the same as "met" and must stay distinct.
       CASE WHEN t.response_due_at IS NOT NULL AND t.first_response_at IS NOT NULL
@@ -1387,8 +1409,8 @@ async function report({ from, to } = {}) {
       COUNT(*) FILTER (WHERE closed_at BETWEEN $1 AND $2) AS closed,
       COUNT(*) FILTER (WHERE ${responseSettled}) AS resp_measurable,
       COUNT(*) FILTER (WHERE ${responseSettled} AND first_response_at <= response_due_at) AS resp_met,
-      ROUND(AVG((EXTRACT(EPOCH FROM (resolved_at - created_at)) - sla_pause_ms / 1000.0)/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
-      ROUND(AVG(EXTRACT(EPOCH FROM (first_response_at - created_at))/3600) FILTER (WHERE first_response_at BETWEEN $1 AND $2), 1) AS avg_response_h,
+      ROUND(AVG((EXTRACT(EPOCH FROM sla_work_wait(created_at, resolved_at, sla_calendar)) - sla_pause_ms / 1000.0)/3600) FILTER (WHERE ${inRes}), 1) AS avg_resolution_h,
+      ROUND(AVG(EXTRACT(EPOCH FROM sla_work_wait(created_at, first_response_at, sla_calendar))/3600) FILTER (WHERE first_response_at BETWEEN $1 AND $2), 1) AS avg_response_h,
       ROUND(AVG(csat_rating) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}), 2) AS csat_avg,
       COUNT(*) FILTER (WHERE csat_rating IS NOT NULL AND ${inRes}) AS csat_count
     FROM ${reported} t`, params);
@@ -1404,7 +1426,7 @@ async function report({ from, to } = {}) {
 
   const { rows: agents } = await query(`
     WITH rows AS (
-      SELECT assignee_user_id, sla, resolved_at, created_at, resolve_due_at, sla_pause_ms, csat_rating,
+      SELECT assignee_user_id, sla, resolved_at, created_at, resolve_due_at, sla_calendar, sla_pause_ms, csat_rating,
              resolved_at BETWEEN $1 AND $2 AS in_period, closed_at BETWEEN $1 AND $2 AS closed_in_period
       FROM ${countedRows} t WHERE resolved_at BETWEEN $1 AND $2 OR closed_at BETWEEN $1 AND $2
     ), activity AS (
@@ -1413,7 +1435,7 @@ async function report({ from, to } = {}) {
     SELECT au.id AS user_id, au.username AS agent,
       COUNT(*) FILTER (WHERE t.solved)::int AS resolved,
       COUNT(*) FILTER (WHERE t.closed)::int AS closed,
-      ROUND(AVG((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
+      ROUND(AVG((EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.resolved_at, t.sla_calendar)) - t.sla_pause_ms / 1000.0)/3600) FILTER (WHERE t.solved), 1) AS avg_resolution_h,
       COUNT(*) FILTER (WHERE t.measured AND t.resolve_due_at IS NOT NULL)::int AS sla_measurable,
       COUNT(*) FILTER (WHERE t.measured AND t.resolved_at <= t.resolve_due_at)::int AS sla_met,
       COUNT(t.csat_rating) FILTER (WHERE t.solved)::int AS votes,
@@ -1487,7 +1509,7 @@ async function agentReport({ userId, from, to } = {}) {
   const params = [userId, ...dates];
   const cols = `t.id, t.number, t.subject, t.type, t.priority, t.status, t.category,
     t.resolved_at AS "resolvedAt", t.closed_at AS "closedAt", t.csat_rating AS "csatRating",
-    ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 1) AS "resolutionHours",
+    ROUND((EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.resolved_at, t.sla_calendar)) - t.sla_pause_ms / 1000.0)/3600, 1) AS "resolutionHours",
     (t.resolve_due_at IS NOT NULL AND t.resolved_at <= t.resolve_due_at) AS "slaMet"`;
   const { rows: agentRow } = await query('SELECT username FROM users WHERE id = $1', [userId]);
   const { rows: resolved } = await query(
@@ -1601,10 +1623,11 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
       // Re-target the SLA clocks that haven't completed yet (relative to creation).
       // Clear the matching breach marker too, so the sweep can re-flag against the
       // new deadline (its guard is `<col> IS NULL`) and log it once for that target.
-      const due = slaDueDates(slaTargets, newPriority, cur.created_at);
+      const due = await slaDueDates(slaTargets, newPriority, cur.created_at, t.query.bind(t), Number(cur.sla_pause_ms));
       if (!cur.first_response_at) { set('response_due_at', due.responseDueAt); set('response_breached_at', null); }
       if (!cur.resolved_at || reopening) {
-        resolveDueNext = new Date(due.resolveDueAt.getTime() + Number(cur.sla_pause_ms));
+        resolveDueNext = due.resolveDueAt;
+        set('sla_calendar', slaTargets.calendar || null);
         set('resolve_breached_at', null);
       }
     }
@@ -1683,6 +1706,7 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
           if (cur.resolved_at && !cur.first_resolved_at) {
             set('first_resolved_at', cur.resolved_at);
             set('first_resolve_due_at', cur.resolve_due_at);
+            set('first_sla_calendar', resolveDueNext ? slaTargets.calendar || null : cur.sla_calendar);
             set('first_sla_pause_ms', cur.sla_pause_ms);
           }
           if (cur.closed_at && !cur.first_closed_at) set('first_closed_at', cur.closed_at);
@@ -1698,19 +1722,29 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
         // is over, waits for the requester ('pending'), or waits for an approval.
         // Each stretch is credited back when it ends, onto the priority-re-targeted
         // due date if one was computed in this same PATCH.
-        const credit = (since) => {
+        const credit = async (since) => {
           if (!since || !cur.resolve_due_at) return;
+          const calendar = resolveDueNext ? slaTargets.calendar : cur.sla_calendar;
+          if (calendar) {
+            const { rows: [credit] } = await t.query(
+              `SELECT sla_work_due($1, elapsed, $3) AS due, round(extract(epoch FROM elapsed)*1000) AS ms
+                 FROM sla_work_wait($2, now(), $3) elapsed`,
+              [resolveDueNext ?? cur.resolve_due_at, since, calendar]);
+            set('sla_pause_ms', Number(cur.sla_pause_ms) + Number(credit.ms));
+            resolveDueNext = credit.due;
+            return;
+          }
           const ms = Math.max(0, Date.now() - new Date(since).getTime());
           set('sla_pause_ms', Number(cur.sla_pause_ms) + ms);
           resolveDueNext = new Date(new Date(resolveDueNext ?? cur.resolve_due_at).getTime() + ms);
         };
-        if (reopening) credit(cur.resolved_at || cur.closed_at);
+        if (reopening) await credit(cur.resolved_at || cur.closed_at);
         const waiting = !TERMINAL.has(patch.status)
           && (patch.status === 'pending' || await approvalPending(t.query.bind(t), cur.approval_request_id));
         if (waiting) {
           if (!cur.sla_paused_at) set('sla_paused_at', new Date());
         } else if (cur.sla_paused_at) {
-          if (patch.status !== 'cancelled' && !cur.resolved_at) credit(cur.sla_paused_at);
+          if (patch.status !== 'cancelled' && !cur.resolved_at) await credit(cur.sla_paused_at);
           set('sla_paused_at', null); // cleared on resume and on terminal exits
         }
       }
@@ -1750,9 +1784,9 @@ async function updateTicket(id, patch, user, {confirmedUnit=null,afterReply=fals
 }
 
 // Cascaded exits must credit a waiting follower exactly as a manual transition does.
-const waitInterval = `GREATEST(now() - t.sla_paused_at, interval '0')`;
+const waitInterval = `coalesce(sla_work_wait(t.sla_paused_at, now(), t.sla_calendar), interval '0')`;
 const finishWaitSql = `sla_paused_at = NULL,
-  resolve_due_at = t.resolve_due_at + ${waitInterval},
+  resolve_due_at = sla_work_due(t.resolve_due_at, ${waitInterval}, t.sla_calendar),
   sla_pause_ms = t.sla_pause_ms + round(extract(epoch FROM ${waitInterval}) * 1000)::bigint`;
 
 /**

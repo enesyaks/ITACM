@@ -367,10 +367,25 @@ for (const key of verificationKeys) {
   TEMPLATE_PLACEHOLDERS[key] = placeholders;
 }
 
+function approvalTemplate(key, language) {
+  if (language !== 'tr') return null;
+  if (key === 'approval_request') return {
+    subject: '[Onay] {{summary}}',
+    bodyHtml: '<p>{{companyName}} · Onaylar</p><h2>{{summary}}</h2><p>{{requesterName}} onayınızı bekliyor{{resourceRef}}.</p><p><a href="{{approvalUrl}}">Talebi incele</a></p>',
+    bodyText: '{{companyName}} · Onaylar\n{{summary}}\n{{requesterName}} onayınızı bekliyor{{resourceRef}}.\nTalebi incele · {{approvalUrl}}'
+  };
+  if (key === 'approval_decision') return {
+    subject: '{{summary}} — {{decision}}',
+    bodyHtml: '<p>{{companyName}} · Onaylar</p><h2>{{summary}}</h2><p>Talebiniz {{decision}}.</p><p>{{deciderName}}</p><a href="{{requestUrl}}">Talebi aç</a>',
+    bodyText: '{{companyName}} · Onaylar\n{{summary}}\nTalebiniz {{decision}}.\n{{deciderName}}\nTalebi aç · {{requestUrl}}'
+  };
+  return null;
+}
+
 function mergeTemplates(stored, language) {
   const out = {};
   for (const key of TEMPLATE_KEYS) {
-    const def = verificationTemplate(key,language) || getDefaultTemplate(key);
+    const def = verificationTemplate(key,language) || approvalTemplate(key,language) || getDefaultTemplate(key);
     const raw = stored && typeof stored === 'object' ? stored[key] : null;
     out[key] = {
       subject: String((raw && raw.subject) || def.subject).slice(0, 200),

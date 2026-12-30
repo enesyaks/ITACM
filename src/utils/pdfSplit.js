@@ -87,7 +87,8 @@ function detectForms(pageTexts, { markerRe } = {}) {
 
 /** Copy pages out of an already-loaded source document. */
 async function sliceFrom(src, pageIndices) {
-  const out = await PDFDocument.create();
+  // Stable bytes allow the document archive to identify repeat imports.
+  const out = await PDFDocument.create({ updateMetadata: false });
   const copied = await out.copyPages(src, pageIndices);
   copied.forEach((p) => out.addPage(p));
   return Buffer.from(await out.save());

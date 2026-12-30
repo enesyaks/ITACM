@@ -447,7 +447,8 @@ async function restoreDatabase(sqlGzPath) {
   try { await pool.query('SELECT 1'); } catch { /* next request gets a fresh client */ }
 }
 
-async function restoreDocuments(docsGzPath,restore) {
+async function restoreDocuments(docsGzPath,restore,preview = false) {
+  if (preview && !fs.existsSync(docsGzPath)) return 0;
   if (!docsGzPath || !fs.existsSync(docsGzPath)) return restore();
   const { stdout } = await packageStep(() => run('tar', ['tzf', docsGzPath]));
   const names = (stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
@@ -470,6 +471,7 @@ async function restoreDocuments(docsGzPath,restore) {
     const previous = tmp + '-previous';
     if (!fs.statSync(docsSrc, {throwIfNoEntry:false})?.isDirectory())
       throw damaged('Invalid documents directory');
+    if (preview) return names.filter(name => !name.endsWith('/')).length;
     const hadDocuments=fs.existsSync(dest);
     if (hadDocuments) fs.renameSync(dest, previous);
     let installed=false;
@@ -488,7 +490,7 @@ async function restoreDocuments(docsGzPath,restore) {
   }
 }
 
-async function importFromArchive(archivePath, setupToken) {
+async function importFromArchive(archivePath, setupToken, { preview = false } = {}) {
   if (importLock) throw HttpError.conflict('An import is already in progress');
   importLock = Date.now();
   const workDir = path.join(migrationsRoot(), `import-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
@@ -520,6 +522,10 @@ async function importFromArchive(archivePath, setupToken) {
     // only when the data itself names no file.
     if(!fs.existsSync(docsGz)&&await dumpHasStoredFiles(sqlGz))
       throw HttpError.badRequest('The document archive is missing from the package',{code:'package_documents'});
+    if (preview) {
+      const files = await restoreDocuments(docsGz, null, true);
+      return { preview: true, files, dbBytes: fs.statSync(sqlGz).size, documentsBytes: fs.statSync(docsGz,{throwIfNoEntry:false})?.size || 0 };
+    }
     await restoreDocuments(docsGz,()=>restoreDatabase(sqlGz));
     // A scheduled dump captures its own in-progress marker on the source server.
     await require('./backupTarget').forgetRunning().catch(()=>{});

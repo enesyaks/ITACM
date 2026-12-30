@@ -136,6 +136,25 @@ async function movePurchases(run, from, to, fromId) {
   }
 }
 
+async function moveDepartment(id, parent) {
+  if (!isUuid(id) || (parent !== null && !isUuid(parent))) throw HttpError.badRequest('Invalid department');
+  return withTransaction(async client => {
+    await client.query('LOCK TABLE departments IN SHARE ROW EXCLUSIVE MODE');
+    const { rows } = await client.query('SELECT id,parent_id FROM departments');
+    const parents = new Map(rows.map(d => [d.id,d.parent_id]));
+    const key = id.toLowerCase();
+    const seen = new Set([key]);
+    if (!parents.has(key)) throw HttpError.notFound('Department not found');
+    for (let next = parent?.toLowerCase(); next; next = parents.get(next)) {
+      if (!parents.has(next)) throw HttpError.notFound('Department not found');
+      if (seen.has(next)) throw HttpError.conflict('Department cycle', {code:'department_cycle'});
+      seen.add(next);
+    }
+    await client.query('UPDATE departments SET parent_id=$2 WHERE id=$1',[id,parent]);
+    return {id,parentId:parent};
+  });
+}
+
 async function setDepartmentManager(departmentId, employeeId) {
   if (!isUuid(departmentId)) throw HttpError.notFound('Department not found');
   if (employeeId != null) await requireActiveEmployee(employeeId);
@@ -243,7 +262,7 @@ async function assignEmployeeToTeam(employeeId, teamId) {
 /** Full department → team → member tree, plus an "unassigned" bucket. */
 async function getOrgTree(run = query, includeActing = false) {
   const [deptRes, teamRes, empRes] = await Promise.all([
-    run(`SELECT d.id, d.name, d.manager_employee_id, m.full_name AS manager_name
+    run(`SELECT d.id, d.name, d.parent_id, d.manager_employee_id, m.full_name AS manager_name
            FROM departments d LEFT JOIN employees m ON m.id = d.manager_employee_id
            ORDER BY d.name`),
     run(`SELECT t.id, t.name, t.department_id, t.lead_employee_id, l.full_name AS lead_name
@@ -269,7 +288,7 @@ async function getOrgTree(run = query, includeActing = false) {
   const deptByName = new Map();
   const departments = deptRes.rows.map((d) => {
     const node = {
-      id: d.id, name: d.name,
+      id: d.id, name: d.name, parentId: d.parent_id,
       manager: active.has(d.manager_employee_id) ? { id: d.manager_employee_id, fullName: d.manager_name } : null,
       teams: teams.filter((t) => t.departmentId === d.id),
       directMembers: [],
@@ -448,7 +467,7 @@ module.exports = {
   listDepartmentNames,
   addDepartment,
   removeDepartment,
-  setDepartmentManager,
+  moveDepartment, setDepartmentManager,
   getDepartment,
   createTeam,
   updateTeam,

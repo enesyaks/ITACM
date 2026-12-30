@@ -124,6 +124,10 @@ Views.org = async function (el) {
       title: dept.name,
       wide: true,
       body: `
+        ${canManage ? `<div class="form-field"><label for="dm-parent">${esc(t('org.parent'))}</label>
+          <select id="dm-parent"><option value="">${esc(AppConfig.companyName || '—')}</option>
+          ${lastTree.departments.filter(d=>d.id!==dept.id).map(d=>`<option value="${esc(d.id)}" ${d.id===dept.parentId?'selected':''}>${esc(d.name)}</option>`).join('')}</select>
+          <button type="button" id="dm-move" class="btn btn-outline">${esc(t('common.save'))}</button></div>` : ''}
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
           <span class="cell-sub" style="min-width:68px">${esc(t('hr.manager'))}</span>${managerPill(dept.manager)}
           ${canManage ? `<button class="btn btn-outline btn-sm" id="dm-mgr" style="margin-left:auto"><span class="ms">manage_accounts</span> ${esc(t('ws.setManager'))}</button>` : ''}
@@ -140,6 +144,16 @@ Views.org = async function (el) {
         ${canEdit && lastTree.unassigned.length ? `<button class="btn btn-primary" id="dm-assign">${esc(t('org.assignEmployee'))}</button>` : ''}`,
       onMount(overlay) {
         $('#dm-assign', overlay)?.addEventListener('click', () => assignUnassigned(dept));
+        $('#dm-move',overlay)?.addEventListener('click',async event=>{
+          const button=event.currentTarget;
+          button.disabled=true;
+          try {
+            await api('/org/departments/'+dept.id,{method:'PATCH',body:{parentId:$('#dm-parent',overlay).value || null}});
+            closeModal(false,overlay);
+            clearOrgLayout();
+            await load();
+          } catch(err) { toast(err.message,'error'); button.disabled=false; }
+        });
         const mgr = $('#dm-mgr', overlay);
         if (mgr) mgr.addEventListener('click', () => setManager(dept));
         const add = $('#dm-addteam', overlay);
@@ -287,19 +301,27 @@ Views.org = async function (el) {
       `${tree.departments.length} ${t('ws.departments')}`,
       `${peopleCount.toLocaleString()} ${uPeople}`, C_ROOT));
 
-    layout.forEach(({ d, start, span }) => {
+    const byId = new Map(tree.departments.map(d => [d.id,d]));
+    const positions = new Map();
+    for (const {d,start,span} of layout) {
+      let level=1;
+      for(let parent=byId.get(d.parentId);parent && level<=layout.length;parent=byId.get(parent.parentId)) level++;
+      const x=PAD + start * COLW + (span * COLW - GAPX) / 2 - NW / 2;
+      positions.set(d.id,{point:at('dept:'+d.id,x,levelY(level)),level});
+    }
+    layout.forEach(({ d, start }) => {
       const dKey = `dept:${d.id}`;
-      const dCentre = PAD + start * COLW + (span * COLW - GAPX) / 2;
-      const dp = at(dKey, dCentre - NW / 2, levelY(1));
+      const {point:dp,level} = positions.get(d.id);
+      const parent = positions.get(d.parentId);
       placed.push(dp);
-      edges.push(edgeSvg('root', dKey, root, dp));
+      edges.push(edgeSvg(parent ? 'dept:'+d.parentId : 'root', dKey, parent?.point || root, dp));
       nodes.push(nodeSvg('dept', d.id, dKey, dp.x, dp.y, d.name,
         `${t('org.mgr')}: ${d.manager ? d.manager.fullName : '—'}`,
         `${d.memberCount} ${uPeople} · ${d.teams.length} ${uTeams}`, C_DEPT));
 
       d.teams.forEach((tm, j) => {
         const tKey = `team:${tm.id}`;
-        const tp = at(tKey, PAD + (start + j) * COLW, levelY(2));
+        const tp = at(tKey, PAD + (start + j) * COLW, levelY(level+1));
         placed.push(tp);
         edges.push(edgeSvg(dKey, tKey, dp, tp));
         nodes.push(nodeSvg('team', tm.id, tKey, tp.x, tp.y, tm.name,
@@ -505,7 +527,7 @@ Views.org = async function (el) {
         <td>${managerCell(r.manager, r.managerSource)}</td>
         <td class="actions">${canEdit ? `<button class="btn btn-outline btn-sm" data-edit-person="${r.id}">${esc(t('common.edit'))}</button>` : ''}</td>
       </tr>` : `<tr>
-        <td><button class="org-name" data-dept="${r.id}"><span class="ms">domain</span>${esc(r.name)}</button></td>
+        <td><button class="org-name" data-dept="${r.id}"><span class="ms">domain</span>${esc(r.name)}</button>${r.parentId ? `<small class="cell-sub">${esc(t('org.parent'))} · ${esc(lastTree.departments.find(d=>d.id===r.parentId)?.name || '—')}</small>` : ''}</td>
         <td>${managerCell(r.manager)}</td><td>${r.teams.length}</td>
         <td><button class="org-count" data-members="${r.id}" aria-label="${esc(r.name + ' · ' + t('ws.employees'))}">${r.memberCount}</button></td>
         <td class="actions">${canManage ? `<button class="btn btn-outline btn-sm" data-mgr="${r.id}">${esc(r.manager ? t('ws.changeManager') : t('ws.setManager'))}</button>` : ''}

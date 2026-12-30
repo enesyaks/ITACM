@@ -1724,7 +1724,9 @@ function showReportResult(slot, title, rep) {
       </div>
       <div class="card-pad" style="padding-bottom:8px"><span class="cell-sub">${esc(rep.summary)}</span></div>
       <div class="table-wrap" style="max-height:480px;overflow-y:auto"><table class="data">
-        <thead><tr>${rep.cols.map((c) => `<th>${esc(repCol(c))}</th>`).join('')}</tr></thead>
+        <thead><tr>${rep.cols.map((c,i) => rep.sortable
+          ? `<th aria-sort="${rep.sorted === i ? (rep.desc ? 'descending' : 'ascending') : 'none'}"><button type="button" class="btn btn-sm" data-sort-col="${i}">${esc(c)} <span class="ms" aria-hidden="true">${rep.sorted === i ? (rep.desc ? 'arrow_downward' : 'arrow_upward') : 'unfold_more'}</span></button></th>`
+          : `<th>${esc(repCol(c))}</th>`).join('')}</tr></thead>
         <tbody>
           ${shown.map((row) => `<tr>${row.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
           ${rep.rows.length > 100 ? `<tr><td colspan="${rep.cols.length}" class="cell-sub" style="padding:10px 16px">
@@ -1735,6 +1737,16 @@ function showReportResult(slot, title, rep) {
     </div>`;
   slot.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
+  if (rep.sortable) slot.querySelectorAll('[data-sort-col]').forEach(button => {
+    button.onclick = () => {
+      const i = Number(button.dataset.sortCol);
+      const desc = rep.sorted === i && !rep.desc;
+      const cmp = new Intl.Collator(i18nLang(), { numeric: true, sensitivity: 'base' });
+      const rows = [...rep.rows].sort((a,b) => (desc ? -1 : 1) * cmp.compare(a[i] ?? '', b[i] ?? ''));
+      showReportResult(slot, title, { ...rep, rows, sorted: i, desc });
+      slot.querySelector(`[data-sort-col="${i}"]`)?.focus({preventScroll:true});
+    };
+  });
   $('#rep-csv', slot)?.addEventListener('click', () => {
     if (!Auth.canIam('report', 'export')) {
       toast(t('common.forbidden') || 'You do not have permission to export', 'error');

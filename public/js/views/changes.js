@@ -189,6 +189,10 @@ Views.changes = async function (el) {
             return;
           }
           Object.assign(c, body);
+          if (body.status && pendingApproval !== (c.status === 'pending_approval') && ov.isConnected) {
+            closeModal(false, ov);
+            await openChange(id);
+          }
         };
         // What the server holds goes back into the form when it refuses a value.
         const shown = { type: 'type', status: 'status', risk: 'risk', assignee: 'assigneeUserId', start: 'scheduledStart',

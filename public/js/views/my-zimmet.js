@@ -78,7 +78,7 @@
     </div>`;
   }
 
-  Views.myZimmet = async (el) => {
+  Views.myZimmet = async (el, params = {}) => {
     const generation=el.dataset.navGen;
     const d = await api('/me/zimmet');
     if(generation!==el.dataset.navGen)return;
@@ -116,6 +116,11 @@
       + assetsCard(d.assets || [],d.receiptStatus)
       + licensesCard(d.licenses || [])
       + linesCard(d.lines || [],d.receiptStatus);
+    if (params.section === 'licenses') {
+      const card = document.getElementById('myz.licenses');
+      card?.focus();
+      card?.scrollIntoView({block:'center'});
+    }
     el.querySelectorAll('[data-extension]').forEach(form=>form.onsubmit=async event=>{
       event.preventDefault();
       const reason=form.elements.reason.value.trim();

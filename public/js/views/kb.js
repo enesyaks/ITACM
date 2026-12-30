@@ -4,7 +4,7 @@
    the bearer token itself). */
 async function kbAuthedBlob(el, url) {
   try {
-    const tok = localStorage.getItem('itacm_token');
+    const tok = Auth.token;
     const res = await fetch(url, { headers: { authorization: 'Bearer ' + tok } });
     if (!res.ok) return;
     el.src = URL.createObjectURL(await res.blob());
@@ -15,7 +15,7 @@ async function kbAuthedBlob(el, url) {
    blank in most browsers — same reason the full-screen viewer uses PDF.js). */
 async function kbRenderPdfInline(host, url) {
   try {
-    const tok = localStorage.getItem('itacm_token');
+    const tok = Auth.token;
     const res = await fetch(url, { headers: { authorization: 'Bearer ' + tok } });
     if (!res.ok) { host.innerHTML = `<div class="table-empty">${esc(t('doc.previewUnavailable') || '—')}</div>`; return; }
     const buf = await res.arrayBuffer();

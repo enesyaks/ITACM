@@ -43,6 +43,7 @@ const ticketRows = (current = false) => {
       ${first('first_resolved_at', 'resolved_at')} AS resolved_at,
       ${current ? 'closed_at' : 'COALESCE(first_closed_at, closed_at)'} AS closed_at,
       ${first('first_resolve_due_at', 'resolve_due_at')} AS resolve_due_at,
+      ${first('first_sla_calendar', 'sla_calendar')} AS sla_calendar,
       ${first('first_sla_pause_ms', 'sla_pause_ms')} AS sla_pause_ms
     FROM tickets)`;
 };
@@ -59,6 +60,7 @@ const measuredRows = `(SELECT r.id, r.number, r.type, r.subject, r.category, r.p
       CASE WHEN r.linked_to_id IS NULL THEN r.resolved_at ELSE a.alone_resolved_at END AS resolved_at,
       r.closed_at,
       CASE WHEN r.linked_to_id IS NULL THEN r.resolve_due_at ELSE a.alone_resolve_due_at END AS resolve_due_at,
+      CASE WHEN r.linked_to_id IS NULL THEN r.sla_calendar ELSE a.alone_sla_calendar END AS sla_calendar,
       CASE WHEN r.linked_to_id IS NULL THEN r.sla_pause_ms ELSE a.alone_sla_pause_ms END AS sla_pause_ms
     FROM ${reported} r JOIN tickets a ON a.id = r.id
    WHERE r.linked_to_id IS NULL OR a.alone_resolved_at IS NOT NULL)`;
@@ -106,7 +108,7 @@ async function slaBreakdown(params) {
     SELECT t.number, t.subject, t.priority, COALESCE(t.category,'—') AS category,
            re.full_name AS requester, COALESCE(au.username,'—') AS assignee,
            ROUND(EXTRACT(EPOCH FROM (t.resolved_at - t.resolve_due_at))/60)::int AS over_minutes,
-           ROUND((EXTRACT(EPOCH FROM (t.resolved_at - t.created_at)) - t.sla_pause_ms / 1000.0)/3600, 1) AS resolution_hours
+           ROUND((EXTRACT(EPOCH FROM sla_work_wait(t.created_at, t.resolved_at, t.sla_calendar)) - t.sla_pause_ms / 1000.0)/3600, 1) AS resolution_hours
       FROM ${measuredRows} t
       LEFT JOIN employees re ON re.id = t.requester_employee_id
       LEFT JOIN users au ON au.id = t.assignee_user_id

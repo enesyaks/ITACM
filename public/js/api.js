@@ -312,6 +312,7 @@ async function api(path, { method = 'GET', body, sessionToken = Auth.token } = {
     throw new ApiError(409, t('error.staleEdit'), json.details);
   }
   const ruled = {
+    department_cycle: 'error.departmentCycle', duplicate_tag: 'assets.tagTaken', stock_short: 'stock.short',
     ticket_resolution_required: 'error.resolutionRequired', ticket_approval_pending: 'error.approvalPending',
     change_end_before_start: 'error.changeEnd', maintenance_asset_unknown: 'error.maintenanceAsset',
     maintenance_duplicate: 'error.maintenanceDuplicate',
