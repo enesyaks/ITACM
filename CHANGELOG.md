@@ -4,6 +4,23 @@ All notable changes to **ITACM — IT Asset Control Pro** are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.26.0] — 2026-12-30
+
+### Before you upgrade
+
+Back up PostgreSQL and uploaded files and retain your existing JWT_SECRET. Migrations 145–148 run at startup. Restore the matching backups if you need to roll back. Review the purchasing budget policy after upgrading. The initial policy charges the requesting department. Administrators can choose a central department or turn tracking off.
+
+### What's new
+
+- **Purchasing** — Attach files and notes to supplier quotes, compare offers side by side and see the request description before choosing. Rejections show the reason and the next action.
+- **Licenses** — Reclaim seats after a user reports they no longer need them. Authorized staff can assign directly or send an assignment for approval from either the employee or license screen.
+- **Notifications** — Open the relevant approval directly and manage personal notifications by type.
+- **Service Desk** — Find active templates and quick requests, follow aligned request milestones and see localized satisfaction receipts in light and dark themes. The first rating is preserved across channels.
+
+### Fixes
+
+Resolved 32 QA findings across approvals, inventory, Service Desk and integrations, including SLA calendar handling.
+
 ## [1.25.0] — 2026-12-28
 
 ### Before you upgrade
